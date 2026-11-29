@@ -185,10 +185,12 @@ def test_scheduler_notification_uses_existing_nonreentrant_config_lock():
 def test_nested_domain_command_input_cannot_mutate_committed_configuration():
     ctx = context(domains=[])
     service = get_config_service(ctx)
-    options = {'nested': {'values': [1]}}
+    # R43 closes mutation options; retain the original alias/detachment proof
+    # with an actual option rather than previously ignored opaque metadata.
+    options = {'xor_byte': '0xA5'}
     command = {'domains': [{'name': 'local.eth', 'type': 'ENS', 'ens_options': options}]}
     result = service.commit('config', command, expected_revision=0)
-    options['nested']['values'].append(2)
-    assert service.snapshot()['domains'][0]['ens_options'] == {'nested': {'values': [1]}}
-    result['config']['domains'][0]['ens_options']['nested']['values'].append(3)
-    assert service.snapshot()['domains'][0]['ens_options'] == {'nested': {'values': [1]}}
+    options['xor_byte'] = '0x00'
+    assert service.snapshot()['domains'][0]['ens_options'] == {'xor_byte': '0xA5'}
+    result['config']['domains'][0]['ens_options']['xor_byte'] = '0xFF'
+    assert service.snapshot()['domains'][0]['ens_options'] == {'xor_byte': '0xA5'}

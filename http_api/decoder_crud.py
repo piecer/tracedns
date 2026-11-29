@@ -9,33 +9,10 @@ from .utils import send_json
 
 
 def _validate_steps(steps: list, decoder_type: str) -> tuple[bool, str]:
-    if not isinstance(steps, list) or len(steps) == 0 or len(steps) > 12:
-        return (False, "steps must be a non-empty list with <=12 steps")
-    total_chars = 0
-    for s in steps:
-        if not isinstance(s, dict) or "op" not in s:
-            return (False, "each step must be a dict with op field")
-        total_chars += sum(len(str(v)) for v in s.values())
-        if total_chars > 2000:
-            return (False, "steps too large")
-        if s.get("op") == "regex":
-            pat = s.get("pattern", "")
-            if not isinstance(pat, str) or len(pat) > 300:
-                return (False, "regex pattern too long")
-            try:
-                import regex_safety
-                regex_safety.compile_safe_regex(pat, name="/decoders/custom")
-            except Exception as e:
-                return (False, f"invalid or unsafe regex: {e}")
-        if s.get("op") == "xor_hex":
-            key = s.get("key", "")
-            if not isinstance(key, str) or len(key) > 128:
-                return (False, "xor_hex key too long")
-        if s.get("op") == "xor32_ipv4":
-            key = s.get("key", s.get("key_hex", ""))
-            if key is not None and len(str(key)) > 64:
-                return (False, "xor32_ipv4 key too long")
-    return (True, "")
+    # Compatibility entrypoint used by read-only local_ai.decoder_worker to
+    # evaluate saved catalogs. Never use this for fresh HTTP admission.
+    from decoder_validation import validate_legacy_steps
+    return validate_legacy_steps(steps, decoder_type)
 
 
 def _mutate(ctx, handler, command, success_key):
@@ -98,7 +75,8 @@ def handle_decoders_custom_preview(ctx: HttpContext, handler) -> None:
         return refuse("sample must be valid UTF-8")
     steps = data.get("steps")
     try:
-        valid, _ = _validate_steps(steps, kind)
+        from decoder_validation import validate_steps
+        valid, _ = validate_steps(steps, kind)
         if not valid:
             return refuse("invalid decoder steps")
         if kind == "A":

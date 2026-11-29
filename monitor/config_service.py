@@ -25,10 +25,18 @@ def persistent(config):
     return deepcopy({k: v for k, v in config.items() if not k.startswith('_')})
 
 
-def prepare_decoders(candidate):
+def prepare_decoders(candidate, *, previous=None, existing_file=False):
+    # Reject either oversized collection before validating/compiling any entry.
+    for key in ('custom_decoders', 'custom_a_decoders'):
+        definitions = candidate.get(key, [])
+        if not isinstance(definitions, list):
+            raise ConfigError(f'{key} must be a list')
+        if len(definitions) > decoder_registry.MAX_CUSTOM_DECODERS:
+            raise ConfigError(f'{key} must contain at most {decoder_registry.MAX_CUSTOM_DECODERS} entries')
+
     import txt_decoder
     import a_decoder
-    from http_api.decoder_crud import _validate_steps
+    from decoder_validation import same_decoder_value, validate_legacy_steps, validate_steps
 
     live = decoder_registry.snapshot_registry()
     maps = []
@@ -38,8 +46,6 @@ def prepare_decoders(candidate):
     ):
         result = {name: source[name] for name in builtin}
         definitions = candidate.get(key, [])
-        if not isinstance(definitions, list):
-            raise ConfigError(f'{key} must be a list')
         for definition in definitions:
             if not isinstance(definition, dict):
                 raise ConfigError('decoder definition must be an object')
@@ -51,7 +57,13 @@ def prepare_decoders(candidate):
             if str(definition.get('decoder_type', kind)).upper() != kind:
                 raise ConfigError('decoder_type does not match collection')
             steps = deepcopy(definition.get('steps'))
-            valid, error = _validate_steps(steps, kind)
+            unchanged = any(
+                old.get('name') == name
+                and str(old.get('decoder_type', kind)).upper() == kind
+                and same_decoder_value(old.get('steps'), steps)
+                for old in (previous or {}).get(key, []) if isinstance(old, dict))
+            validator = validate_legacy_steps if existing_file or unchanged else validate_steps
+            valid, error = validator(steps, kind)
             if not valid:
                 raise ConfigError(error)
             try:
@@ -128,11 +140,13 @@ class ConfigService:
     def initialize_decoders(self):
         with self._writer, self.config_lock:
             try:
+                # Existing ENS/SNS options remain raw/tolerant. Custom saved
+                # definitions retain historical bounds, never a migration.
                 config_manager.validate_dht_domains(self.shared_config.get('domains', []))
                 config_manager.validate_rpc_domains(self.shared_config.get('domains', []))
             except ValueError as error:
                 raise ConfigError(str(error)) from None
-            decoder_registry.publish(prepare_decoders(persistent(self.shared_config)))
+            decoder_registry.publish(prepare_decoders(persistent(self.shared_config), existing_file=True))
 
     def _decoder_candidate(self, candidate, command, data):
         kind = str(data.get('decoder_type', 'TXT')).upper()
@@ -159,12 +173,14 @@ class ConfigService:
         removed = []
         if 'domains' in data:
             try:
+                from decoder_validation import prepare_domain_decoders
                 cm.validate_dht_domains(data['domains'])
                 cm.validate_rpc_domains(data['domains'])
+                admitted_domains = prepare_domain_decoders(data['domains'], candidate.get('domains', []))
             except ValueError as error:
                 raise ConfigError(str(error)) from None
             prev = cm.normalize_domains(candidate.get('domains', []))
-            normalized = cm.normalize_domains(deepcopy(data['domains']))
+            normalized = admitted_domains
             identities = {cm.domain_identity(d) for d in normalized}
             storage = {cm.domain_storage_name(d).rstrip('.').lower() for d in normalized}
             removed = {cm.domain_storage_name(d) for d in prev if cm.domain_identity(d) not in identities}
@@ -312,7 +328,7 @@ class ConfigService:
                                                            data.get('clear_fields', ()))
                 else:
                     self._decoder_candidate(candidate, command, data)
-                view = prepare_decoders(candidate)
+                view = prepare_decoders(candidate, previous=self.shared_config)
                 for key, field in (('custom_decoders', 'txt_decode'), ('custom_a_decoders', 'a_decode')):
                     old_names = {d['name'] for d in self.shared_config.get(key, [])}
                     new_names = {d['name'] for d in candidate.get(key, [])}

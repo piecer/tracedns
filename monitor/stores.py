@@ -12,7 +12,7 @@ def bounded_int(value, default, minimum, maximum):
     """Coerce an integer setting and clamp it to a safe range."""
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         parsed = default
     return max(minimum, min(maximum, parsed))
 

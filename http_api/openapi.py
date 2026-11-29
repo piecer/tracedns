@@ -5,6 +5,7 @@ This is documentation, not a second validation or authorization implementation.
 """
 import copy
 
+from decoder_registry import MAX_CUSTOM_DECODERS
 from http_api.rest import PATTERNS, PREFIX, ROUTES
 from http_api.local_ai_schema import (
     REQUEST_SCHEMA as AI_REQUEST, EMPTY_SCHEMA as AI_EMPTY, STATUS_SCHEMA as AI_STATUS,
@@ -28,6 +29,17 @@ BOOLEAN = {'type': 'boolean'}
 OBJECT = {'type': 'object', 'additionalProperties': True}
 STRINGS = {'type': 'array', 'items': STRING}
 REVISION = {'type': 'integer', 'minimum': 0, 'description': 'Revision of the loaded /config, /settings or /decoders snapshot; one global CAS. Missing, boolean, noninteger or stale => 409.'}
+DECODER_OPTIONS = {
+    'description': 'New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; '
+                   'null/blank means defaults). Unknown fields and malformed values reject before persistence '
+                   'or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque '
+                   'legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. '
+                   'See docs/API.md; the runtime validator is authoritative.',
+}
+DECODER_STEPS = {'type': 'array', 'minItems': 1, 'maxItems': 12, 'items': OBJECT,
+                 'description': 'New/changed definitions and every preview enforce op-specific fields/types/values '
+                                'and a 2000-character aggregate bound. Unchanged saved name/kind/steps retain '
+                                'legacy opaque fields subject to historical safety bounds and compilation.'}
 DHT_OPTIONS = {
     'type': 'object', 'additionalProperties': False,
     'description': 'Bounded read-only IPv4 BEP44 lookup; only get/find_node, no publication or C2 contact.',
@@ -49,7 +61,7 @@ DOMAIN = {
         'name': STRING, 'type': {'type': 'string', 'description': 'DNS record type (A, AAAA, TXT, MX, CNAME, NS, SOA, SRV, CAA, etc.), ENS, SNS, DHT or RPC. DHT/RPC name is a display label.'},
         **{name: STRING for name in ('txt_decode', 'a_decode', 'a_xor_key', 'ens_text_key', 'ens_decode',
                                     'ens_node', 'ens_resolver', 'ens_xor_byte', 'sns_decode')},
-        'ens_options': OBJECT, 'sns_options': OBJECT,
+        'ens_options': DECODER_OPTIONS, 'sns_options': DECODER_OPTIONS,
         'dht_public_key': {'type': 'string', 'pattern': '^[0-9A-Fa-f]{64}$',
                            'description': 'Unsalted BEP44 Ed25519 public key, not a credential. Required for DHT.'},
         'dht_options': DHT_OPTIONS,
@@ -98,11 +110,11 @@ CONFIG = obj({
     'max_workers': {'type': 'integer', 'minimum': 1, 'maximum': 64},
     'ens_rpc_url': {'type': 'string', 'writeOnly': True}, 'DEFAULT_SNS_PROXY_HOSTS': STRINGS,
     'clear_fields': {'type': 'array', 'items': {'enum': ['ens_rpc_url', 'DEFAULT_SNS_PROXY_HOSTS']}},
-    'custom_decoders': {'type': 'array', 'items': OBJECT},
-    'custom_a_decoders': {'type': 'array', 'items': OBJECT},
+    'custom_decoders': {'type': 'array', 'items': OBJECT, 'maxItems': MAX_CUSTOM_DECODERS},
+    'custom_a_decoders': {'type': 'array', 'items': OBJECT, 'maxItems': MAX_CUSTOM_DECODERS},
 }, ('revision',))
 DECODER = obj({'revision': REVISION, 'name': STRING, 'decoder_type': {'enum': ['TXT', 'A'], 'default': 'TXT'},
-               'steps': {'type': 'array', 'items': OBJECT}}, ('revision', 'name', 'steps'))
+               'steps': DECODER_STEPS}, ('revision', 'name', 'steps'))
 BODIES = {
     '/ai/settings': AI_SETTINGS_REQUEST,
     '/ai/jobs': AI_REQUEST,
@@ -135,7 +147,8 @@ BODIES = {
     '/ip-relationship-jobs': obj({**RELATIONSHIP['properties'], 'misp_event_id': {'oneOf': [STRING, INTEGER]}}, ('ips',)),
     '/ip-relationship-jobs/{job_id}/cancel': obj({}),
     '/decoders/custom': DECODER,
-    '/decoders/custom/preview': obj({'steps': {'type': 'array', 'items': OBJECT}, 'sample': STRING,
+    '/decoders/custom/preview': obj({'steps': {**DECODER_STEPS,
+                                              'description': 'Always fresh strict op-specific admission; no saved-definition exception. <=12 steps and <=2000 aggregate value characters.'}, 'sample': STRING,
                                     'decoder_type': {'enum': ['TXT', 'A'], 'default': 'TXT'}}, ('steps',)),
     '/misp/search': obj({'value': STRING}, ('value',)),
     '/misp/event-ips': obj({'event_id': {'oneOf': [INTEGER, STRING], 'description': 'Omitted: configured alerts.push_event_id.'}}),
