@@ -1,6 +1,45 @@
 # Code Review
 
-Current-code review against `master` at `793757c`. Findings are ordered by priority and intended fix order. No P0 issue was confirmed. Existing untracked user files are outside this review.
+## Current status — 2026-11-29
+
+Revalidated all 47 claims against `master` at `40a1d434`, separating current source
+and executed regressions from the historical notes below. Forty-two claims were
+already addressed. This working-tree follow-up implements three remaining gaps:
+
+- Custom decoder catalogs now have a new 256-definition limit per TXT/A type,
+  checked before member compilation. This is not restoration of a historical cap.
+- File-config integer fallback now handles `OverflowError`, including JSON
+  `1e400`/`-1e400`, without rewriting the source configuration.
+- New/changed ENS/SNS decoder options and TXT/A DSL step fields are validated
+  before persistence/publication or precheck lookup. Unchanged saved definitions
+  retain an explicit compatibility path; see `docs/API.md`. The new regressions
+  are `tests/test_review_decoder_limits.py`, `tests/test_review_numeric_overflow.py`,
+  `tests/test_review_decoder_contract.py` and `tests/test_decoder_option_*.py`.
+
+Two requirements remain open, so this file must not be deleted yet:
+
+1. **ENSIP-15 name normalization.** `ens_query.namehash` still hashes lowercased
+   raw labels. Unicode canonicalization and invalid-label rejection remain
+   unimplemented. Adopting the existing Web3 normalizer also requires resolving
+   its observed incompatibility with the pinned Unicode dependency; separate
+   private dependency installation/testing has not been approved. No dependency
+   workaround or configuration/history identity migration is included here.
+2. **Durable raw-history retry after write failure and process exit.** Atomic
+   JSON replacement, later recollection and a surviving delivery ledger do not
+   recover an exact unwritten `meta/events/current` document. The current
+   `docs/DELIVERY_CONTRACT.md` deliberately makes raw-history persistence
+   best-effort. A decision is still needed: accept that explicit non-goal or
+   define bounded durable replay, original-target-incarnation revocation and
+   unavailable-storage outcomes. No new history journal is implemented.
+
+No live provider/model calls, production restart, deployment, commit or push are
+part of this follow-up. Existing caller-owned untracked files remain excluded.
+
+## Historical review and fixes
+
+Original review against `master` at `793757c`. The findings and fix history below
+are retained as historical evidence, not as current unresolved vulnerabilities.
+No P0 issue was confirmed in that review.
 
 ## P1 — High
 
@@ -216,8 +255,8 @@ issues were fixed:
     no lookup but responded 200 with `verified: false`. Fixed in `55dc73c` by
     returning an explicit 501 until real verification is implemented.
 
-Still-open candidates requiring a larger design decision rather than a safe
-localized patch include ENSIP-15 normalization, strict decoder option schemas,
-durable retry semantics for history write failures, cycle-wide executor
-scheduling, lifecycle-metadata persistence policy, and graceful SIGTERM plus
-relationship-executor shutdown.
+The historical design-candidate list is superseded by the current status above.
+Production cycle-wide scheduling, owned lifecycle metadata persistence and
+SIGTERM/relationship-executor shutdown are now implemented and covered by
+retained regressions. Strict fresh decoder-option admission is included in this
+follow-up. ENS normalization and durable raw-history retry remain open.

@@ -654,19 +654,20 @@ def attach_api_handlers(
         sns_decode = str(data.get('sns_decode') or 'ROL3210_decode').strip() or 'ROL3210_decode'
         ens_xor_byte = str(data.get('ens_xor_byte') or '').strip()
         ens_options_raw = data.get('ens_options')
-        sns_options_raw = data.get('sns_options')
         ens_options = {}
         sns_options = {}
-        if requested_type == 'ENS':
+        if requested_type in ('ENS', 'SNS'):
+            from decoder_validation import validate_domain_decoder_options
             try:
-                ens_options = parse_ens_options(ens_options_raw, legacy_xor_byte=ens_xor_byte, strict=True)
-            except Exception as e:
-                return self._send_json({'error': f'invalid ens_options: {e}'}, 400)
-        elif requested_type == 'SNS':
-            try:
-                sns_options = parse_ens_options(sns_options_raw, strict=True)
-            except Exception as e:
-                return self._send_json({'error': f'invalid sns_options: {e}'}, 400)
+                # Validate original types before string coercion, lookup,
+                # decoder analysis or enrichment; share mutation admission.
+                admitted_options = validate_domain_decoder_options(data)
+            except ValueError as error:
+                return self._send_json({'error': str(error)}, 400)
+            if requested_type == 'ENS':
+                ens_options = admitted_options
+            else:
+                sns_options = admitted_options
         else:
             ens_options = parse_ens_options(ens_options_raw, legacy_xor_byte=ens_xor_byte, strict=False)
         a_decode_active = a_decode.lower() not in ('', 'none')

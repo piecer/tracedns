@@ -149,8 +149,9 @@ def test_real_legacy_and_versioned_preview_keeps_catalog_and_revision(http_previ
     view = decoder_registry.snapshot_registry()
     if kind == 'TXT':
         sample = base64.b64encode(b'192.0.2.10:443').decode()
-        # Retained manual/legacy ignored fields, not the strict generated DSL.
-        steps = [{'op': 'base64', 'key': 'data'}, {'op': 'extract_ip_prefix', 'key': 'expected_ip'}]
+        # R43 closes manual step fields too; preserve this route/catalog
+        # invariant using valid manual steps (A key_hex alias stays below).
+        steps = [{'op': 'base64'}, {'op': 'extract_ip_prefix'}]
         factory = txt_decoder.create_custom_decoder
     else:
         sample = '192.0.2.10'
@@ -161,7 +162,9 @@ def test_real_legacy_and_versioned_preview_keeps_catalog_and_revision(http_previ
     code, result = client.call('POST', prefix + '/decoders/custom/preview',
                                {'decoder_type': kind, 'steps': steps, 'sample': sample})
     assert code == 200 and result['decoded'] == reference and result['decoded_count'] == 1
-    for invalid in ({'sample': None}, {'sample': 'x' * 2049}, {'sample': '', 'steps': [{'op': 'exec'}]}):
+    for invalid in ({'sample': None}, {'sample': 'x' * 2049}, {'sample': '', 'steps': [{'op': 'exec'}]},
+                    {'steps': [{'op': 'base64', 'key': 'data'}]},
+                    {'steps': [{'op': 'extract_ip_prefix', 'key': 'expected_ip'}]}):
         code, _ = client.call('POST', prefix + '/decoders/custom/preview',
                               {'decoder_type': kind, 'steps': steps, **invalid})
         assert code == (413 if invalid.get('sample') == 'x' * 2049 else 400)

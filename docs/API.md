@@ -379,6 +379,38 @@ POST는 같은 종류의 이름 충돌을 400으로 거부하고 PUT은 upsert�
 설정된 대상이 참조하는 커스텀 디코더는 삭제할 수 없다(400). 전체 `/config` 쓰기로
 대상과 디코더를 함께 제거하는 것은 가능하다. 같은 이름을 TXT와 A에 각각 사용할 수 있다.
 
+커스텀 정의는 내장 디코더를 제외하고 **TXT/A 각각 최대 256개**다. 전체 설정 저장,
+누적 POST/PUT 및 시작 시 초기화에 같은 상한을 적용하며, 두 목록의 타입·개수를
+모든 멤버 컴파일 전에 검사한다. 초과하면 등록/저장하지 않는다. 한도에서 기존 정의
+교체·삭제는 가능하다. 기존 파일에 초과분이 있다면 초기화가 거부되며 자동 삭제하지 않는다.
+
+신규·변경 입력은 `decoder_validation.py`의 연산/방식별 필드·타입·값 검증을 받는다.
+알 수 없는 옵션이나 잘못된 숫자를 무시하거나 기본값으로 대체하지 않고 400으로 거부한다.
+잘못된 preview/precheck는 디코더 실행·외부 조회 전에 거부하며 빈 sample도 예외가 아니다.
+
+- TXT/A steps는 1~12개, 값의 문자열 길이 합계는 최대 2000자다. `regex`는
+  `pattern`(최대 300자·안전성 검사)과 유효한 `group`, `xor_hex`는 `key`(최대 128자)를
+  받는다. A의 `xor32_ipv4`는 `key`/`key_hex`를 지원하고 둘 다 검증한다.
+  `base64`, `urlsafe_b64`, `extract_ip_prefix`, `ascii`에는 추가 필드가 없다.
+- ENS/SNS는 선택 방식에 맞는 옵션만 허용한다. `ipv6_5to8_xor`는 `xor_byte`,
+  `ROL3210_decode`/`betavpn_network_full`은 `key_u32`/`segment`, `ipv6_last4_xor32`는
+  `key_u32`/`plain_ipv4`, `sha256_hmac_xor`는 필수 `key_hex`와 선택적 `marker`를 받는다.
+  `none`, `ipv4_literals`, `legacy_doc_sample`에는 방식별 옵션이 없다.
+  `suffix_is_port`는 ENS의 비인증 legacy endpoint 방식에만 허용한다.
+  지원하던 정상적인 정수/문자열 키 표기와 boolean 별칭은 유지하며 범위를 벗어난 값은 거부한다.
+  옵션 객체·JSON 객체 문자열과 비어 있는 폼의 기본값 표기를 지원한다.
+
+이 규칙은 기존 데이터의 자동 마이그레이션이 아니다. 같은 대상 identity·유효 decoder
+method·원본 옵션 값(타입 포함), 또는 같은 이름·TXT/A 종류·steps가 그대로인 경우
+전체 폼 no-op 저장과 무관한 설정 변경에서 기존 opaque 필드를 보존한다. `true`와 `1`은
+동일한 값으로 취급하지 않는다. 기존 custom 정의에도 종전 크기·regex 안전성·컴파일 검사와
+256개 상한은 적용한다. 저장 파일의 ENS/SNS 옵션은 다시 해석하거나 재작성하지 않는다.
+대상/방식/옵션 또는 custom 이름/종류/steps를 바꾸면 신규 검증을 통과해야 한다.
+새 SNS 입력은 `sns_decode`/`sns_options`를 사용한다. 기존 `ens_*` fallback은
+정확히 변경 없이 유지할 때만 보존한다. preview/precheck에는 이러한 예외가 없다.
+OpenAPI의 유연한 legacy 필드 표기는 신규 입력이 자유 형식이라는 뜻이 아니며,
+현재 저장 상태와 비교하는 예외 및 실제 키 해석은 서버 검증이 최종 판단한다.
+
 예시(실제 로드한 revision으로 대체):
 
 ```json

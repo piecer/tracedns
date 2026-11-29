@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from threading import RLock
 from types import MappingProxyType
 
+MAX_CUSTOM_DECODERS = 256  # Per type (TXT and A), excluding builtins.
+
 lock = RLock()
 _pinned = ContextVar('decoder_registry_view', default=None)
 

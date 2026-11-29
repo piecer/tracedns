@@ -94,8 +94,7 @@
             "type": "string"
           },
           "ens_options": {
-            "additionalProperties": true,
-            "type": "object"
+            "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
           },
           "ens_resolver": {
             "type": "string"
@@ -121,8 +120,7 @@
             "type": "string"
           },
           "sns_options": {
-            "additionalProperties": true,
-            "type": "object"
+            "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
           },
           "txt_decode": {
             "type": "string"
@@ -14750,8 +14748,7 @@
                                 "type": "string"
                               },
                               "ens_options": {
-                                "additionalProperties": true,
-                                "type": "object"
+                                "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
                               },
                               "ens_resolver": {
                                 "type": "string"
@@ -14777,8 +14774,7 @@
                                 "type": "string"
                               },
                               "sns_options": {
-                                "additionalProperties": true,
-                                "type": "object"
+                                "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
                               },
                               "txt_decode": {
                                 "type": "string"
@@ -14984,6 +14980,7 @@
                       "additionalProperties": true,
                       "type": "object"
                     },
+                    "maxItems": 256,
                     "type": "array"
                   },
                   "custom_decoders": {
@@ -14991,6 +14988,7 @@
                       "additionalProperties": true,
                       "type": "object"
                     },
+                    "maxItems": 256,
                     "type": "array"
                   },
                   "domains": {
@@ -15093,8 +15091,7 @@
                               "type": "string"
                             },
                             "ens_options": {
-                              "additionalProperties": true,
-                              "type": "object"
+                              "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
                             },
                             "ens_resolver": {
                               "type": "string"
@@ -15120,8 +15117,7 @@
                               "type": "string"
                             },
                             "sns_options": {
-                              "additionalProperties": true,
-                              "type": "object"
+                              "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
                             },
                             "txt_decode": {
                               "type": "string"
@@ -15378,6 +15374,7 @@
                       "additionalProperties": true,
                       "type": "object"
                     },
+                    "maxItems": 256,
                     "type": "array"
                   },
                   "custom_decoders": {
@@ -15385,6 +15382,7 @@
                       "additionalProperties": true,
                       "type": "object"
                     },
+                    "maxItems": 256,
                     "type": "array"
                   },
                   "domains": {
@@ -15487,8 +15485,7 @@
                               "type": "string"
                             },
                             "ens_options": {
-                              "additionalProperties": true,
-                              "type": "object"
+                              "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
                             },
                             "ens_resolver": {
                               "type": "string"
@@ -15514,8 +15511,7 @@
                               "type": "string"
                             },
                             "sns_options": {
-                              "additionalProperties": true,
-                              "type": "object"
+                              "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
                             },
                             "txt_decode": {
                               "type": "string"
@@ -16371,10 +16367,13 @@
                     "type": "integer"
                   },
                   "steps": {
+                    "description": "New/changed definitions and every preview enforce op-specific fields/types/values and a 2000-character aggregate bound. Unchanged saved name/kind/steps retain legacy opaque fields subject to historical safety bounds and compilation.",
                     "items": {
                       "additionalProperties": true,
                       "type": "object"
                     },
+                    "maxItems": 12,
+                    "minItems": 1,
                     "type": "array"
                   }
                 },
@@ -16657,10 +16656,13 @@
                     "type": "integer"
                   },
                   "steps": {
+                    "description": "New/changed definitions and every preview enforce op-specific fields/types/values and a 2000-character aggregate bound. Unchanged saved name/kind/steps retain legacy opaque fields subject to historical safety bounds and compilation.",
                     "items": {
                       "additionalProperties": true,
                       "type": "object"
                     },
+                    "maxItems": 12,
+                    "minItems": 1,
                     "type": "array"
                   }
                 },
@@ -16940,10 +16942,13 @@
                     "type": "string"
                   },
                   "steps": {
+                    "description": "Always fresh strict op-specific admission; no saved-definition exception. <=12 steps and <=2000 aggregate value characters.",
                     "items": {
                       "additionalProperties": true,
                       "type": "object"
                     },
+                    "maxItems": 12,
+                    "minItems": 1,
                     "type": "array"
                   }
                 },
@@ -22638,8 +22643,7 @@
                     "type": "string"
                   },
                   "ens_options": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
                   },
                   "ens_resolver": {
                     "type": "string"
@@ -22683,8 +22687,7 @@
                     "type": "string"
                   },
                   "sns_options": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
                   },
                   "txt_decode": {
                     "type": "string"
@@ -25692,8 +25695,7 @@
                               "type": "string"
                             },
                             "ens_options": {
-                              "additionalProperties": true,
-                              "type": "object"
+                              "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
                             },
                             "ens_resolver": {
                               "type": "string"
@@ -25719,8 +25721,7 @@
                               "type": "string"
                             },
                             "sns_options": {
-                              "additionalProperties": true,
-                              "type": "object"
+                              "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
                             },
                             "txt_decode": {
                               "type": "string"
