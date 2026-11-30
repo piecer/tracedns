@@ -122,13 +122,19 @@ def format_ens_error(exc: Exception) -> str:
 
 
 def namehash(name: str) -> bytes:
+    """Hash an ENSIP-15 name; only outer whitespace is removed, not dots."""
     if Web3 is None:
         raise EnsQueryError('dependency_missing', 'web3 package is required for ENS queries')
     node = b"\x00" * 32
+    name = name.strip()
     if not name:
         return node
 
-    labels = name.lower().strip(".").split(".")
+    try:
+        from ens_normalize import ens_normalize
+    except ImportError as exc:
+        raise EnsQueryError('dependency_missing', 'ens-normalize package is required for ENS name queries') from exc
+    labels = ens_normalize(name).split(".")
     for label in reversed(labels):
         label_hash = Web3.keccak(text=label)
         node = Web3.keccak(node + label_hash)
@@ -249,7 +255,7 @@ def _fetch_ens_text_record(
     rpc_url, ens_name, key, timeout_sec, ens_node, resolver_address, *, session,
 ):
     rpc = str(rpc_url or '').strip()
-    name = str(ens_name or '').strip().rstrip('.')
+    name = str(ens_name or '').strip()
     text_key = str(key or '').strip()
     node_hint = str(ens_node or '').strip()
     resolver_hint = str(resolver_address or '').strip()

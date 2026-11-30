@@ -1,3 +1,4 @@
 # ENS and MISP must resolve together without --no-deps.
 -r requirements.txt
 web3==7.16.0
+ens-normalize==3.0.10  # ENSIP-15 Unicode 17 (Web3 7.16 bundles Unicode 16 tables)

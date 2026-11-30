@@ -1,10 +1,10 @@
 # Code Review
 
-## Current status — 2026-11-29
+## Current status — 2026-11-30
 
 Revalidated all 47 claims against `master` at `40a1d434`, separating current source
 and executed regressions from the historical notes below. Forty-two claims were
-already addressed. This working-tree follow-up implements three remaining gaps:
+already addressed. Three further fixes are present in `master` at `dd958ab`:
 
 - Custom decoder catalogs now have a new 256-definition limit per TXT/A type,
   checked before member compilation. This is not restoration of a historical cap.
@@ -16,24 +16,43 @@ already addressed. This working-tree follow-up implements three remaining gaps:
   are `tests/test_review_decoder_limits.py`, `tests/test_review_numeric_overflow.py`,
   `tests/test_review_decoder_contract.py` and `tests/test_decoder_option_*.py`.
 
-Two requirements remain open, so this file must not be deleted yet:
+**ENSIP-15 name normalization is implemented in this follow-up.** Resolution uses
+the Unicode-17 normalizer with a tested, normally resolved optional dependency
+set. Helper, CLI, collector and HTTP precheck reject invalid labels without
+repairing trailing dots or contacting RPC. Explicit raw node queries retain
+their bypass. Configured names and history identities are not migrated.
+Persistent regressions are `tests/test_ens_normalization.py` and
+`tests/test_ens_precheck_normalization.py`; see `docs/API.md` for the input policy.
 
-1. **ENSIP-15 name normalization.** `ens_query.namehash` still hashes lowercased
-   raw labels. Unicode canonicalization and invalid-label rejection remain
-   unimplemented. Adopting the existing Web3 normalizer also requires resolving
-   its observed incompatibility with the pinned Unicode dependency; separate
-   private dependency installation/testing has not been approved. No dependency
-   workaround or configuration/history identity migration is included here.
-2. **Durable raw-history retry after write failure and process exit.** Atomic
-   JSON replacement, later recollection and a surviving delivery ledger do not
-   recover an exact unwritten `meta/events/current` document. The current
-   `docs/DELIVERY_CONTRACT.md` deliberately makes raw-history persistence
-   best-effort. A decision is still needed: accept that explicit non-goal or
-   define bounded durable replay, original-target-incarnation revocation and
-   unavailable-storage outcomes. No new history journal is implemented.
+The compatibility parallel-query consumer now explicitly closes only its own
+result generator on every loop exit, after publication locks unwind. Borrowed
+iterators and existing exception/publication semantics are preserved. Regression
+coverage is in `tests/test_engine_result_cleanup.py`; executor retirement no
+longer relies on delayed generator finalization after a consumer failure.
 
-No live provider/model calls, production restart, deployment, commit or push are
-part of this follow-up. Existing caller-owned untracked files remain excluded.
+One requirement remains open, so this file must not be deleted yet:
+
+**Durable raw-history retry after write failure and process exit.** Atomic JSON
+replacement, later recollection and a surviving delivery ledger do not recover
+an exact unwritten `meta/events/current` document. Bounded conditional retry has
+been approved, but it is not implemented. The source-only reorganization in
+`docs/HISTORY_RETRY_DESIGN.md` specifies the proposed same-key safety/source split,
+keyless bootstrap, pre-unlink evidence custody and immutable source-proof handoff.
+These are design contracts, not executed fixes. Configured-credential privacy,
+privacy-generation fencing and exact durable predecessor proofs remain required.
+
+The additional three SQLite scenarios verified local FULL-refusal preservation,
+selected maintenance and a genuine 4,096-page rollback-image witness. The
+pre-recovery policy gate remains **HOLD**: the tested `max_page_count` statement
+enters recovery before installing its cap. No additional SQLite experiment or
+R44 product implementation is included in this design revision. Refusing optional
+store acquisition is not successful automatic recovery or closure of R44.
+Until implementation and verification complete, `docs/DELIVERY_CONTRACT.md`'s
+existing best-effort raw-history behavior remains authoritative.
+
+The user authorized a local commit of the verified ENS/engine changes and these
+design/status documents. No live provider/model calls, production restart,
+deployment or push are included. Caller-owned untracked files remain excluded.
 
 ## Historical review and fixes
 
@@ -259,4 +278,5 @@ The historical design-candidate list is superseded by the current status above.
 Production cycle-wide scheduling, owned lifecycle metadata persistence and
 SIGTERM/relationship-executor shutdown are now implemented and covered by
 retained regressions. Strict fresh decoder-option admission is included in this
-follow-up. ENS normalization and durable raw-history retry remain open.
+follow-up. ENS normalization is implemented as described above; durable
+raw-history retry remains open.

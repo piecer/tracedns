@@ -311,6 +311,23 @@ ENS의 name/text-key/node/resolver, SNS의 record key, DHT의 표시 라벨/publ
 Secret 응답은 빈 문자열 + configured 플래그다. 빈 쓰기는 기존 값을 보존하며,
 명시적 `clear_fields`만 비운다. 등록/변경 메타데이터는 서버가 관리한다.
 
+### ENS 이름 정규화
+
+ENS 이름은 조회 node 계산 시 ENSIP-15/Unicode 17 규칙으로 정규화한다.
+설치에는 `requirements-ens.txt`를 사용하며, `ens-normalize==3.0.10`과
+Web3 호환성을 검증한 `pyunormalize==17.0.0`이 포함된다. 기본 설치에는
+이 선택 의존성이 추가되지 않는다.
+
+앞뒤 공백만 제거하며 빈 레이블·허용되지 않는 혼합 문자·끝의 점은 수정하지 않고
+거절한다. HTTP precheck와 CLI도 같은 조회 경계를 사용한다. 이름 오류는 RPC 연결 전에
+`namehash_failed`로 보고된다. precheck에서는 `by_server`의 오류와 `can_add=false`를
+확인한다. 올바른 명시적 `ens_node`는 이름 정규화를 우회하므로 표시명은 별도다.
+의존성 누락은 기존 `dependency_missing` 오류로 유지된다.
+
+정규화는 해시 계산에만 적용된다. 설정된 이름·디코더 식별자·history 키를 마이그레이션하지
+않으며, 저장된 서로 다른 표기가 같은 ENS node로 해석될 수 있다. 일반 DNS/SNS의 기존
+끝 점 처리에는 영향을 주지 않는다.
+
 ## 비동기 완료 판단
 
 ### DHT 대상

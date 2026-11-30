@@ -636,11 +636,13 @@ def attach_api_handlers(
         if str(data.get('type') or '').strip().upper() == 'DHT':
             from http_api.dht_handlers import precheck_dht
             return precheck_dht(self, data, shared_config)
-        domain = str(data.get('domain') or '').strip().rstrip('.')
+        requested_type = str(data.get('type') or 'AUTO').strip().upper()
+        domain = str(data.get('domain') or '').strip()
+        if requested_type != 'ENS':
+            domain = domain.rstrip('.')
         if not domain:
             return self._send_json({'error': 'domain required'}, 400)
 
-        requested_type = str(data.get('type') or 'AUTO').strip().upper()
         if requested_type not in ('AUTO', 'A', 'TXT', 'ENS', 'SNS'):
             return self._send_json({'error': 'type must be one of AUTO/A/TXT/ENS/SNS'}, 400)
 
