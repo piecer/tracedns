@@ -416,186 +416,191 @@ def _collect_domain_cycle(
 
     results = (collected_results if collected_results is not None else
                _parallel_results(servers, collect_owned, max_workers))
-    for submitted_server, collected, exc in results:
-        domain_query_total += 1
-        if exc is not None:
-            domain_error_count += 1
-            if cycle_quality is not None:
-                cycle_quality.append(False)
-            fail_key = (name, submitted_server, rtype)
-            with _STATE_LOCK:
-                if not state_repository.valid(target_lease):
-                    return []
-                fail_count = mark_query_failure(query_fail_counts, fail_key)
-                if rtype == 'RPC':
-                    history[name].setdefault('meta', {})['rpc_observation'] = {
-                        'status': 'error', 'observed_at': int(time.time()),
-                        'reason': diagnostic_reason(exc),
-                    }
-                    bump_state_version()
-            logger.error('Query worker failed; provider=%s consecutive=%s reason=%s',
-                         provider_slots.get(submitted_server, provider_label(rtype, 0)),
-                         fail_count, diagnostic_reason(exc))
-            continue
-        label = provider_slots.get(submitted_server, provider_label(rtype, 0))
-        if rtype == 'RPC':
-            with _STATE_LOCK:
-                if not state_repository.valid(target_lease):
-                    return []
-                history[name].setdefault('meta', {})['rpc_observation'] = deepcopy(collected.rpc_observation)
-                bump_state_version()
-        if rtype == 'DHT':
-            from dht_query import reconcile_dht
-            from .dht_support import record_snapshot, attempt_metadata, failure_reason
-            with _STATE_LOCK:
-                if not state_repository.valid(target_lease):
-                    return []
-                prior_state = deepcopy(history[name].get('meta', {}).get('dht_state'))
-                prior_attempt = deepcopy(history[name].get('meta', {}).get('dht_observation'))
-            observation = collected.dht_observation or {'records': [], 'coverage': {}}
-            if cancelled is not None and cancelled():
-                observation = {'records': [], 'status': 'cancelled', 'coverage': {'termination': 'cancelled'}}
-            try:
-                # Crypto/decoding is outside the shared state lock.
-                outcome = reconcile_dht(prior_state, observation, domain.dht_public_key)
-            except Exception as error:
-                outcome = {'state': prior_state, 'status': 'no_verified_record', 'record': None,
-                           'coverage': {'globally_complete': False}, 'error_code': failure_reason(error)}
-                observation = {'records': [], 'coverage': {}}
-            ts_attempt = int(time.time())
-            with _STATE_LOCK:
-                if not state_repository.valid(target_lease):
-                    return []
-                meta = history[name].setdefault('meta', {})
-                if meta.get('dht_state') != prior_state:
-                    domain_error_count += 1
-                    if cycle_quality is not None:
-                        cycle_quality.append(False)
-                    continue
-                if outcome['state'] is not None:
-                    meta['dht_state'] = outcome['state']
-                meta['dht_observation'] = attempt_metadata(outcome, observation, prior_attempt, ts_attempt)
-                collected.snapshot = record_snapshot(domain, outcome['record'], ts_attempt)
-                collected.query.status = 'ok' if collected.snapshot is not None else 'error'
-                bump_state_version()
-        srv = collected.query.server
-        status = str(collected.query.status or 'error').lower()
-        if cycle_quality is not None:
-            cycle_quality.append(status in ('ok', 'nodata', 'nxdomain') and collected.snapshot is not None)
-        fail_key = (name, srv, rtype)
-
-        if status == 'nxdomain':
-            domain_nxdomain_count += 1
-            logger.info('Query NXDOMAIN; provider=%s', label)
-        elif status in ('ok', 'nodata'):
-            domain_success_count += 1
-        elif status == 'error':
-            domain_error_count += 1
-
-        if status == 'error':
-            with _STATE_LOCK:
-                if not state_repository.valid(target_lease):
-                    return []
-                fail_count = mark_query_failure(query_fail_counts, fail_key)
-            logger.warning('Query failed; provider=%s consecutive=%s reason=%s',
-                           label, fail_count, diagnostic_reason(getattr(collected.query, 'error', None)))
-            # The owned path reports, but never converts failure into absence.
-            if fail_count >= 3 and retain_last_good:
-                logger.info('Retained stale snapshot; provider=%s consecutive=%s', label, fail_count)
-            # Drop stale snapshot only in the no-owner compatibility path.
-            if fail_count >= 3 and rtype not in ('DHT', 'RPC') and not retain_last_good:
-                ts_fail = int(time.time())
+    try:
+        for submitted_server, collected, exc in results:
+            domain_query_total += 1
+            if exc is not None:
+                domain_error_count += 1
+                if cycle_quality is not None:
+                    cycle_quality.append(False)
+                fail_key = (name, submitted_server, rtype)
                 with _STATE_LOCK:
                     if not state_repository.valid(target_lease):
                         return []
-                    removed = drop_snapshot_for_failed_target(current_results, history, name, srv, ts=ts_fail)
-                    hist_to_persist = clone_history_entry(history.get(name)) if removed else None
-                if removed:
-                    logger.info('Removed stale snapshot; provider=%s consecutive=%s', label, fail_count)
-                    try:
-                        persist_owned(hist_to_persist)
-                    except Exception:
-                        pass
-            continue
-
-        with _STATE_LOCK:
-            if not state_repository.valid(target_lease):
-                return []
-            clear_query_failure(query_fail_counts, fail_key)
-        snap = collected.snapshot
-        if snap is None:
-            continue
-
-        ts = int(snap.ts or time.time())
-        with _STATE_LOCK:
-            if state_repository.valid(target_lease) and positive_observations is not None:
-                positive_observations.setdefault(name, {})[srv] = _snapshot_dict(snap)
-        with _STATE_LOCK:
-            if not state_repository.valid(target_lease):
-                return []
-            prev_obj = current_results[name].get(srv)
-            hist_obj = history[name]
-        prev = Snapshot.from_legacy(prev_obj) if isinstance(prev_obj, dict) else None
-        # initial population
-        if prev_obj is None:
-            hist_to_persist = None
-            with _STATE_LOCK:
-                if not state_repository.valid(target_lease):
-                    return []
-                hist_obj = history[name]
-                current_results[name][srv] = _snapshot_dict(snap)
-                try:
-                    hist_obj.setdefault('current', {})[srv] = _snapshot_dict(snap)
-                    meta = hist_obj.setdefault('meta', {})
-                    meta.setdefault('first_seen', ts)
-                    meta.setdefault('last_changed', ts)
-                finally:
-                    # Current is published even if a later history update fails.
+                    fail_count = mark_query_failure(query_fail_counts, fail_key)
+                    if rtype == 'RPC':
+                        history[name].setdefault('meta', {})['rpc_observation'] = {
+                            'status': 'error', 'observed_at': int(time.time()),
+                            'reason': diagnostic_reason(exc),
+                        }
+                        bump_state_version()
+                logger.error('Query worker failed; provider=%s consecutive=%s reason=%s',
+                             provider_slots.get(submitted_server, provider_label(rtype, 0)),
+                             fail_count, diagnostic_reason(exc))
+                continue
+            label = provider_slots.get(submitted_server, provider_label(rtype, 0))
+            if rtype == 'RPC':
+                with _STATE_LOCK:
+                    if not state_repository.valid(target_lease):
+                        return []
+                    history[name].setdefault('meta', {})['rpc_observation'] = deepcopy(collected.rpc_observation)
                     bump_state_version()
-                hist_to_persist = clone_history_entry(hist_obj)
-            logger.info('INIT snapshot; provider=%s values=%s decoded=%s',
-                        label, len(snap.values), len(snap.decoded_ips))
-            try:
-                persist_owned(hist_to_persist)
-            except Exception:
-                pass
-            continue
+            if rtype == 'DHT':
+                from dht_query import reconcile_dht
+                from .dht_support import record_snapshot, attempt_metadata, failure_reason
+                with _STATE_LOCK:
+                    if not state_repository.valid(target_lease):
+                        return []
+                    prior_state = deepcopy(history[name].get('meta', {}).get('dht_state'))
+                    prior_attempt = deepcopy(history[name].get('meta', {}).get('dht_observation'))
+                observation = collected.dht_observation or {'records': [], 'coverage': {}}
+                if cancelled is not None and cancelled():
+                    observation = {'records': [], 'status': 'cancelled', 'coverage': {'termination': 'cancelled'}}
+                try:
+                    # Crypto/decoding is outside the shared state lock.
+                    outcome = reconcile_dht(prior_state, observation, domain.dht_public_key)
+                except Exception as error:
+                    outcome = {'state': prior_state, 'status': 'no_verified_record', 'record': None,
+                               'coverage': {'globally_complete': False}, 'error_code': failure_reason(error)}
+                    observation = {'records': [], 'coverage': {}}
+                ts_attempt = int(time.time())
+                with _STATE_LOCK:
+                    if not state_repository.valid(target_lease):
+                        return []
+                    meta = history[name].setdefault('meta', {})
+                    if meta.get('dht_state') != prior_state:
+                        domain_error_count += 1
+                        if cycle_quality is not None:
+                            cycle_quality.append(False)
+                        continue
+                    if outcome['state'] is not None:
+                        meta['dht_state'] = outcome['state']
+                    meta['dht_observation'] = attempt_metadata(outcome, observation, prior_attempt, ts_attempt)
+                    collected.snapshot = record_snapshot(domain, outcome['record'], ts_attempt)
+                    collected.query.status = 'ok' if collected.snapshot is not None else 'error'
+                    bump_state_version()
+            srv = collected.query.server
+            status = str(collected.query.status or 'error').lower()
+            if cycle_quality is not None:
+                cycle_quality.append(status in ('ok', 'nodata', 'nxdomain') and collected.snapshot is not None)
+            fail_key = (name, srv, rtype)
 
-        # changed?
-        changed = _snapshot_changed(prev_obj if isinstance(prev_obj, dict) else prev, snap)
+            if status == 'nxdomain':
+                domain_nxdomain_count += 1
+                logger.info('Query NXDOMAIN; provider=%s', label)
+            elif status in ('ok', 'nodata'):
+                domain_success_count += 1
+            elif status == 'error':
+                domain_error_count += 1
 
-        if changed:
-            hist_to_persist = None
-            ev = {
-                'ts': ts,
-                'server': srv,
-                'type': rtype,
-                'old': _history_snapshot(prev_obj if isinstance(prev_obj, dict) else prev),
-                'new': _history_snapshot(snap),
-            }
+            if status == 'error':
+                with _STATE_LOCK:
+                    if not state_repository.valid(target_lease):
+                        return []
+                    fail_count = mark_query_failure(query_fail_counts, fail_key)
+                logger.warning('Query failed; provider=%s consecutive=%s reason=%s',
+                               label, fail_count, diagnostic_reason(getattr(collected.query, 'error', None)))
+                # The owned path reports, but never converts failure into absence.
+                if fail_count >= 3 and retain_last_good:
+                    logger.info('Retained stale snapshot; provider=%s consecutive=%s', label, fail_count)
+                # Drop stale snapshot only in the no-owner compatibility path.
+                if fail_count >= 3 and rtype not in ('DHT', 'RPC') and not retain_last_good:
+                    ts_fail = int(time.time())
+                    with _STATE_LOCK:
+                        if not state_repository.valid(target_lease):
+                            return []
+                        removed = drop_snapshot_for_failed_target(current_results, history, name, srv, ts=ts_fail)
+                        hist_to_persist = clone_history_entry(history.get(name)) if removed else None
+                    if removed:
+                        logger.info('Removed stale snapshot; provider=%s consecutive=%s', label, fail_count)
+                        try:
+                            persist_owned(hist_to_persist)
+                        except Exception:
+                            pass
+                continue
+
             with _STATE_LOCK:
                 if not state_repository.valid(target_lease):
                     return []
+                clear_query_failure(query_fail_counts, fail_key)
+            snap = collected.snapshot
+            if snap is None:
+                continue
+
+            ts = int(snap.ts or time.time())
+            with _STATE_LOCK:
+                if state_repository.valid(target_lease) and positive_observations is not None:
+                    positive_observations.setdefault(name, {})[srv] = _snapshot_dict(snap)
+            with _STATE_LOCK:
+                if not state_repository.valid(target_lease):
+                    return []
+                prev_obj = current_results[name].get(srv)
                 hist_obj = history[name]
-                events = hist_obj.setdefault('events', [])
-                events.append(ev)
-                try:
-                    hist_obj['events'] = trim_history_events(events)
-                    meta = hist_obj.setdefault('meta', {})
-                    meta['last_changed'] = ts
-                    meta.setdefault('first_seen', ev['old'].get('ts', ts) if isinstance(ev.get('old'), dict) else ts)
-                    hist_obj.setdefault('current', {})[srv] = _snapshot_dict(snap)
+            prev = Snapshot.from_legacy(prev_obj) if isinstance(prev_obj, dict) else None
+            # initial population
+            if prev_obj is None:
+                hist_to_persist = None
+                with _STATE_LOCK:
+                    if not state_repository.valid(target_lease):
+                        return []
+                    hist_obj = history[name]
                     current_results[name][srv] = _snapshot_dict(snap)
-                finally:
-                    # The event is published even if a later history update fails.
-                    bump_state_version()
-                hist_to_persist = clone_history_entry(hist_obj)
-            logger.info('CHANGED snapshot; provider=%s values=%s decoded=%s',
-                        label, len(snap.values), len(snap.decoded_ips))
-            try:
-                persist_owned(hist_to_persist)
-            except Exception:
-                pass
+                    try:
+                        hist_obj.setdefault('current', {})[srv] = _snapshot_dict(snap)
+                        meta = hist_obj.setdefault('meta', {})
+                        meta.setdefault('first_seen', ts)
+                        meta.setdefault('last_changed', ts)
+                    finally:
+                        # Current is published even if a later history update fails.
+                        bump_state_version()
+                    hist_to_persist = clone_history_entry(hist_obj)
+                logger.info('INIT snapshot; provider=%s values=%s decoded=%s',
+                            label, len(snap.values), len(snap.decoded_ips))
+                try:
+                    persist_owned(hist_to_persist)
+                except Exception:
+                    pass
+                continue
+
+            # changed?
+            changed = _snapshot_changed(prev_obj if isinstance(prev_obj, dict) else prev, snap)
+
+            if changed:
+                hist_to_persist = None
+                ev = {
+                    'ts': ts,
+                    'server': srv,
+                    'type': rtype,
+                    'old': _history_snapshot(prev_obj if isinstance(prev_obj, dict) else prev),
+                    'new': _history_snapshot(snap),
+                }
+                with _STATE_LOCK:
+                    if not state_repository.valid(target_lease):
+                        return []
+                    hist_obj = history[name]
+                    events = hist_obj.setdefault('events', [])
+                    events.append(ev)
+                    try:
+                        hist_obj['events'] = trim_history_events(events)
+                        meta = hist_obj.setdefault('meta', {})
+                        meta['last_changed'] = ts
+                        meta.setdefault('first_seen', ev['old'].get('ts', ts) if isinstance(ev.get('old'), dict) else ts)
+                        hist_obj.setdefault('current', {})[srv] = _snapshot_dict(snap)
+                        current_results[name][srv] = _snapshot_dict(snap)
+                    finally:
+                        # The event is published even if a later history update fails.
+                        bump_state_version()
+                    hist_to_persist = clone_history_entry(hist_obj)
+                logger.info('CHANGED snapshot; provider=%s values=%s decoded=%s',
+                            label, len(snap.values), len(snap.decoded_ips))
+                try:
+                    persist_owned(hist_to_persist)
+                except Exception:
+                    pass
+    finally:
+        # Only this consumer's parallel generator is ours to retire.
+        if collected_results is None:
+            results.close()
 
     if summarize:
         # Update per-domain NXDOMAIN lifecycle metadata once per domain cycle.
