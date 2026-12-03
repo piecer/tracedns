@@ -54,6 +54,16 @@ The user authorized a local commit of the verified ENS/engine changes and these
 design/status documents. No live provider/model calls, production restart,
 deployment or push are included. Caller-owned untracked files remain excluded.
 
+## R44 checkpoint — 2026-12-03
+
+**R44 remains open; product implementation has not started.** The completed
+non-runtime closeout and its evidence limits are recorded in
+[HISTORY_RETRY_PROGRESS.md](docs/HISTORY_RETRY_PROGRESS.md). The first native
+session failed before binding; the private v2 prototype has two unresolved
+source blockers, SR-01/SR-02. Saved component passes and accepted evidence
+accounting do not supply native recovery, physical-credit or product acceptance.
+This checkpoint adds documentation only and does not change the runtime contract.
+
 ## Historical review and fixes
 
 Original review against `master` at `793757c`. The findings and fix history below
