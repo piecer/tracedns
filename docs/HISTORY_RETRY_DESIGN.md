@@ -1,13 +1,11 @@
 # Durable raw-history retry: design and open recovery gate
 
-Status: **design-only; not implemented; R44 remains open**.
+Status: **historical SQLite design, not the active file-recovery implementation**. For the operator contract, see [Recovering a failed raw history save](DELIVERY_CONTRACT.md#recovering-a-failed-raw-history-save). The experimental prerequisites and HOLD findings below apply to the SQLite design, not to the file journal.
 
 This records one authorized source-only reorganization of four DHT composition
 findings and one SQLite recovery prerequisite. It is not a migration, a new
 runtime capability, a passing execution campaign, or permission to deploy.
-The existing best-effort behavior in [DELIVERY_CONTRACT.md](DELIVERY_CONTRACT.md)
-remains authoritative; [REVIEW.md](../REVIEW.md) must stay until R44 is implemented
-and accepted. The ENS normalization and owned-generator fixes are separate,
+At the time, [DELIVERY_CONTRACT.md](DELIVERY_CONTRACT.md) specified best-effort writes only and [REVIEW.md](../REVIEW.md) tracked the open product requirement. The ENS normalization and owned-generator fixes are separate,
 already-verified changes, not evidence that this feature works.
 
 ## Disposition of the five findings

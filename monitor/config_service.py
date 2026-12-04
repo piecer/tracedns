@@ -370,6 +370,7 @@ class ConfigService:
                             owner = self.local_ai
                             with (owner._lock if owner is not None else nullcontext()):
                                 self._storage_unknown.set()
+                                self.shared_config['_raw_history_storage_unknown'] = True
                             raise ConfigError('config_storage_unavailable', 503,
                                               code='config_storage_unavailable') from None
                 warnings = []
@@ -388,6 +389,9 @@ class ConfigService:
                     effect(self.read_model.invalidate, hard=True)
                 if self.state_repository is not None:
                     warnings.extend(effect(self.state_repository.configure, candidate, removed) or [])
+                    retry = getattr(self.delivery_runtime, 'raw_history', None)
+                    if removed and retry is not None and retry.may_retain:
+                        warnings.append('raw_history_may_be_retained')
                 elif removed and callable(self.purge):
                     try:
                         self.purge(self.current_results, self.history, self.history_dir, removed)

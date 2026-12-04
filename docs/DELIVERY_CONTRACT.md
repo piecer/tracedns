@@ -14,6 +14,36 @@ There is **no PREPARED state, history commit token, history finalization gate, o
 
 Non-goals: canonical history migration, a broker, multiple delivery workers, multi-host leases, manual replay/rebind/cancel endpoints, exactly-once remote delivery, a new monitoring platform, or the parent's independently owned MISP HTTP/TLS patch.
 
+## Recovering a failed raw history save
+
+The ordinary per-target JSON remains the primary history. If its atomic save fails or the directory flush is uncertain, TraceDNS can preserve the original UTF-8 `meta/events/current` document under `<config-path>.history/.raw-history-v1/`. It requires an established local delivery ledger to authenticate the target and the private record; it does not put the raw JSON in SQLite. A successful primary save does not write a recovery record.
+
+On startup, before dispatch or collection, and on bounded passes of the existing worker, eligible records can repair a missing file or its exact recorded predecessor (file identity, size, time and digest). If the intended bytes are already there, recovery flushes them rather than replacing them. No lookup, fresh-observation admission or notification is performed by this repair. The delivery worker may still send an independently pending notification. The original `failed`/`uncertain` save is not reported as `saved` merely because a private copy exists.
+
+- Recovery requires the same configured target incarnation, provider/decoder projection and durable source operation. A deletion/re-add, a newer operation, a conflicting file, an unresolved ledger, or an ephemeral CLI target/server override does not authorize a restore. A signed DHT history additionally requires a verified finalized checkpoint for that target; a pending ticket or retained last-good value alone is not enough.
+- Before staging and again for replay, TraceDNS checks the target name and decoded strings as well as the exact JSON bytes against configured credentials, including the selected alerts configuration. This also catches matches in numbers or across punctuation. If safe retention cannot be established, no new private copy is written. Records are authenticated, not encrypted. Treat the directory as sensitive. Do not edit or replace files while the application is running; stop it before making a filesystem-level backup, and keep the history directory and its ledger together.
+- The journal admits at most 128 entries, 8 MiB in total and 1 MiB per JSON body, with room for one temporary replay body. A full, inaccessible or damaged journal does not block ordinary observations or evict previous evidence. Conflicting and incomplete records are left in place. Check disk space/permissions when `history_persistence` is reported; the diagnostic is not a delivery gap and is sticky within the process.
+- Two failed writes can share a source operation (for example, an incomplete cycle changed only its counters). Only an increasing version from the same live target owner, with the exact same predecessor, can supersede an unsigned recovery document. TraceDNS first confirms a private, non-replayable copy of the older bytes. If there is not enough space for both writes or the old bytes are no longer eligible to copy, the first recovery document stays untouched. A newly issued live owner does not inherit the previous owner's version order.
+- An interrupted replay can reuse its own verified temporary file when the filesystem preserves the required user extended attribute. An unknown or changed temporary file is never adopted. Confirming already-installed bytes needs no additional slot. File and directory synchronization runs outside the configuration and repository locks; a raw write still holds the configuration lock long enough to protect credential consent.
+
+If the startup pass runs out of time, the first observation for a target gets a bounded check for its exact source record before it copies history. It does not replay other targets first. If a restored file was flushed successfully but the private receipt could not be unlinked, the same process can retry just that acknowledgement; it does not rewrite the file a second time. A target deletion may return `raw_history_may_be_retained`: the live target is gone, but private evidence may remain. This is not a claim of secure erasure.
+
+This is conditional local process-restart recovery, not an unlimited archive or a two-file transaction. An exit before a recovery record commits, or a failure that prevents both writes, can still lose the unwritten JSON. There is no guarantee for power loss, an independently modified live directory or a mismatched filesystem backup. The credential checks do not certify arbitrary observed content as secret-free.
+
+### Freeing journal space without deleting evidence (Linux)
+
+Stop TraceDNS cleanly. From the project directory, use the same OS account and application Python. Supply the existing private history directory and a **new sibling** on the same filesystem. For example, replace these paths with your own:
+
+```sh
+python -m monitor.raw_history_archive --history-dir /srv/tracedns/config.json.history --archive-dir /srv/tracedns/history-archive-01
+```
+
+The default is a read-only preview: it reports the number of records and how many are eligible without creating a directory. If the preview is as expected, repeat the same command with `--apply`. It can move at most eight records per invocation. For another batch, preview again with a different unused sibling name. The move preserves the original inode; it never copies the plaintext into a new file, overwrites a destination, or changes the delivery ledger. The archive is still sensitive plaintext, not a backup of active history or a secure deletion.
+
+Only authenticated older versions that can no longer replay, or old source operations independently witnessed by an Added delivery receipt and proved obsolete by the committed target configuration, qualify. A missing cursor or a missing delivery receipt alone is not proof. Ambiguous records stay in place. A live lock, unclean or incomplete ledger, unverified files, or a leftover stage can prevent the operation. Do not remove lock files or stages to force it through.
+
+The CLI prints only `status`, `records`, `eligible` and `archived`. `busy`, `refused` and `incomplete` exit nonzero. If a batch is `incomplete`, keep **both** directories: individual moves are atomic, the batch is not. `archived` counts moves observed, not a guarantee that a directory flush survived a crash. Do not delete either directory or reuse the partial destination.
+
 ## 2026 resilience substep 3a — delivery-only recovery
 
 This substep implements **resumption of already-durable delivery**, not completion of

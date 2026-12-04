@@ -440,10 +440,14 @@ class DeliveryStore:
         finally:
             db.close()
 
-    def binding_key(self):
+    def binding_key(self, *, blocking=True):
         """Private registry input, never a public health field."""
-        with self._lock:
+        if not self._lock.acquire(blocking=blocking):
+            return None
+        try:
             return bytes.fromhex(self._control["binding_key"]) if self._ready else None
+        finally:
+            self._lock.release()
 
     def _validated_control(self, epoch):
         saved = self._read_control()
@@ -513,6 +517,28 @@ class DeliveryStore:
                 return row[0] if row else None
             except sqlite3.Error:
                 return None
+
+    def history_source(self, target, signature, revision, *, signed=None):
+        """Read, never create, authority for an optional raw-file write. No body enters SQL."""
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            if (not self._ready or self._closed or self._stopping or self._db is None
+                    or self._unresolved or self._gap or self._control.get('revision') != revision):
+                return None
+            row = self._one('SELECT incarnation,operation FROM cursor WHERE target=? AND signature=? AND tracked=1',
+                            (target, signature))
+            if row is not None and signed is not None:
+                finalized = self._one('SELECT data FROM dht_state WHERE target=? AND pending IS NULL', (target,))
+                if finalized is None or finalized[0] != encode(signed):
+                    return None
+            if row is not None:
+                return tuple(row)
+        except sqlite3.Error:
+            pass
+        finally:
+            self._lock.release()
+        return None
 
     def _prune_cursors(self, active_projection):
         last = ""
@@ -755,16 +781,20 @@ class DeliveryStore:
         self._publish_diagnostics(wall)
         self._health_cache = (health, anchors)
 
-    def note_history_failure(self):
+    def note_history_failure(self, *, blocking=True):
         """Sticky process diagnostic, not a ledger gap or raw-history receipt.
 
         A later single-domain save cannot prove all prior failed histories saved.
         No implicit clear on refresh, ACK, or a different domain's success.
         """
-        with self._lock:
+        if not self._lock.acquire(blocking=blocking):
+            return
+        try:
             self._history_failed = True
             if self._health["storage_ok"] and not self._gap:
                 self._health = {**self._health, "last_error": "history_persistence", "status": "degraded"}
+        finally:
+            self._lock.release()
 
     def bootstrap(self, active_projection, legacy_grace, authority):
         with self._lock:

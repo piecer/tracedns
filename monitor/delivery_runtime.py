@@ -17,6 +17,7 @@ from .delivery_progress import counter, elapsed
 from .state_utils import collect_domain_managed_ips
 from .targets import providers_for
 from .removal_grace import load_legacy_grace
+from .raw_history_retry import RawHistoryRetry
 
 
 def digest(value):
@@ -53,6 +54,7 @@ class DeliveryRuntime:
         self._teams_test_clock = time.monotonic
         self._teams_test_next = 0.0
         self.history_persistence = 'saved'
+        self.raw_history = RawHistoryRetry(self, history_dir, ini_path)
         self._restore_dht_checkpoints()
         with self.config.lock, self.repository._coord:
             self.selected_alerts = select_alert_configuration(self.config.raw, ini_path)
@@ -60,6 +62,7 @@ class DeliveryRuntime:
             self.store.bootstrap(self.projection(), load_legacy_grace(history_dir), self.authority())
             self.repository.delivery_runtime = self
             self.repository._publish_lookup_health()
+        self.raw_history.recover(startup=True)
         self._attach_registry()
         from mispupdate_code import run_observation_hook
         self.worker = DeliveryWorker(self.store, claim_admission=self.claim_admission, clock=clock,
@@ -120,6 +123,7 @@ class DeliveryRuntime:
                     self.store.bootstrap(self.projection(), legacy, self.authority())
         elif state['state'] == 'recovering':
             return state  # busy owner or another bounded abandoned-claim page
+        self.raw_history.recover()
         with self.config.lock, self.repository._coord:
             if (self._source_refresh_pending and self.repository.lookup_runtime is not None
                     and not self.stopping):

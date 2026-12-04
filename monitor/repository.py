@@ -1,7 +1,6 @@
 """Application-owned target leases for monitor state publication.
 
-The configuration owner changes target membership. Collectors retain the lease
-captured with their configuration, never reacquiring authority by target name.
+Reconfiguration owns membership; collectors never transfer a captured lease or its version history by name.
 """
 from dataclasses import dataclass, field
 from copy import deepcopy
@@ -29,6 +28,7 @@ class _Target:
     version: int = 0
     lookup_failed: bool = False
     lookup_uncertain: bool = True
+    raw_history_owner: str | None = None  # allocated only for a failed, eligible save
 
 
 @dataclass(frozen=True)
@@ -207,6 +207,14 @@ class MonitorStateRepository:
                 bump_state_version()
             return leases
 
+    def existing_lease(self, name):
+        """Recovery may use a configured, initialized target, never enroll one by name."""
+        with self._coord, state_lock():
+            target = self._targets.get(name)
+            if target and target.active and name in self.current and name in self.history:
+                return TargetLease(name, target, self.current[name], self.history[name])
+        return None
+
     def valid(self, lease):
         # This method never takes _coord: result publication already holds the
         # state lock, and taking locks in reverse order would deadlock purge.
@@ -219,6 +227,9 @@ class MonitorStateRepository:
 
     def observation_candidate(self, lease):
         """Detach source state once; the version remains part of admission CAS."""
+        retry = getattr(self.delivery_runtime, 'raw_history', None)
+        if retry is not None:
+            retry.before_observation(lease)  # before taking locks or starting a DHT ticket
         with self._coord, state_lock():
             if not self.valid(lease):
                 return None

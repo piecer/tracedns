@@ -169,28 +169,28 @@ def build_arg_parser():
     return parser
 
 
+def _parse_startup_args():
+    """Argparse replaces a preseeded marker only when it consumes that option."""
+    parser = build_arg_parser()
+    fields = ('domains', 'servers', 'interval', 'max_workers')
+    missing = object()
+    args = parser.parse_args(namespace=argparse.Namespace(**dict.fromkeys(fields, missing)))
+    supplied = {name: getattr(args, name) is not missing for name in fields}
+    for name, present in supplied.items():
+        if not present:
+            setattr(args, name, parser.get_default(name))
+    return args, supplied
+
+
 def main():
     _setup_logging()
-
-    args = build_arg_parser().parse_args()
+    args, cli_specified = _parse_startup_args()
     from security.startup import open_security
     try:
         security_store = open_security(args)
     except (ValueError, OSError) as exc:
         logger.error('Security startup failed; reason=%s', diagnostic_reason(exc))
         raise SystemExit(2) from None
-
-
-    def specified(*options):
-        return any(arg == option or arg.startswith(option + '=')
-                   for arg in sys.argv[1:] for option in options)
-
-    cli_specified = {
-        'domains': specified('-d', '--domains'),
-        'servers': specified('-s', '--servers'),
-        'interval': specified('-i', '--interval'),
-        'max_workers': specified('--max-workers'),
-    }
 
     # parse CLI domains
     if args.domains:
@@ -228,10 +228,11 @@ def main():
     interval0 = interval_arg if cli_specified['interval'] else bounded_int(file_cfg.get('interval'), interval_arg, 1, 86400)
     max_workers0 = max_workers_arg if cli_specified['max_workers'] else bounded_int(file_cfg.get('max_workers'), max_workers_arg, 1, 64)
 
-    # shared config state (mutated by HTTP API)
+    # Only the persisted target/provider configuration can authorize restart recovery.
     config_lock = threading.RLock()
     shared_config = deepcopy({k: v for k, v in file_cfg.items() if not k.startswith('_')})
     shared_config.update({
+        '_raw_history_session_only': not config_path or not file_cfg or cli_specified['domains'] or cli_specified['servers'],
         '_config_revision': int(file_cfg.get('config_revision') or 0),
         'config_revision': int(file_cfg.get('config_revision') or 0),
         'domains': domains0,
@@ -245,7 +246,6 @@ def main():
         'DEFAULT_SNS_PROXY_HOSTS': list(file_cfg.get('DEFAULT_SNS_PROXY_HOSTS',
                                        file_cfg.get('DEFAULT_SOLAR_PROXY_HOSTS', DEFAULT_SOLAR_PROXY_HOSTS)) or []),
     })
-
 
     # The same compiler and publication owner serve startup and HTTP writes.
     config_service = ConfigService(shared_config, config_lock, config_path)
