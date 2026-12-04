@@ -30,7 +30,15 @@ iterators and existing exception/publication semantics are preserved. Regression
 coverage is in `tests/test_engine_result_cleanup.py`; executor retirement no
 longer relies on delayed generator finalization after a consumer failure.
 
-One requirement remains open, so this file must not be deleted yet:
+## R44 — conditional raw JSON recovery
+
+The working implementation stores eligible failed original writes in a bounded private file journal. Restart can restore the exact document without a new observation or notification. It does not overwrite a different predecessor or resurrect a retired target. See [the runtime contract and its limits](docs/DELIVERY_CONTRACT.md#recovering-a-failed-raw-history-save), `tests/test_raw_history_retry.py` and `tests/test_raw_history_guards.py`. The older SQLite launcher experiment was not adopted and its failures are not being reclassified as successes.
+
+The restart regression forces a real filesystem replacement error, exits the writer without cleanup and compares the restored JSON with its original byte digest in another process. It checks acknowledged and pending notifications separately. At capacity, the runtime can reuse its own interrupted replay file; old or ambiguous evidence is not automatically evicted. An operator can [preview and move proven-obsolete records](docs/DELIVERY_CONTRACT.md#freeing-journal-space-without-deleting-evidence-linux) with the application stopped.
+
+### Earlier requirement and design review (before implementation)
+
+At the time of this review one requirement remained open:
 
 **Durable raw-history retry after write failure and process exit.** Atomic JSON
 replacement, later recollection and a surviving delivery ledger do not recover
@@ -54,7 +62,7 @@ The user authorized a local commit of the verified ENS/engine changes and these
 design/status documents. No live provider/model calls, production restart,
 deployment or push are included. Caller-owned untracked files remain excluded.
 
-## R44 checkpoint — 2026-12-03
+## Historical R44 checkpoint — 2026-12-03
 
 **R44 remains open; product implementation has not started.** The completed
 non-runtime closeout and its evidence limits are recorded in
@@ -288,5 +296,4 @@ The historical design-candidate list is superseded by the current status above.
 Production cycle-wide scheduling, owned lifecycle metadata persistence and
 SIGTERM/relationship-executor shutdown are now implemented and covered by
 retained regressions. Strict fresh decoder-option admission is included in this
-follow-up. ENS normalization is implemented as described above; durable
-raw-history retry remains open.
+follow-up. See the R44 section above for the current raw-history behavior.

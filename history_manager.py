@@ -89,6 +89,20 @@ def load_history_files(history_dir):
     return h
 
 
+def history_document(history_obj):
+    """The one canonical payload, shared by the ordinary writer and its retry."""
+    if isinstance(history_obj, list):
+        events = trim_history_events(history_obj)
+        ts = [e['ts'] for e in events if isinstance(e, dict) and 'ts' in e]
+        return {'meta': {'first_seen': min(ts) if ts else 0, 'last_changed': max(ts) if ts else 0},
+                'events': events, 'current': {}}
+    if not isinstance(history_obj, dict):
+        history_obj = {}
+    current = history_obj.get('current', {})
+    return {'meta': history_obj.get('meta', {}), 'events': trim_history_events(history_obj.get('events', [])),
+            'current': current if isinstance(current, dict) else {}}
+
+
 def persist_history_entry(history_dir, domain, history_obj, *, commit=None, detailed=False):
     """
     도메인의 히스토리를 파일에 저장합니다.
@@ -109,19 +123,7 @@ def persist_history_entry(history_dir, domain, history_obj, *, commit=None, deta
     try:
         ensure_history_dir(history_dir)
         fn = history_file_path(history_dir, domain)
-        # normalize to dict
-        if isinstance(history_obj, list):
-            events = trim_history_events(history_obj)
-            ts_list = [e.get('ts', 0) for e in events if isinstance(e, dict) and 'ts' in e]
-            meta = {'first_seen': min(ts_list) if ts_list else 0, 'last_changed': max(ts_list) if ts_list else 0}
-            to_write = {'meta': meta, 'events': events, 'current': {}}
-        elif isinstance(history_obj, dict):
-            meta = history_obj.get('meta', {})
-            events = trim_history_events(history_obj.get('events', []))
-            current = history_obj.get('current', {}) if isinstance(history_obj.get('current', {}), dict) else {}
-            to_write = {'meta': meta, 'events': events, 'current': current}
-        else:
-            to_write = {'meta': {}, 'events': [], 'current': {}}
+        to_write = history_document(history_obj)
         # Preparation is private; the owner fences the final replace against
         # concurrent target revocation without holding its lock during encoding.
         with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=history_dir,

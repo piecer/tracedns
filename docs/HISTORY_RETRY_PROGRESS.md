@@ -1,12 +1,24 @@
 # Durable raw-history retry: progress checkpoint
 
+## Current product path
+
+The runtime now retries eligible original documents using a bounded private file journal. It does not depend on the experimental SQLite recovery launcher. See the [runtime contract, limits and operator guidance](DELIVERY_CONTRACT.md#recovering-a-failed-raw-history-save). `tests/test_raw_history_retry.py` exercises abrupt process exit, startup restoration and the real producer's signed lifecycle write; `tests/test_raw_history_guards.py` covers conflicts, deletion, credentials, capacity and diagnostics.
+
+`tests/test_raw_history_versions.py` cuts an actual writer immediately before and after a same-source version switch: the old document is eligible before the switch and only the new one is eligible after it. `tests/test_raw_history_replay_lifecycle.py` exercises the first-observation check, cleanup-only retries, a reissued live lease, and slow or uncertain disk synchronization without a second canonical write.
+
+The separate-process regression forces the real canonical replacement to fail and abruptly exits the writer. The reader checks the restored file against the writer’s original staged-byte digest. With two already acknowledged notifications, an actual worker pass makes zero provider calls; with two still pending, the same two operations remain pending. These are local restart guarantees, not an exactly-once claim for remote delivery.
+
+A full journal does not discard evidence. `tests/test_raw_history_stage_resume.py` covers an interrupted replay at the real entry and byte ceilings; the runtime lifecycle test checks startup reuse of the original temporary inode without allocating another. For stopped-instance space recovery, use the [offline preview and archive procedure](DELIVERY_CONTRACT.md#freeing-journal-space-without-deleting-evidence-linux). It does not authorize restoring old versions.
+
+## Historical SQLite experiment checkpoint
+
 As of **2026-12-03**, based on application source at
 `8d4f4c44007de70a099abbcca42d92d95ec8780b`.
 
-**R44 remains OPEN. Product implementation has not started.** This checkpoint
+**At this checkpoint R44 remained OPEN; product implementation had not started.** It
 records a completed non-runtime evidence closeout, not source clearance, native
 recovery acceptance, or a working durable-history feature. The existing
-[best-effort delivery/history contract](DELIVERY_CONTRACT.md) remains authoritative.
+[delivery/history contract](DELIVERY_CONTRACT.md) then provided best-effort raw writes only.
 The proposed implementation is in [HISTORY_RETRY_DESIGN.md](HISTORY_RETRY_DESIGN.md);
 [REVIEW.md](../REVIEW.md) retains the unresolved requirement.
 
@@ -109,7 +121,7 @@ current unassigned values, and all existing numeric/Boolean fields stayed equal.
 No candidate source, frozen test, or original failed receipt changed during that
 closeout.
 
-## Gates still required before R44 can close
+## Outstanding gates for that historical design
 
 1. Resolve SR-01/SR-02 through the bounded regression/correction contract and
    obtain exact-source clearance; retain the frozen evidence.

@@ -483,6 +483,10 @@ queries the transaction's node rather than assuming `namehash(name)`. See the
 Read the [resend guide](docs/DELIVERY_RESEND.md) before using manual resend, and
 the [delivery diagnostics guide](docs/DELIVERY_DIAGNOSTICS.md) when investigating failures.
 
+If a target's history JSON cannot be saved, TraceDNS can keep a private copy and
+restore the exact document on restart without resending alerts. A copy is not
+guaranteed if both writes fail. See [history recovery and its limits](docs/DELIVERY_CONTRACT.md#recovering-a-failed-raw-history-save).
+
 <details>
 <summary>Removal grace, reappearance suppression and persistence</summary>
 

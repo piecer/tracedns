@@ -160,11 +160,13 @@ def _domain_storage_name(domain: DomainSpec) -> str:
 
 def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
                      cycle_quality=None, positive_observations=None, lookup_runtime=None,
-                     target_deadline=None, owned_dht_token=None, eligible=None, target_complete=None, **kwargs):
+                     target_deadline=None, owned_dht_token=None, dht_finish_out=None,
+                     eligible=None, target_complete=None, **kwargs):
     """Production collects privately, admits once, then publishes independently."""
     if lookup_runtime is not None:
         from .lookup_runtime import NotDispatched
         entries, quality, statuses = [], [], []
+        finished_dht = []  # single DHT provider, private to this target cycle
         for server, value, error, ticket in lookup_runtime.collect(
                 kwargs['domain'], kwargs['servers'], kwargs.get('registry_view'),
                 target_lease, target_deadline):
@@ -188,6 +190,7 @@ def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
                     quality.append(False)
                     continue
                 args['owned_dht_token'] = ticket.dht_token
+                args['dht_finish_out'] = finished_dht
             provider_quality = []
             entries.extend(run_domain_cycle(state_repository=state_repository,
                 target_lease=target_lease, cycle_id=cycle_id, cycle_quality=provider_quality,
@@ -200,7 +203,8 @@ def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
         complete = (bool(quality) and all(quality)
                     and set(kwargs['servers']) == set(kwargs.get('active_servers', kwargs['servers'])))
         accepted = _owned_lifecycle(state_repository, target_lease, statuses, complete, kwargs,
-                         lambda: not lookup_runtime.stopping and lookup_runtime.clock() < target_deadline)
+                         lambda: not lookup_runtime.stopping and lookup_runtime.clock() < target_deadline,
+                         finished_dht=finished_dht[0] if len(finished_dht) == 1 else None)
         state_repository.lookup_target_progress(target_lease, complete=complete,
             accepted=bool(accepted), successful=any(s != 'error' for s in statuses))
         return entries
@@ -267,27 +271,38 @@ def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
         cycle_quality.append(accepted and bool(quality) and all(quality))
     if not accepted:
         return []
+    if dht_finish_out is not None and admission.get('dht_token') and observation is not None:
+        dht_finish_out.append((version + 1, admission['dht_token']))
     if positive_observations is not None:
         for target, providers in private_positive.items():
             positive_observations.setdefault(target, {}).update(providers)
-    _persist_admitted(state_repository, target_lease, history, kwargs['history_dir'], eligible=eligible)
+    _persist_admitted(state_repository, target_lease, history, kwargs['history_dir'], version=version + 1,
+                      operation=observation['source_operation_id'] if observation else None, eligible=eligible,
+                      finished_dht=admission.get('dht_token'))
     return entries
 
 
-def _persist_admitted(repository, lease, history, history_dir, *, eligible=None):
+def _persist_admitted(repository, lease, history, history_dir, *, version, operation, eligible=None, finished_dht=None):
     runtime = repository.delivery_runtime
-    try:
-        persistence = persist_history_entry(history_dir, lease.name, history, detailed=True,
-            commit=lambda temporary, destination: repository.commit_history(lease, temporary, destination,
-                **({'eligible': eligible} if eligible is not None else {})))
-    except Exception:
-        persistence = 'failed'
-    runtime.history_persistence = persistence if isinstance(persistence, str) else ('saved' if persistence else 'failed')
-    if runtime.history_persistence != 'saved':
-        runtime.note_history_failure()
+
+    def current():
+        return not runtime.stopping and lease.target.version == version and (eligible is None or eligible())
+
+    with runtime.raw_history.pin(lease, version) as prior:
+        try:
+            persistence = persist_history_entry(history_dir, lease.name, history, detailed=True,
+                commit=lambda temporary, destination: repository.commit_history(lease, temporary, destination,
+                                                                                eligible=current))
+        except Exception:
+            persistence = 'failed'
+        outcome = persistence if isinstance(persistence, str) else ('saved' if persistence else 'failed')
+        runtime.history_persistence = outcome
+        if outcome != 'saved':
+            runtime.note_history_failure()
+            runtime.raw_history.remember(lease, prior, history, eligible, operation, finished_dht)
 
 
-def _owned_lifecycle(repository, lease, statuses, complete, args, eligible):
+def _owned_lifecycle(repository, lease, statuses, complete, args, eligible, *, finished_dht=None):
     candidate = repository.observation_candidate(lease)
     if candidate is None or repository.producer_stopping or repository.delivery_runtime.stopping or not eligible():
         return
@@ -315,7 +330,9 @@ def _owned_lifecycle(repository, lease, statuses, complete, args, eligible):
             'observed_at': repository.delivery_runtime.clock(), 'label': lease.name,
             'source_type': str(domain.type).upper()}
     if repository.accept_observation(lease, version, current, history, failures, observation, eligible=eligible):
-        _persist_admitted(repository, lease, history, args['history_dir'], eligible=eligible)
+        _persist_admitted(repository, lease, history, args['history_dir'], version=version + 1,
+                          operation=observation['source_operation_id'] if observation else None, eligible=eligible,
+                          finished_dht=finished_dht[1] if finished_dht and finished_dht[0] == version else None)
         return True
     return False
 
