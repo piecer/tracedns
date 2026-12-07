@@ -51,6 +51,38 @@ bash scripts/ci/audit_environment.sh "$PYTHON" /path/to/new-tools/bin/pip-audit 
 The network wrapper refuses host-network fallback. It needs Linux network
 namespaces, `ip`, and `setpriv`; on hosts disallowing user namespaces it tries
 passwordless `sudo unshare` and drops all capabilities before running tests.
+
+### Local test failures: TLS and archive permissions
+
+If the TLS adapter tests fail at `get_ca_certs(binary_form=True)[0]`, the
+candidate Python hasn't loaded any CA certificates into that context. Set
+`SSL_CERT_FILE` to your system's trusted CA bundle before invoking the wrapper
+(the Debian/Ubuntu path is shown above). Do not disable TLS verification.
+
+If archive tests report `refused` with zero records on a rootless Linux or WSL
+run, check ownership **inside** the wrapper: `bash scripts/ci/loopback_only.sh stat -c '%u %a %n' /home`.
+A host-root-owned `/home` can appear as UID `65534` in the single-user namespace.
+The archiver correctly rejects that ancestor even when the test's own directory
+is mode `0700`. Changing the leaf's permissions won't fix its ancestry.
+
+For this case, use a fresh, private scratch directory as `/tmp` **only inside a
+private mount namespace**. Run from the project root with the checkout, candidate
+Python and tools outside `/tmp`; keep `PYTHON` and `SSL_CERT_FILE` set as above.
+The normal wrapper still enforces loopback-only networking and drops capabilities
+before running the tests. Neither the host's `/tmp` nor archive policy is changed.
+
+```bash
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/tracedns-tests.XXXXXXXX") &&
+unshare --user --map-current-user --keep-caps --mount --propagation private \
+  bash -euc 'mount --bind "$1" /tmp; export TMPDIR=/tmp; exec bash scripts/ci/loopback_only.sh make test' \
+  tracedns-tests "$scratch"
+```
+
+Test artifacts remain in `$scratch` after the command exits. If private mounts
+are unavailable, use a supported Linux runner rather than bypassing isolation.
+
+### Dependency audit
+
 The audit runs separately with network access. Its output directory must not
 already exist. Scanner errors, skipped packages, incomplete/empty JSON, and
 known vulnerabilities fail the gate. No advisory suppressions are configured.

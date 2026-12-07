@@ -145,9 +145,12 @@ python dns_monitor.py \
 1. **Settings**의 **Advanced server configuration**을 열고 예제의 루프백 리졸버를
    사용할 DNS 리졸버로 바꾼 뒤 저장합니다. 로컬 리졸버를 운영 중인 경우에만
    그대로 두세요.
-2. **Domain Verify**를 열고 직접 선택한 대상을 입력한 뒤 유형과 디코더를 고릅니다.
-   반환된 값을 검토한 후 모니터링에 추가합니다.
-3. **Status**에서 저장된 대상을, **All IPs**에서 추출된 주소를 확인합니다.
+2. **Domain Verify**에 조회할 도메인을 입력합니다. 일반 A 레코드라면 유형은 **A**,
+   **A Decode**는 `none`으로 두고 **Include VT score**와 **Try all decoders**를 해제합니다.
+   **Validate Domain**을 누르면 한 번만 조회합니다. **DNS server results**에서 반환된
+   주소를 확인하세요. 이 단계에서는 모니터링 대상에 등록되지 않습니다.
+3. 계속 관찰할 도메인이라면 **Add Verified Domain**을 눌러 등록합니다. 다음 조회 주기가
+   지나면 **Status → Details**에서 관측값을, **All IPs**에서 해당 주소와 연결된 대상을 확인할 수 있습니다.
 4. 외부 정보 보강이나 알림은 해당 연동을 설정한 후에만 활성화합니다.
 
 이 절차는 루프백에서만 평문 HTTP를 사용합니다. 다른 컴퓨터에서 대시보드에

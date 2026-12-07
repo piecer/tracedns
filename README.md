@@ -2,7 +2,7 @@
 
 # TraceDNS
 
-**Follow the infrastructure behind an indicator, not just its latest IP.**
+Track which IP addresses a record publishes, when they change, and where else they appear.
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
@@ -11,97 +11,38 @@
 
 [English](README.md) · [한국어](README.ko.md)
 
-[**Quick Start**](#quick-start) · [**Walkthrough**](#an-investigation-from-start-to-finish) · [**Supported sources**](#decoders-and-advanced-target-types) · [**REST API**](docs/API.md) · [**Docs**](#documentation)
+[Quick Start](#quick-start) · [Monitor your first domain](#monitor-your-first-domain) · [Investigate an IP list](#inside-botnet-ip-analysis) · [REST API](#rest-api-and-external-clients) · [Troubleshooting](#troubleshooting)
 
 </div>
 
----
+TraceDNS is a self-hosted web dashboard for monitoring DNS and investigating IP
+addresses. For example, if a TXT record starts publishing a different address,
+you can open that target's history, compare the recorded values and see which
+other monitored targets have reported the same IP. A shared IP is a lead, not
+proof that the targets have the same owner.
 
-> A TXT record can hide an address.
-> A naming record can change its endpoint.
-> A list of IPs can share infrastructure without belonging to the same campaign.
-
-**TraceDNS** is a self-hosted monitoring and investigation tool for analysts who need
-to track infrastructure published through DNS, blockchain naming records and signed
-DHT records. It brings record collection, address decoding, change history,
-IP relationship analysis and optional notifications into **one web dashboard**, and
-it keeps the underlying observations available for review so analysts can check
-results against the available evidence.
+Start with an ordinary DNS A record. [Other supported sources](#decoders-and-advanced-target-types)
+include encoded TXT records, blockchain names (ENS and SNS), signed DHT records
+and a specific Polygon RPC profile. No API key is needed for the DNS walkthrough.
 
 <p align="center">
   <img src="docs/images/dashboard.png" alt="TraceDNS dashboard showing synthetic monitoring examples" width="880">
 </p>
 
-*Actual Status view: an uncropped 1366×768 viewport from an isolated local instance
-with reserved synthetic example data and disabled integrations. No production
-data or live threat-intelligence results are shown.*
-
-## How it works
-
-```mermaid
-flowchart LR
-    subgraph SRC["Sources you choose"]
-        A["DNS A / TXT"]
-        B["ENS / SNS"]
-        C["Signed DHT records"]
-        D["Polygon RPC profile"]
-    end
-    SRC --> DEC["Source-specific decoding<br/>and verification where supported"]
-    DEC --> OBS["Observations and change history"]
-    OBS --> UI["Web dashboard"]
-    OBS --> BIA["Botnet IP Analysis<br/>pairs, clusters, evidence"]
-    OBS --> NOTE["Teams / MISP alerts"]
-    OBS --> API["REST API /api/v1"]
-```
-
-## Highlights
-
-| | Feature | What you get |
-| --- | --- | --- |
-| 📡 | **Track a source, not a static list** | Save a source and its decoding settings once; periodic observations and history show how it changes. A configuration edit is never presented as a DNS change. |
-| 🧩 | **Many discovery mechanisms, one view** | DNS A/TXT, ENS, SNS, signed DHT records and a supported Polygon RPC profile feed the same dashboard, with source-specific details kept intact. |
-| 🔓 | **Decode first, then inspect the evidence** | Built-in decoders for plain and encoded addresses, or a constrained custom decoder with **Preview** before you save it. Signed DHT records and the supported authenticated RPC/ENS formats include signature or authentication checks. |
-| 🕸️ | **Relationship clues next to the IPs** | **Botnet IP Analysis** shows pairs, clusters and the evidence behind them, with Graph and Map views, filters and JSON export, for lists of up to 10,000 unique IPs. |
-| 🔔 | **Alerts with an honest delivery state** | Optional Teams / MISP notifications. Delivery diagnostics distinguish *queued* from *delivered*; a 24-hour removal grace and reappearance suppression reduce noise. |
-| 👥 | **Built for teams** | Local accounts, `admin` / `operator` / `viewer` roles, per-user audit records, and an authenticated REST API with an OpenAPI spec and a stdlib-only Python client. |
-
-Teams, MISP and VirusTotal are optional. The starter configuration has no targets
-or integrations enabled; you choose what to monitor and which external services
-to use.
+*Status view from a local instance with synthetic data and no integrations. A fresh install starts empty.*
 
 ## Quick Start
 
-Run a local dashboard on your own machine. **You need:** Python 3.11+, a browser,
-and access to the DNS resolver or discovery service used by your selected targets.
-
-<details>
-<summary>Requirements, optional features and Python 3.10 note</summary>
-
-- Python 3.11 or newer. The Linux verification matrix covers Python 3.11 and 3.12.
-- A browser for the dashboard.
-- Access to the DNS resolver or discovery service used by your selected targets.
-
-The steps below use Python 3.12 and a new virtual environment. Python 3.11 can be
-used in its place. Node.js is needed for browser tests, not to serve the dashboard.
-
-| Optional feature | Additional setup |
-| --- | --- |
-| ENS | Install `requirements-ens.txt` in the same environment and set the ENS RPC URL. Use normal dependency resolution, not `--no-deps`. |
-| VirusTotal | Set a VT API key in Settings. No separate VT SDK is needed. |
-| Teams / MISP | Configure the destination in Settings. PyMISP is included in the base requirements. |
-| GeoIP country fallback | Provide a MaxMind `.mmdb` file through `GEOIP_MMDB_PATH` or `geoip_mmdb_path` in the config. The base requirements include `geoip2`. |
-| Experimental AI | Disabled by default. Admins select native Ollama or OpenAI-compatible Chat Completions and configure URL/model/outbound Bearer key in Settings → AI provider. Native Ollama retains its qualified profile/exact digest; see [AI assistance](docs/LOCAL_AI.md) for destination, privacy and qualification limits. Save is not a connection test. |
-
-If you already run TraceDNS on Python 3.10, prepare and validate a separate
-Python 3.11+ environment before switching. Keep the old environment and consistent
-state backups. These instructions are for a new installation, not an in-place
-upgrade of a running service.
-
-</details>
+These commands start a dashboard on **your own machine**. Use a Linux shell
+(including WSL), Python 3.12 or 3.11 with `venv`, and a browser. You don't need
+Node.js, an API key or a running DNS resolver to reach the sign-in screen.
 
 ### 1. Install in a fresh checkout
 
-Run these commands from the directory containing your `tracedns` checkout:
+From an empty working directory, run `git clone https://github.com/piecer/tracedns.git`,
+then the commands below. If you already have a fresh checkout, start in its parent
+directory. Use `python3.11` in place of `python3.12` if needed. For an existing
+deployment, keep its environment and state separate; this is not an upgrade procedure.
 
 ```bash
 cd tracedns
@@ -113,9 +54,9 @@ python -m pip install -r requirements.txt
 
 ### 2. Create the local configuration and administrator
 
-The example starts with no monitored targets, no external integrations and only
-a loopback DNS server. Do not reuse an existing deployment's configuration or
-account database for this walkthrough.
+Use the empty starter configuration, not a live deployment's files. If
+`dns_config.json` or `local-security/` already exists, stop and use a fresh
+checkout. `cp -n` does not replace an existing configuration.
 
 ```bash
 cp -n dns_config.json_example dns_config.json
@@ -123,8 +64,8 @@ cp -n dns_config.json_example dns_config.json
 python -m security.cli --db ./local-security/auth.sqlite bootstrap admin
 ```
 
-`cp -n` leaves an existing configuration untouched. If one already exists, stop
-and use a separate checkout rather than assuming the starter settings were copied.
+Enter the same password twice (12–128 characters). Continue when you see
+`Account operation completed.` The server must use the same account database below.
 
 ### 3. Start the local dashboard
 
@@ -135,102 +76,58 @@ python dns_monitor.py \
   --http-host 127.0.0.1 --http-port 8000 --insecure-http
 ```
 
-Open `http://127.0.0.1:8000` on the same machine and sign in as `admin`.
-An empty dashboard is expected until you add a target. Keep the terminal running;
-use Ctrl+C when you want to stop this local instance.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and sign in as `admin`.
+An empty **Status** view is the expected result: nothing is being monitored yet.
+Leave the terminal running; Ctrl+C stops the server. To start it again, activate
+the same virtual environment and repeat step 3, not the account bootstrap.
 
-### 4. Add your first target
+**For remote access**, use an [HTTPS reverse proxy](#multi-user-access-and-deployment).
+Do not expose the example's plaintext listener to the network.
 
-1. In **Settings**, open **Advanced server configuration**, replace the sample
-   loopback resolver with a DNS resolver you intend to use, then save. Leave it
-   unchanged only if you run a local resolver.
-2. Open **Domain Verify**, enter an explicitly selected target and choose its type
-   and decoder. Review the returned values before adding it to monitoring.
-3. Check **Status** for the saved target and **All IPs** for its extracted addresses.
-4. Enable external enrichment or notifications only after configuring the
-   corresponding integration.
+<a id="an-investigation-from-start-to-finish"></a>
 
-This walkthrough uses plaintext HTTP on loopback only. For another machine to
-access the dashboard, configure HTTPS as described below; do not simply expose
-this example's listener to the network.
+## Monitor your first domain
 
-**Next:** follow [an investigation from start to finish](#an-investigation-from-start-to-finish),
-or set up [multi-user access and HTTPS](#multi-user-access-and-deployment).
+Choose a hostname you control or are authorized to query and whose IPv4 address
+you know. For this first check, use its **A record**: it contains the address
+directly, so there's nothing to decode.
 
-## An investigation from start to finish
-
-1. **Choose the source.** Start with a target you have deliberately selected from
-   your investigation. Choose DNS, a naming record, a DHT public key or the
-   supported RPC profile; TraceDNS does not subscribe you to research targets.
-2. **Verify before monitoring.** Use **Domain Verify** to inspect the returned
-   record and extracted addresses. For encoded data, compare the available
-   decoding results or preview a custom decoder before saving it.
-3. **Save the target.** Add the verified configuration and choose the polling
-   interval in **Settings**. Review **Status** and history as observations arrive.
-4. **Investigate relationships.** Use **Domain Analysis** for monitored-domain
-   statistics, or **Botnet IP Analysis** for an IP-list investigation. Examine the
-   evidence behind a relationship and the coverage warnings before drawing a conclusion.
-5. **Share or automate.** Export analysis JSON, read observations through the API,
-   or enable Teams/MISP notifications. Check delivery diagnostics before retrying
-   a notification whose outcome is uncertain.
-
-For example, suppose a selected TXT record publishes one encoded address and
-later publishes another. TraceDNS can retain observations of that change and let
-you compare the resulting IPs with the rest of your investigation. A shared
-hosting provider is a lead to inspect, not proof that the two IPs have the same
-operator. This is an illustrative workflow, not a captured incident or a benchmark.
-
-The console keeps results and coverage visible, with one selected target's
-evidence and separate advanced controls. **Details** in Status exposes raw values
-and History; **Manage domains** explicitly enables removal in Domain Analysis.
-Unread counts are not zero, and current-page counts are not global totals. See
-the [console view guide](docs/VIEW_PRESENTATION.md) for scopes, drafts, cancellation
-and the distinction between cached inspection and external work.
+1. In **Settings → Domain settings → Advanced server configuration**, enter your
+   DNS resolver under **Servers**, then click **Save**. Keep `127.0.0.1` only if
+   a resolver runs there. The starter polling interval is 60 seconds.
+2. In **Domain Verify**, enter the hostname, select **Record Type → A** and leave
+   **A Decode** at `none`. Uncheck **Include VT score** and **Try all decoders**.
+   Click **Validate Domain**. Under **DNS server results**, compare the returned
+   address with the one you expect. Validation queries the resolver but does not
+   add the domain to monitoring.
+3. Click **Add Verified Domain** to start monitoring it. After a polling cycle,
+   open **Status → Details** for that target. The raw values show what the resolver
+   returned; **History** lets you see when TraceDNS observed a change.
+4. Open **All IPs** to see which monitored targets reported that address. Use
+   [Botnet IP Analysis](#inside-botnet-ip-analysis) if you want to compare a list
+   of addresses rather than inspect one target's history.
 
 ## Inside Botnet IP Analysis
 
-The workbench is for investigating relationships among IPs whose roles may be
-unknown. Its name does not mean that every input is a bot, an infected host or a
-C2 server.
+Use this screen when you have several IPs and want to know **what evidence links
+them**. The name of the screen is not a verdict about the IPs you enter.
 
-| Part of the workflow | What you can inspect or control |
-| --- | --- |
-| Prepare the input | Paste newline-, comma- or space-separated IPs. Duplicate entries are analyzed once; the input supports up to 10,000 valid unique IPs. |
-| Add context | Use available VirusTotal infrastructure data, optional GeoIP country fallback, local DNS provenance and context from a selected MISP event. Availability depends on configuration and retained data. |
-| Choose the analysis profile | Start with Balanced, or select Conservative, Aggressive or saved Custom settings. Advanced controls include pair-selection and neighbor limits. |
-| Follow the job | Observe progress and request cancellation. Stopped browser polling is not confirmation that server work stopped. |
-| Review the results | Inspect pair and cluster tables, or switch to Graph and Map. Filter results by IP, owner, country or evidence. |
-| Check coverage | Read the coverage/quality indicators alongside the results. A bounded or partially enriched result is not an exhaustive search. |
-| Keep a copy | Export the analysis as JSON for review or downstream processing. |
+1. Paste your addresses into **Input IP list**, separated by spaces, commas or
+   newlines (up to 10,000 unique IPs). Leave **Analysis profile** on **Balanced**
+   and click **Analyze Relationships**.
+2. Check **Coverage** before interpreting the results. Open **Table → Show pairs**
+   and inspect a pair: did the same monitored domain report both addresses, or
+   do they merely share a hosting provider? Missing DNS history or VirusTotal
+   data limits what the analysis can tell you.
+3. Use **Graph** to follow connections and **Export JSON** to keep the result.
+   A cluster can include IPs linked through an intermediary; it does not mean
+   every pair has a direct link, or that any host is infected.
 
-Relationships can draw on shared domains, infrastructure attributes and available
-TLS or threat-intelligence context. The graph is a bounded view of the analysis,
-not a map of every host or every possible relationship. A cluster is a connected
-group of accepted relationships; it does not establish that every member is
-directly related to every other member.
-
-VirusTotal enrichment and MISP context are optional external inputs. Their
-presence, absence or age affects what can be concluded. Review the underlying
-observations before using a relationship score to prioritize follow-up work.
-
-**Inspect pair/cluster** opens cached evidence only. **Analyze cluster** replaces
-the input and runs Per-IP enrichment; activating a Map country replaces input and
-reruns relationship analysis. A failed rerun retains the previous successful
-result/export as stale, with its coverage warnings still visible.
-
-## Where it fits
-
-| Your task | What to do in TraceDNS | What to take away |
-| --- | --- | --- |
-| Follow infrastructure found during malware analysis | Register the selected record source and validate its decoder. | Current extracted addresses and a history of observed changes. |
-| Triage a set of suspicious IPs | Paste the IP list into Botnet IP Analysis and review relationship evidence. | Candidate relationships to investigate, not an automatic infection verdict. |
-| Track a signed or on-chain configuration source | Select the supported DHT, ENS, SNS or RPC target type and inspect its source-specific result. | Published addresses with the available source/authentication context. |
-| Share new observations with a team | Configure Teams or MISP, then monitor delivery health. | Notifications with an explicit delivery state. |
-| Connect a script or external analyst assistant | Use the authenticated REST API and standalone Python client. | Programmatic access under the same roles and audit rules as the UI. |
+Inspecting a pair or cluster reads cached evidence. **Analyze cluster** starts
+per-IP enrichment, and selecting a country on the **Map** reruns the analysis.
+If a rerun fails, the previous successful result and its export are marked stale.
 
 ## Scope and limits
-
-Trust matters in security tooling, so here is what TraceDNS does **not** claim.
 
 TraceDNS is an observation and investigation tool, not an endpoint protection
 agent or a replacement for network telemetry.
@@ -298,10 +195,12 @@ For a strictly trusted wired LAN only, `--insecure-http --allow-insecure-remote-
 | **Status** | Review current target observations and managed/decoded IPs. |
 | **All IPs** | Browse aggregated IPs with pagination and optional VirusTotal enrichment. |
 | **Valid IPs** | View the syntactically valid IP subset. “Valid” does not mean safe or reachable. |
+| **Query** | Look up an IPv4 address or search for text in current values and listed targets' history. Operator/admin searches can also query MISP if configured. |
 | **Domain Verify** | Check a target and compare decoding results before monitoring it. |
 | **Domain Analysis** | Review monitored domains' IP, ASN and country statistics for the current page, plus each domain's NXDOMAIN lifecycle status. |
 | **Botnet IP Analysis** | Investigate IP relationships. Shared infrastructure or a cluster is not proof of infection. |
 | **Settings** | Manage targets, resolvers, polling intervals, integrations, custom decoders and admin AI provider settings. |
+| **Delivery** | See pending and acknowledged totals, then check each channel's latest result and recent failures. |
 
 VirusTotal requests use the available page/budget controls. Increase VT workers
 or budgets only with your API quota in mind. `max_workers` (or `--max-workers`)
@@ -344,6 +243,7 @@ Most users can configure TraceDNS through **Settings**. The saved file is
 | `custom_decoders` | Custom decoder definitions saved through the UI. |
 | `alerts` | Teams, MISP and VirusTotal settings. |
 | `domain_metadata` | Server-managed registration/change timestamps; client-supplied metadata is ignored. |
+| `local_ai` | Optional AI provider settings. Leave disabled unless you intend to send selected evidence to the configured provider. |
 
 The `alerts` object includes `teams_webhook`, `misp_url`, `api_key`,
 `push_event_id`, `vt_api_key`, `vt_cache_ttl_days` and optional
@@ -352,6 +252,12 @@ The `alerts` object includes `teams_webhook`, `misp_url`, `api_key`,
 When updating targets, submit the complete `domains` list. Read and merge existing
 settings before saving: removing a target also removes its history. Use the API's
 revision checks to avoid overwriting someone else's changes.
+
+**Optional integrations:** To enrich IPs with VirusTotal, an administrator can
+add a key in **Settings → Alert integrations**. For country lookup without VT
+coverage, point `GEOIP_MMDB_PATH` or `geoip_mmdb_path` at a MaxMind `.mmdb` file.
+For notifications, see [Alerts and delivery](#alerts-and-delivery). For decoder
+suggestions and evidence explanations, see [AI assistance](docs/LOCAL_AI.md).
 
 ## Decoders and advanced target types
 
@@ -362,7 +268,7 @@ Decoding an IP is not a reachability check or a malware-family attribution.
 | --- | --- |
 | A | Optional `a_decode`, such as `xor32_ipv4`, and `a_xor_key`. |
 | TXT | Select `txt_decode` from the built-in methods or preview a custom decoder. |
-| ENS | Install the ENS dependencies, set the RPC URL, and choose the exact text key and decoder. |
+| ENS | In the active environment, run `python -m pip install -r requirements-ens.txt`. Set `ens_rpc_url` and select the exact text key and decoder. |
 | SNS | Select the SNS target type and its record/decoder settings. |
 | DHT | Supply a public key to observe signed records. Failed, stale or conflicting attempts do not erase last-confirmed IPs. See the [DHT guide](docs/DHT_TRACKING.md). |
 | RPC | Select the supported Polygon AES-128-GCM profile. C2 IP:port is kept separate from relay/download/mining roles. No ENS setup or C2 connection is used. See the [RPC guide](docs/RPC_TRACKING.md). |
@@ -610,8 +516,6 @@ history and account database.
 ## Contributing
 
 Contributions are welcome. Please open issues or PRs with focused changes. When editing or translating user-facing strings, avoid renaming programmatic keys in `dns_config.json`.
-
-If TraceDNS helps your investigations, a ⭐ on the repository helps other analysts find it.
 
 ## License & Authors
 
