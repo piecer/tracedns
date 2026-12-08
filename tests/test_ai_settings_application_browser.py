@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from test_ai_settings_api import app as app_fixture
+from local_ai_privacy_diagnostics import settings_evidence
 from test_local_ai_openai_provider import KEY, envelope, no_proxy as no_proxy, peer, response
 
 app = app_fixture
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.parametrize('scenario', ['delivery-en', 'delivery-ko', 'decoder', 'auth-error',
                                      'request-error', 'rate-error', 'uncertain', 'reconfigure'])
+@settings_evidence
 def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
     upstream = {'auth-error': 401, 'request-error': 400, 'rate-error': 429, 'uncertain': 500}.get(scenario, 200)
 
