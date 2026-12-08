@@ -34,15 +34,24 @@ async function provenance(page,result){
   assert.deepEqual(JSON.parse(await node.textContent()).model,result.model);
 }
 (async()=>{
-  const browser=await chromium.launch({headless:true});let context,deadline;
+  const browser=await chromium.launch({headless:true});let context,deadline,failed=false,failure,observing=true;
+  const remember=error=>{if(!failed){failed=true;failure=error;}};
+  const collectResponse=r=>{
+    if(!observing)return;
+    const p=new URL(r.url()).pathname;
+    if(p.startsWith('/ai/')){
+      const body=(async()=>{const wire=await r.text();assert(!wire.includes(KEY));responses.push({path:p,status:r.status(),wire,json:JSON.parse(wire)});})();
+      // Handle rejection immediately, but keep the original promise: both
+      // drains below keep every read/JSON/disclosure failure fatal.
+      void body.catch(()=>{});
+      pendingBodies.push(body);
+    }
+  };
   try{
     context=await browser.newContext();
-    deadline=setTimeout(()=>void browser.close(),80000);
+    deadline=setTimeout(()=>void browser.close().catch(remember),80000);
     context.on('request',r=>requests.push({path:new URL(r.url()).pathname,url:r.url(),method:r.method()}));
-    context.on('response',r=>{
-      const p=new URL(r.url()).pathname;
-      if(p.startsWith('/ai/'))pendingBodies.push((async()=>{const wire=await r.text();assert(!wire.includes(KEY));responses.push({path:p,status:r.status(),wire,json:JSON.parse(wire)});})());
-    });
+    context.on('response',collectResponse);
     const page=await context.newPage();page.on('pageerror',e=>pageErrors.push(e.message));page.on('console',m=>messages.push(m.text()));
     await page.goto(origin+'/login.html');await page.evaluate(()=>TraceAuth.ready);
     await expect(page.locator('#login-submit')).toBeEnabled();
@@ -134,7 +143,20 @@ async function provenance(page,result){
     fs.writeFileSync(path.join(output,'acceptance.json'),JSON.stringify({scope:'authenticated-real-api-controlled-provider',scenario,page_errors:pageErrors,
       settings_posts:requests.filter(r=>r.path==='/ai/settings'&&r.method==='POST').length,
       job_posts:requests.filter(r=>r.path==='/ai/jobs'&&r.method==='POST').length,observed:await observe()},null,2));
-  }finally{
-    clearTimeout(deadline);try{if(context)await context.close();}finally{await browser.close();}
+  }catch(error){remember(error);}
+  finally{
+    // Fence admission, then drain the stable complete set before closing its
+    // browser owner. Keep the original watchdog active throughout the drain.
+    observing=false;
+    try{if(context)context.removeListener('response',collectResponse);}catch(error){remember(error);}
+    try{
+      const settled=await Promise.allSettled(pendingBodies);
+      for(const result of settled)if(result.status==='rejected')remember(result.reason);
+    }
+    catch(error){remember(error);}
+    clearTimeout(deadline);
+    try{if(context)await context.close();}catch(error){remember(error);}
+    try{await browser.close();}catch(error){remember(error);}
   }
+  if(failed)throw failure;
 })().catch(e=>{console.error(e);process.exitCode=1;});
