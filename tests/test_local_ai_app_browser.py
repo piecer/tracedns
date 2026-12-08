@@ -25,7 +25,8 @@ def source_manifest():
              "local_ai_frontend.js", "local_ai_frontend.css", "http_server.py",
              "http_api_handlers.py", "tests/local_ai_app_fixture.py", "tests/local_ai_app_browser.js",
              "tests/test_local_ai_app_browser.py", "tests/test_local_ai_sources.py",
-             "tests/test_local_ai_provider.py", "tests/test_stage3_core_runtime.py")]
+             "tests/test_local_ai_provider.py", "tests/test_stage3_core_runtime.py",
+             "tests/local_ai_error_diagnostics.py", "tests/local_ai_privacy_diagnostics.py")]
     for directory in ("local_ai", "http_api", "security", "monitor"):
         paths.extend((ROOT / directory).glob("*.py"))
     return {str(p.relative_to(ROOT)): {"sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
