@@ -73,7 +73,9 @@ jobs:
       - name: Canonical unit tests (loopback only)
         env:
           PYTEST_ADDOPTS: -ra --junitxml=artifacts/unit.xml
-        run: bash scripts/ci/loopback_only.sh make test 2>&1 | tee artifacts/unit.log
+          UI_APP_EVIDENCE: artifacts/unit-local-ai-app
+        # Explicit make variables reach child recipes across the clean-env guard.
+        run: bash scripts/ci/loopback_only.sh make test UI_APP_EVIDENCE="$UI_APP_EVIDENCE" 2>&1 | tee artifacts/unit.log
       - name: Security corpus (loopback only)
         env:
           PYTEST_ADDOPTS: --junitxml=artifacts/security-regression.xml
@@ -82,7 +84,8 @@ jobs:
         if: matrix.python == '3.12' && matrix.profile == 'ens'
         env:
           PYTEST_ADDOPTS: -ra --junitxml=artifacts/coverage.xml
-        run: bash scripts/ci/loopback_only.sh make botnet-coverage 2>&1 | tee artifacts/coverage.log
+          UI_APP_EVIDENCE: artifacts/coverage-local-ai-app
+        run: bash scripts/ci/loopback_only.sh make botnet-coverage UI_APP_EVIDENCE="$UI_APP_EVIDENCE" 2>&1 | tee artifacts/coverage.log
       - name: Preserve results and skip reasons
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from local_ai_error_diagnostics import error_record
 from test_http_auth_integration import Client
 from test_local_ai_provider import DIGEST, MODEL, envelope, http_response, peer
 from test_stage3_core_runtime import app_factory
@@ -18,14 +19,12 @@ def application(tmp_path, monkeypatch):
     from security.store import SecurityStore
     from security import http as security_http
     import sys
-    import traceback
     unexpected = []
     log_error = security_http.LOGGER.error
     def observe_error(*args, **kwargs):
         error = sys.exc_info()[1]
         if error is not None:
-            unexpected.append((type(error).__name__, [
-                (frame.f_code.co_name, line) for frame, line in traceback.walk_tb(error.__traceback__)]))
+            unexpected.append(error_record(error))
         return log_error(*args, **kwargs)
     monkeypatch.setattr(security_http.LOGGER, 'error', observe_error)
 
