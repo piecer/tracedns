@@ -5,7 +5,7 @@ import re
 from types import MappingProxyType
 from typing import Any
 
-from http_api.relationship_handlers import _build_pair_assessment
+from http_api.relationship_scoring import _build_pair_assessment
 from http_api.delivery_diagnostics import DIAGNOSTICS_SCHEMA
 from http_api.delivery_health import PROGRESS_SCHEMA
 from local_ai.contracts import AIError

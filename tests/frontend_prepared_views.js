@@ -17,6 +17,8 @@ async function environment(){
    return new Response(JSON.stringify(window.__payload),{status:window.__status||200});
  };});
  await page.addScriptTag({content:fs.readFileSync('auth_frontend.js','utf8')});
+ await page.addScriptTag({content:fs.readFileSync('delivery_health.js','utf8')});
+ await page.addScriptTag({content:fs.readFileSync('ai_settings.js','utf8')});
  await page.addScriptTag({content:fs.readFileSync('dns_frontend.js','utf8')});
  await page.evaluate(()=>TraceAuth.ready);
  return page;

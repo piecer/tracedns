@@ -987,6 +987,107 @@ def _precompile_steps_regex(steps, label='TXT-decoder'):
                 regex_safety.compile_safe_regex(pat, name=f'{label}:{i}')
 
 
+def _build_custom_decoder(steps: list, *, label: str):
+    """Validate and build the TXT DSL, retaining the caller's live steps list."""
+    if not isinstance(steps, list) or not steps:
+        return None
+    allowed_ops = {'regex', 'base64', 'urlsafe_b64', 'xor_hex', 'extract_ip_prefix', 'ascii'}
+    for s in steps:
+        if not isinstance(s, dict) or 'op' not in s:
+            return None
+        if s['op'] not in allowed_ops:
+            return None
+        if s['op'] == 'regex' and 'pattern' not in s:
+            return None
+        if s['op'] == 'xor_hex' and 'key' not in s:
+            return None
+
+    _precompile_steps_regex(steps, label=label)
+
+    def decoder(txt_values, domain=None, **kwargs):
+        out = []
+        seen = set()
+        for v in txt_values or []:
+            for tok in _split_txt_tokens(v):
+                cur = tok
+                cur_bytes = None
+                error = False
+                for step in steps:
+                    op = step.get('op')
+                    try:
+                        if op == 'regex':
+                            pat = step.get('pattern')
+                            m = re.search(pat, cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore')))
+                            if not m:
+                                error = True
+                                break
+                            grp = step.get('group', 1)
+                            cur = m.group(grp)
+                            cur_bytes = None
+                        elif op == 'base64':
+                            # ensure we operate on str
+                            s = cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore'))
+                            cur_bytes = _b64decode_pad(s)
+                            cur = None
+                        elif op == 'urlsafe_b64':
+                            import base64 as _b64
+                            s = cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore'))
+                            try:
+                                cur_bytes = _b64.urlsafe_b64decode(s + '=' * ((4 - len(s) % 4) % 4))
+                            except Exception:
+                                cur_bytes = b''
+                            cur = None
+                        elif op == 'xor_hex':
+                            key_hex = step.get('key', '')
+                            try:
+                                key = bytes.fromhex(key_hex)
+                            except Exception:
+                                key = b''
+                            source = cur_bytes if cur_bytes is not None else (cur.encode('ascii', errors='ignore') if isinstance(cur, str) else b'')
+                            cur_bytes = _xor_bytes(source, key)
+                            cur = None
+                        elif op == 'extract_ip_prefix':
+                            source = cur_bytes if cur_bytes is not None else (cur.encode('ascii', errors='ignore') if isinstance(cur, str) else b'')
+                            ip = _extract_ip_prefix(source)
+                            if not ip:
+                                error = True
+                                break
+                            cur = ip
+                            cur_bytes = None
+                        elif op == 'ascii':
+                            if cur_bytes is not None:
+                                cur = cur_bytes.decode('ascii', errors='ignore')
+                                cur_bytes = None
+                            else:
+                                cur = str(cur)
+                        else:
+                            error = True
+                            break
+                    except Exception:
+                        error = True
+                        break
+
+                if error:
+                    continue
+
+                # final normalization: if bytes of length 4 => IPv4; if string matches IP pattern => accept
+                final_ip = None
+                if cur_bytes is not None and len(cur_bytes) == 4:
+                    final_ip = '.'.join(str(b) for b in cur_bytes)
+                elif isinstance(cur, str):
+                    cand = cur.strip().strip('"')
+                    if _is_valid_ip(cand):
+                        final_ip = cand
+
+                if final_ip and final_ip not in seen:
+                    seen.add(final_ip)
+                    out.append(final_ip)
+
+        return sorted(out)
+
+    return decoder
+
+
 def register_custom_decoder(name: str, steps: list) -> bool:
     """
     안전한 DSL 기반 커스텀 디코더를 런타임에 등록합니다.
@@ -1007,214 +1108,16 @@ def register_custom_decoder(name: str, steps: list) -> bool:
         return False
     if name in TXT_DECODE_METHODS:
         return False
-    if not isinstance(steps, list) or not steps:
+    decoder = _build_custom_decoder(steps, label=f'TXT-decoder:{name}')
+    if decoder is None:
         return False
-
-    # validate steps
-    allowed_ops = {'regex', 'base64', 'urlsafe_b64', 'xor_hex', 'extract_ip_prefix', 'ascii'}
-    for s in steps:
-        if not isinstance(s, dict) or 'op' not in s:
-            return False
-        if s['op'] not in allowed_ops:
-            return False
-        if s['op'] == 'regex' and 'pattern' not in s:
-            return False
-        if s['op'] == 'xor_hex' and 'key' not in s:
-            return False
-
-    _precompile_steps_regex(steps, label=f'TXT-decoder:{name}')
-
-    def make_decoder(steps_inner):
-        def decoder(txt_values, domain=None, **kwargs):
-            out = []
-            seen = set()
-            for v in txt_values or []:
-                for tok in _split_txt_tokens(v):
-                    cur = tok
-                    cur_bytes = None
-                    error = False
-                    for step in steps_inner:
-                        op = step.get('op')
-                        try:
-                            if op == 'regex':
-                                pat = step.get('pattern')
-                                m = re.search(pat, cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore')))
-                                if not m:
-                                    error = True
-                                    break
-                                grp = step.get('group', 1)
-                                cur = m.group(grp)
-                                cur_bytes = None
-                            elif op == 'base64':
-                                # ensure we operate on str
-                                s = cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore'))
-                                cur_bytes = _b64decode_pad(s)
-                                cur = None
-                            elif op == 'urlsafe_b64':
-                                import base64 as _b64
-                                s = cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore'))
-                                try:
-                                    cur_bytes = _b64.urlsafe_b64decode(s + '=' * ((4 - len(s) % 4) % 4))
-                                except Exception:
-                                    cur_bytes = b''
-                                cur = None
-                            elif op == 'xor_hex':
-                                key_hex = step.get('key', '')
-                                try:
-                                    key = bytes.fromhex(key_hex)
-                                except Exception:
-                                    key = b''
-                                source = cur_bytes if cur_bytes is not None else (cur.encode('ascii', errors='ignore') if isinstance(cur, str) else b'')
-                                cur_bytes = _xor_bytes(source, key)
-                                cur = None
-                            elif op == 'extract_ip_prefix':
-                                source = cur_bytes if cur_bytes is not None else (cur.encode('ascii', errors='ignore') if isinstance(cur, str) else b'')
-                                ip = _extract_ip_prefix(source)
-                                if not ip:
-                                    error = True
-                                    break
-                                cur = ip
-                                cur_bytes = None
-                            elif op == 'ascii':
-                                if cur_bytes is not None:
-                                    cur = cur_bytes.decode('ascii', errors='ignore')
-                                    cur_bytes = None
-                                else:
-                                    cur = str(cur)
-                            else:
-                                error = True
-                                break
-                        except Exception:
-                            error = True
-                            break
-
-                    if error:
-                        continue
-
-                    # final normalization: if bytes of length 4 => IPv4; if string matches IP pattern => accept
-                    final_ip = None
-                    if cur_bytes is not None and len(cur_bytes) == 4:
-                        final_ip = '.'.join(str(b) for b in cur_bytes)
-                    elif isinstance(cur, str):
-                        cand = cur.strip().strip('"')
-                        if _is_valid_ip(cand):
-                            final_ip = cand
-
-                    if final_ip and final_ip not in seen:
-                        seen.add(final_ip)
-                        out.append(final_ip)
-
-            return sorted(out)
-
-        return decoder
-
-    TXT_DECODE_METHODS[name] = make_decoder(steps)
+    TXT_DECODE_METHODS[name] = decoder
     return True
 
 
 def create_custom_decoder(steps: list):
-    """
-    주어진 DSL `steps`로 디코더 함수를 생성하여 반환합니다. 등록하지는 않습니다.
-    """
-    if not isinstance(steps, list) or not steps:
-        return None
-    # reuse validation from register_custom_decoder
-    allowed_ops = {'regex', 'base64', 'urlsafe_b64', 'xor_hex', 'extract_ip_prefix', 'ascii'}
-    for s in steps:
-        if not isinstance(s, dict) or 'op' not in s:
-            return None
-        if s['op'] not in allowed_ops:
-            return None
-        if s['op'] == 'regex' and 'pattern' not in s:
-            return None
-        if s['op'] == 'xor_hex' and 'key' not in s:
-            return None
-
-    _precompile_steps_regex(steps, label='TXT-decoder:unregistered')
-
-    def make_decoder(steps_inner):
-        def decoder(txt_values, domain=None, **kwargs):
-            out = []
-            seen = set()
-            for v in txt_values or []:
-                for tok in _split_txt_tokens(v):
-                    cur = tok
-                    cur_bytes = None
-                    error = False
-                    for step in steps_inner:
-                        op = step.get('op')
-                        try:
-                            if op == 'regex':
-                                pat = step.get('pattern')
-                                m = re.search(pat, cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore')))
-                                if not m:
-                                    error = True
-                                    break
-                                grp = step.get('group', 1)
-                                cur = m.group(grp)
-                                cur_bytes = None
-                            elif op == 'base64':
-                                s = cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore'))
-                                cur_bytes = _b64decode_pad(s)
-                                cur = None
-                            elif op == 'urlsafe_b64':
-                                import base64 as _b64
-                                s = cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore'))
-                                try:
-                                    cur_bytes = _b64.urlsafe_b64decode(s + '=' * ((4 - len(s) % 4) % 4))
-                                except Exception:
-                                    cur_bytes = b''
-                                cur = None
-                            elif op == 'xor_hex':
-                                key_hex = step.get('key', '')
-                                try:
-                                    key = bytes.fromhex(key_hex)
-                                except Exception:
-                                    key = b''
-                                source = cur_bytes if cur_bytes is not None else (cur.encode('ascii', errors='ignore') if isinstance(cur, str) else b'')
-                                cur_bytes = _xor_bytes(source, key)
-                                cur = None
-                            elif op == 'extract_ip_prefix':
-                                source = cur_bytes if cur_bytes is not None else (cur.encode('ascii', errors='ignore') if isinstance(cur, str) else b'')
-                                ip = _extract_ip_prefix(source)
-                                if not ip:
-                                    error = True
-                                    break
-                                cur = ip
-                                cur_bytes = None
-                            elif op == 'ascii':
-                                if cur_bytes is not None:
-                                    cur = cur_bytes.decode('ascii', errors='ignore')
-                                    cur_bytes = None
-                                else:
-                                    cur = str(cur)
-                            else:
-                                error = True
-                                break
-                        except Exception:
-                            error = True
-                            break
-
-                    if error:
-                        continue
-
-                    final_ip = None
-                    if cur_bytes is not None and len(cur_bytes) == 4:
-                        final_ip = '.'.join(str(b) for b in cur_bytes)
-                    elif isinstance(cur, str):
-                        cand = cur.strip().strip('"')
-                        if _is_valid_ip(cand):
-                            final_ip = cand
-
-                    if final_ip and final_ip not in seen:
-                        seen.add(final_ip)
-                        out.append(final_ip)
-
-            return sorted(out)
-
-        return decoder
-
-    return make_decoder(steps)
+    """주어진 DSL `steps`로 디코더를 생성하되 등록하지 않습니다."""
+    return _build_custom_decoder(steps, label='TXT-decoder:unregistered')
 
 
 # capture builtin decoder names at module load so we don't allow removing them

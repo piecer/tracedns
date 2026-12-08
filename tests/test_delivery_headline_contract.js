@@ -1,11 +1,7 @@
 // Exercise the actual shipped renderer with an isolated document per sequence.
 const fs = require('node:fs');
-const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const source = fs.readFileSync('dns_frontend.js', 'utf8');
-const start = source.indexOf('// Delivery health owns its lifecycle');
-const end = source.indexOf('\nconst uiOverview', start);
-assert(start >= 0 && end > start);
+const health = require('../delivery_health.js');
 class Element {
   constructor() { this.textContent = ''; this.children = []; }
   appendChild(child) { this.children.push(child); }
@@ -17,9 +13,8 @@ const context = {TextDecoder, AbortController, Response, setTimeout, clearTimeou
   document: {getElementById: id => elements[id], createDocumentFragment: () => new Element(),
     createElement: () => new Element(), addEventListener: () => {}},
   window: {TraceAuth: {}, addEventListener: () => {}}};
-vm.createContext(context);
-vm.runInContext(source.slice(start, end).replace(/\}\)\(\);\s*$/, '  globalThis.healthTest = {validate, render};\n})();'), context);
-for (const health of input.sequence) context.healthTest.render(context.healthTest.validate(health));
+const healthTest = {...health, ...health.install(context)};
+for (const health of input.sequence) healthTest.render(healthTest.validate(health));
 const headline = elements.deliveryStatus.textContent + ' ' + elements.deliveryWarnings.textContent;
 for (const expected of input.contains) assert(headline.includes(expected), JSON.stringify({headline, expected}));
 for (const unexpected of input.excludes || []) assert(!headline.includes(unexpected), JSON.stringify({headline, unexpected}));

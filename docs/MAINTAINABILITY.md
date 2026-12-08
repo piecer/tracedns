@@ -1,0 +1,159 @@
+# Maintaining TraceDNS
+
+This guide describes the ownership boundaries used by the maintainability refactor.
+It is not a claim that all architectural debt has been removed. The execution plan,
+per-stage status and verification receipts are recorded separately.
+
+## Where to make a change
+
+| Change | Primary owner | Keep out of this owner |
+|---|---|---|
+| HTTP method/path wiring and legacy handler methods | `http_api_handlers.py` | New feature-sized calculations or provider workflows |
+| Validate a target before monitoring | `http_api/domain_precheck.py` | HTTP server creation, Local AI service creation, persistent configuration writes |
+| Current/history observations to IP rows | `http_api/ip_projection.py` | Locks, snapshot acquisition, caches, providers and wall-clock reads |
+| Relationship similarity/gating/evidence assessment | `http_api/relationship_scoring.py` | HTTP, jobs, VirusTotal, persistence and AI services |
+| Relationship candidate collection, enrichment, jobs and response orchestration | `http_api/relationship_handlers.py` | A second implementation of the scoring rules |
+| TXT custom decoder creation and registration | `txt_decoder.py` | Independent copies of the DSL interpreter for preview and registration |
+| Delivery health UI | `delivery_health.js` | Delivery resend/diagnostics mutations, global auth policy |
+| AI provider settings panel | `ai_settings.js` | Main settings/configuration draft, automatic credential retry/rebase |
+| Navigation, shared screen state and composition | `dns_frontend.js` | New self-contained feature lifecycles |
+| Request authentication, CSRF and permission retirement | `auth_frontend.js`, `security/http.py`, `security/policy.py` | Feature-local substitutes for the shared authorization boundary |
+| Source/file/function and import-direction ratchets | `scripts/check_maintainability.py` | Runtime feature behavior or repository-wide formatting policy |
+
+## Preserve the existing owners
+
+The production bootstrap in `dns_monitor.py` composes the configuration service,
+state repository, delivery runtime and lookup runtime, and passes the same owners
+to the HTTP server. The production lookup path uses `OwnedScan`; the legacy helper
+path is not interchangeable with it.
+
+Do not move transaction boundaries, leases, cleanup, last-good retention, cache
+publication or lock acquisition merely to make a file shorter. In particular:
+
+- The HTTP IP-row adapter owns snapshot acquisition and versioned cache publication;
+  the projection function only transforms snapshots already captured by its caller.
+- `ConfigService` still owns serialized configuration commits and post-commit
+  runtime application. Its remaining HTTP-related dependencies are known debt,
+  not permission to reorder credential receipts or delivery reconfiguration.
+- The relationship job service belongs to the server that created it. Tests of
+  ownership should inject their own service and executor rather than clear or
+  replace module-global job state.
+- HTTP security wrapping and background-service startup/shutdown order remain in
+  the existing composition path.
+
+## Pure computation and compatibility adapters
+
+The relationship scoring and IP projection modules are leaf computations. They
+must not import server, provider, worker, clock or persistence modules. Local AI
+facts/evidence consumers import scoring directly; they must not obtain a pure
+calculation by importing the HTTP/job orchestration module.
+
+The old relationship helper names remain available through the handler module for
+compatibility. New consumers should use the leaf module. Keep scoring weights,
+family caps, evidence ordering and missing-value semantics in that one place.
+
+The domain-precheck adapter retains the established provider patch points in
+`http_api_handlers`. Dependencies must be captured at invocation time, not frozen
+when a handler is created. Otherwise an existing injection or test can change a
+provider without affecting the function actually called. New focused tests may
+call the feature module with explicit dependencies and a minimal context; they
+should not instantiate a complete HTTP/AI service just to exercise parsing.
+
+## Decoder changes
+
+TXT preview/create and registration share a single builder. Registration adds
+name/duplicate checks and publication; creation must not mutate the registry.
+Preserve regex validation context and error types, and preserve the existing
+relationship between a compiled callable and its supplied steps.
+
+Do not infer that TXT, A and ENS use identical semantics because their operations
+have similar names. Existing differences include leading-zero IP handling,
+string/bytes conversion, XOR key interpretation and authenticated endpoint
+policy. A generic cross-decoder framework is deliberately not part of this refactor.
+
+## Frontend composition
+
+The UI continues to use classic scripts without a bundler. `delivery_health.js`
+and `ai_settings.js` define factories; loading a file must not start timers,
+requests or mutations. `dns_frontend.js` explicitly creates each component at its
+existing initialization point. The HTML loads these definitions once, synchronously,
+before the main script.
+
+Keep each component's state, request ownership and lifecycle together:
+
+- Health owns schema/size validation, last-good presentation, polling completion
+  pacing and auth/visibility retirement. It must not add requests for viewers or
+  silently reset an accounting-incomplete warning.
+- AI settings owns revision/draft/key generations and its read/write lifetimes.
+  A late response cannot overwrite a newer draft; auth recovery makes explicit
+  Load possible instead of automatically fetching or saving credentials.
+- Components use the existing auth-wrapped fetch behavior. Do not replace it with
+  an unwrapped native fetch or a new generic client during a file extraction.
+- Do not move CSS with JavaScript unless the cascade and real browser layout are
+  separately tested. Graphs, maps, IDs, data-access attributes and warnings remain
+  product behavior, not refactoring details.
+
+A new static asset needs exact registration in both `ALLOWED_STATIC_FILES` and
+`security.policy.PAGES`, in addition to its HTML reference. Do not expand access
+with a wildcard or make the asset anonymous. The maintenance regression tests
+verify actual authenticated serving, bytes and JavaScript MIME for each role.
+
+## Test design
+
+Prefer direct imports of actual leaf modules and actual UI factories. Do not copy
+production logic into fixtures or cut functions out of a large JS file by finding
+comments, neighboring function names or closing braces.
+
+Some existing tests intentionally patch runtime boundaries or install deterministic
+race barriers. Those are not interchangeable with brittle source-layout assertions.
+Keep them unless an equivalent behavior test demonstrates the same boundary.
+
+For a behavior-preserving refactor:
+
+1. Characterize the old behavior, including limits, error/legacy cases and input
+   mutation. These tests should pass on the old implementation.
+2. Add a failing contract for the new isolation boundary (direct import, explicit
+   factory, injected owner or one shared implementation).
+3. Implement the separation without changing the characterized behavior.
+4. Run the existing integrations, then the canonical suites.
+
+A lock-outside assertion must test availability from another thread. Reacquiring
+an `RLock` on the holding thread proves nothing about whether the code ran inside
+the critical section. Use bounded events/join and held/free controls, not sleeps.
+
+## Commands and interpretation
+
+Use a repository-supported Python 3.11/3.12 environment and the pinned dependency
+set, including `requirements-ens.txt` when verifying ENS. Keep tool dependencies
+from `requirements-ci.txt` separate from application dependencies.
+
+```sh
+make maintainability
+make lint
+make test
+make botnet-coverage
+npm run test:e2e -- --reporter=line,junit
+```
+
+`make lint` runs Ruff and the structural contracts, propagating failure from either.
+The relationship branch-coverage floor includes both the orchestration file and
+the extracted scoring file; moving code must not remove it from coverage accounting.
+
+For isolated checks, install dependencies outside the network boundary, then use
+`scripts/ci/loopback_only.sh`. Bind `PYTHON`, a private `HOME`/`TMPDIR`, the installed
+Chromium location and the CA bundle as appropriate. A package missing from an old
+venv, a snap launcher blocked by dropped capabilities, or a missing browser is an
+environment failure, not an excuse to skip assertions or enable external networking.
+
+The structural checker only reads an explicit source inventory. Its line budgets
+are regression ratchets, not performance measurements or a universal maintainability
+score. Changes to budgets need an ownership/dependency rationale and review; do not
+compress statements or move the same oversized closure intact to satisfy a number.
+
+## Remaining debt
+
+This pass does not rewrite the full relationship analysis orchestrator, the legacy
+IP-list analysis endpoint, the complete Settings/graph/map frontend, all ConfigService
+reverse dependencies, or monitor/ledger concurrency. Those require their own bounded
+contracts and behavior baselines. Large files can remain where changing their owners
+would introduce more risk than the present maintenance benefit.

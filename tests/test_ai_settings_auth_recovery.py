@@ -43,7 +43,7 @@ def test_ai_settings_auth_readiness_subscribers():
                                   'invalidated', 'logout', 'retired', 'disconnected',
                                   'draft-pending-save', 'malformed-receipt'])
 def test_ai_settings_recovery_owner_fences(owner):
-    """Extracted shipped panel, controlled auth events, real pure receipt producer."""
+    """Imported shipped factory, controlled auth events, real pure receipt producer."""
     stored = {'enabled': False, 'provider': 'openai_compatible',
               'base_url': 'http://127.0.0.1:9/v1', 'model': 'fixture-model',
               'endpoint_policy': 'loopback', 'api_key': 'SYNTHETIC-RECOVERY-SAVED'}

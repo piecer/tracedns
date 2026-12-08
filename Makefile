@@ -2,7 +2,7 @@ PYTHON ?= $(if $(VIRTUAL_ENV),$(VIRTUAL_ENV)/bin/python3,$(if $(wildcard .venv/b
 PIP := $(PYTHON) -m pip
 RUFF ?= $(shell command -v ruff 2>/dev/null || true)
 
-.PHONY: install test security-regression botnet-coverage run lint e2e
+.PHONY: install test security-regression botnet-coverage run lint maintainability e2e
 
 install:
 	$(PIP) install -r requirements.txt
@@ -26,8 +26,8 @@ botnet-coverage:
 	COVERAGE_FILE=.coverage.botnet; \
 	export COVERAGE_FILE; \
 	trap '$(PYTHON) -c '"'"'import os; p = os.environ.get("COVERAGE_FILE"); p and os.path.exists(p) and os.unlink(p)'"'"'' EXIT; \
-	$(PYTHON) -m coverage run --branch --source=http_api.relationship_handlers -m pytest -q tests; \
-	$(PYTHON) -m coverage report --fail-under=80 http_api/relationship_handlers.py
+	$(PYTHON) -m coverage run --branch --source=http_api.relationship_handlers,http_api.relationship_scoring -m pytest -q tests; \
+	$(PYTHON) -m coverage report --fail-under=80 http_api/relationship_handlers.py http_api/relationship_scoring.py
 
 run:
 	$(PYTHON) dns_monitor.py
@@ -44,3 +44,7 @@ lint:
 		echo "ruff not found; install with: pip3 install ruff" >&2; \
 		exit 127; \
 	fi
+	$(PYTHON) scripts/check_maintainability.py
+
+maintainability:
+	$(PYTHON) scripts/check_maintainability.py
