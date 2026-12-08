@@ -79,6 +79,14 @@ def socket_tracker(monkeypatch):
             sock.close()
 
 
+def _assert_allocations_unchanged(created, snapshot):
+    """Allow admission retries before the boundary, never allocations after it."""
+    assert snapshot is not None, 'socket allocation boundary was not observed'
+    assert len(created) == len(snapshot), 'socket allocations changed after boundary'
+    assert all(current is previous for current, previous in zip(created, snapshot)), \
+        'socket identities changed after boundary'
+
+
 def test_dns_fixture_bounds_collision_retries(monkeypatch, socket_tracker):
     socket_class, created = socket_tracker
     original_bind = socket_class.bind
@@ -107,10 +115,13 @@ def test_dns_fixture_does_not_retry_other_setup_errors(monkeypatch, socket_track
     socket_class, created = socket_tracker
     error = OSError(errno.EACCES, 'fixture setup denied')
     calls = []
+    sockets_at_failure = None
     original_init = socket_class.__init__
     original_bind = socket_class.bind
 
     def fail():
+        nonlocal sockets_at_failure
+        sockets_at_failure = tuple(created)
         calls.append(stage)
         raise error
 
@@ -136,7 +147,7 @@ def test_dns_fixture_does_not_retry_other_setup_errors(monkeypatch, socket_track
             pytest.fail('incomplete fixture setup must not be accepted')
     assert caught.value is error
     assert calls == [stage]
-    assert len(created) == (1 if stage in ('udp-bind', 'tcp-create') else 2)
+    _assert_allocations_unchanged(created, sockets_at_failure)
     assert all(sock.fileno() == -1 for sock in created)
 
 
@@ -145,9 +156,13 @@ def test_dns_fixture_cleans_up_partial_thread_start(monkeypatch, socket_tracker,
     _, created = socket_tracker
     original_start = threading.Thread.start
     threads = []
+    sockets_at_start = None
     error = RuntimeError('fixture thread start failed')
 
     def start(thread):
+        nonlocal sockets_at_start
+        if not threads:
+            sockets_at_start = tuple(created)
         threads.append(thread)
         if len(threads) == fail_at + 1:
             raise error
@@ -160,7 +175,7 @@ def test_dns_fixture_cleans_up_partial_thread_start(monkeypatch, socket_tracker,
     assert caught.value is error
     assert len(threads) == fail_at + 1
     assert all(not thread.is_alive() for thread in threads)
-    assert len(created) == 2
+    _assert_allocations_unchanged(created, sockets_at_start)
     assert all(sock.fileno() == -1 for sock in created)
 
 
@@ -168,11 +183,13 @@ def test_dns_fixture_cleans_up_partial_thread_start(monkeypatch, socket_tracker,
 def test_dns_fixture_never_retries_test_body(monkeypatch, socket_tracker, error):
     _, created = socket_tracker
     entered = []
+    sockets_at_entry = None
     with pytest.raises(type(error)) as caught:
         with dns_wire._dns_fixture(monkeypatch, 'a'):
+            sockets_at_entry = tuple(created)
             entered.append(True)
             raise error
     assert caught.value is error
     assert entered == [True]
-    assert len(created) == 2
+    _assert_allocations_unchanged(created, sockets_at_entry)
     assert all(sock.fileno() == -1 for sock in created)
