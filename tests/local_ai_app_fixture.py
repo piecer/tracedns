@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as ControlServer
 from types import SimpleNamespace
 
+from local_ai_error_diagnostics import error_record, request_id_from_log
 from test_local_ai_provider import DIGEST, MODEL, envelope, http_response, peer
 from test_local_ai_sources import InlineExecutor
 from test_stage3_core_runtime import app_factory
@@ -21,6 +22,7 @@ from test_stage3_core_runtime import app_factory
 def application(root, monkeypatch, *, enabled=True):
     from http_api import relationship_handlers as rh
     from http_server import ThreadingHTTPServer, make_handler
+    from security import http as security_http
     from security.store import SecurityStore
 
     prior_threads = set(threading.enumerate())
@@ -31,6 +33,25 @@ def application(root, monkeypatch, *, enabled=True):
     audit_gate.set()
     state = {"native_mode": "normal", "audit_mode": "normal", "native_entered": 0,
              "audit_entered": 0, "store_failure": False, "misp_fixture_reads": 0, "forbidden": [], "http": []}
+    diagnostics = {"unexpected_errors": [], "unexpected_error_count": 0}
+    diagnostics_lock = threading.Lock()
+    log_error = security_http.LOGGER.error
+
+    def observe_error(*args, **kwargs):
+        error = sys.exc_info()[1]
+        if error is not None:
+            with diagnostics_lock:
+                diagnostics["unexpected_error_count"] += 1
+                if len(diagnostics["unexpected_errors"]) < 16:
+                    record = error_record(error)
+                    request_id = request_id_from_log(args)
+                    record["request_id_valid"] = request_id is not None
+                    if request_id is not None:
+                        record["request_id"] = request_id
+                    diagnostics["unexpected_errors"].append(record)
+        return log_error(*args, **kwargs)
+
+    monkeypatch.setattr(security_http.LOGGER, 'error', observe_error)
 
     def forbidden(*args, **kwargs):
         state["forbidden"].append("external provider")
@@ -143,7 +164,9 @@ def application(root, monkeypatch, *, enabled=True):
                     pass
 
             def snapshot():
-                return {**copy.deepcopy(state),
+                with diagnostics_lock:
+                    errors = copy.deepcopy(diagnostics)
+                return {**copy.deepcopy(state), **errors,
                         "native": [{"path": r["path"], "body": r["body"].decode()} for r in native_requests],
                         "config": {k: copy.deepcopy(v) for k, v in config.items()
                                    if k in ("config_revision", "custom_decoders", "custom_a_decoders")},
