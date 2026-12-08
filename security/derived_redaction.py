@@ -38,6 +38,10 @@ class Reject(Exception):
     """Finite failure code only; never source data."""
 
 
+class _FenceClock(Reject):
+    """Only an atomic post-capture root fence's wall-clock checkpoint."""
+
+
 class _UniqueOwner:
     """Lifetime ownership cannot be duplicated by copy or serialization."""
 
@@ -404,9 +408,13 @@ def _serialized(method):
         if taking and self.status != 'done':
             release()
             return None
+        builder = type(self) is Builder
+        if builder:
+            self._fence_deferred = False
         self._running = True
         release()
         fault = False
+        deferred = False
         try:
             if discarding:
                 if self.status in ('more', 'captured', 'done'):
@@ -417,6 +425,12 @@ def _serialized(method):
         except (MemoryError, Reject, _SliceFull, ValueError, UnicodeError, KeyError, IndexError) as exc:
             if type(exc) is MemoryError:
                 fault = True
+            elif type(exc) is _FenceClock:
+                if builder and self._fence_yield_available and ((sealing and self.status == 'captured') or (taking and self.status == 'done')):
+                    self._fence_yield_available = False
+                    deferred = True
+                else:
+                    self.status = 'deadline'
             else:
                 self.status = exc.args[0] if type(exc) is Reject else 'deadline' if type(exc) is _SliceFull else 'invalid'
             exc.__traceback__ = exc.__context__ = exc.__cause__ = None
@@ -438,7 +452,7 @@ def _serialized(method):
                         code = 'deadline'
                 self.status = code
                 if code in ('more', 'captured', 'done') and not discarding:
-                    if taking:
+                    if taking and not deferred:
                         shell._lease = self._lease
                         self._lease = None
                         self.result = None
@@ -450,12 +464,14 @@ def _serialized(method):
                         self._running = False
                         release()
                         return shell
+                    if builder:
+                        self._fence_deferred = deferred
                     code = 'more' if sealing and code == 'captured' else code
                     if b._active is self:
                         b._active = None
                     self._running = False
                     release()
-                    return code
+                    return None if taking else code
                 release()
                 locked = False
                 shell = None
@@ -545,9 +561,13 @@ class _SerialOwner(_UniqueOwner):
 
 
 class Builder(_SerialOwner):
-    """Sliced config discovery; retained paths never contain mutable source refs."""
+    """Sliced discovery, strict by default. Explicit opt-in permits ONE pause
+    at a post-capture root fence's clock checkpoint, retaining the same catalog,
+    authority and lease. No other failure or attempt-wide budget is relaxed.
+    Retained paths never contain mutable source refs.
+    """
 
-    def __init__(self, config, lock, model, *, budget, quantum=512):
+    def __init__(self, config, lock, model, *, budget, quantum=512, allow_fence_yield=False):
         if type(config) is not dict or type(model) is not BackgroundReadModel:
             raise TypeError('trusted owners required')
         if type(lock) not in (type(threading.Lock()), type(threading.RLock())):
@@ -556,6 +576,8 @@ class Builder(_SerialOwner):
             raise TypeError('budget required')
         if type(quantum) is not int or not 1 <= quantum <= 512:
             raise ValueError('quantum')
+        if type(allow_fence_yield) is not bool:
+            raise TypeError('allow_fence_yield')
         self.budget = budget
         self._lease = None
         self._running = self._cancelled = False
@@ -568,6 +590,7 @@ class Builder(_SerialOwner):
         self.max_slice_s = self.metadata_peak = self.max_slice_visits = 0
         try:
             budget.reserve(worker=2097152, metadata=4096, _owner=self)
+            self._fence_yield_available = allow_fence_yield
             self.config, self.lock, self.model = config, lock, model
             self.quantum = quantum
             self.metadata_peak = self._lease.metadata
@@ -600,6 +623,7 @@ class Builder(_SerialOwner):
             self.steps = 0
             self._slice_visits = self._progress = 0
             self._prepared = False
+            self._fence_yield_available = self._fence_deferred = False
         except MemoryError:
             self._pinned = self.frames = self.found = ()
             raise
@@ -653,7 +677,8 @@ class Builder(_SerialOwner):
         self._lease.release(metadata=charge)
         raise _SliceFull() from None
 
-    def roots(self):
+    def roots(self, *, _fence=False):
+        clock_error = _FenceClock if _fence and self.catalog is not None and self.token is not None else Reject
         if len(self.config) > 512 - self._slice_visits:
             raise Reject('deadline')
         if len(self.config) > VISITS - self.budget.visits:
@@ -672,14 +697,14 @@ class Builder(_SerialOwner):
                 raise Reject('mutation')
             for index, key in enumerate(self.config):
                 if time.monotonic() >= self.slice_end:
-                    raise Reject('deadline')
+                    raise clock_error('deadline')
                 self.visit()
                 if type(key) is not str:
                     raise Reject('invalid')
                 if len(key) != len(self.catalog[index]) or key != self.catalog[index]:
                     raise Reject('mutation')
         if time.monotonic() >= self.slice_end:
-            raise Reject('deadline')
+            raise clock_error('deadline')
 
     def resolve(self, path):
         value = self.config
@@ -798,6 +823,7 @@ class Builder(_SerialOwner):
         cache.clear()
 
     def cleanup(self, abort=True):
+        self._fence_yield_available = self._fence_deferred = False
         gen = getattr(self, 'finalize_gen', None)
         if gen is not None:
             gen.close()
@@ -880,7 +906,7 @@ class Builder(_SerialOwner):
             if not condition:
                 raise Reject('lock_busy')
             self.slice_end = min(time.monotonic() + SLICE, self.budget._deadline)
-            self.roots()
+            self.roots(_fence=True)
             if self.authority() != self.token:
                 raise Reject('mutation')
         finally:

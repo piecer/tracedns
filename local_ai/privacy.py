@@ -14,6 +14,7 @@ from security.derived_redaction import Builder, Encoding, OwnedPayload, Projecto
 
 _LOCK = type(threading.Lock())
 _RLOCK = type(threading.RLock())
+_BUILDER = Builder
 
 
 class PrivacyError(ValueError):
@@ -48,7 +49,12 @@ def _take(operation, stack, *, builder=False):
             break
     if operation.status != 'done':
         raise PrivacyError()
+    # Only a fresh marker from this exact Builder's admitted take permits the
+    # one continuation. A generic None or stale/reentrant marker is a refusal.
+    may_defer = builder and type(operation) is _BUILDER and not operation._fence_deferred and not operation._running
     handle = operation.take()
+    if handle is None and may_defer and operation._fence_deferred and operation.status == 'done' and not operation._running:
+        handle = operation.take()
     if handle is None:
         raise PrivacyError()
     _register(stack, handle)
@@ -142,7 +148,7 @@ def _check(payload, config, config_lock, read_model, deadline, max_bytes):
         canonical = OwnedPayload.admit(_ordered(payload, budget), budget=budget)
         _register(stack, canonical)
         before = _take(Encoding(canonical, budget=budget, output_cap=max_bytes), stack)
-        plan = _take(Builder(config, config_lock, read_model, budget=budget), stack, builder=True)
+        plan = _take(Builder(config, config_lock, read_model, budget=budget, allow_fence_yield=True), stack, builder=True)
         projected = _take(Projector(plan, canonical, budget=budget, output_cap=max_bytes), stack)
         after = _take(Encoding(projected, budget=budget, output_cap=max_bytes), stack)
         if before.value != after.value:

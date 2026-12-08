@@ -8,12 +8,13 @@ import json
 from pathlib import Path
 import sys
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as ControlServer
 from types import SimpleNamespace
 
 from local_ai_error_diagnostics import error_record, request_id_from_log
 from local_ai_privacy_diagnostics import PrivacyDiagnostics
+from local_ai_store_diagnostics import StoreDiagnostics
 from test_local_ai_provider import DIGEST, MODEL, envelope, http_response, peer
 from test_local_ai_sources import InlineExecutor
 from test_stage3_core_runtime import app_factory
@@ -82,7 +83,8 @@ def application(root, monkeypatch, *, enabled=True):
                          next_checks=[{"code": check, "evidence_ids": ["e1"]}])
         sock.sendall(http_response(envelope(json.dumps(value))))
 
-    with PrivacyDiagnostics() as privacy_diagnostics, peer(chat=reply) as (origin, native_requests, _):
+    with (PrivacyDiagnostics() as privacy_diagnostics,
+          peer(chat=reply) as (origin, native_requests, _), ExitStack() as store_hooks):
         config = {"domains": [], "servers": [], "interval": 60, "config_revision": 0,
                   "alerts": {}, "custom_decoders": [
                       {"name": f"fixture_{i}", "steps": [{"op": "base64"}, {"op": "ascii"}]}
@@ -117,6 +119,10 @@ def application(root, monkeypatch, *, enabled=True):
                 return original_audit(*args, **kwargs)
 
             monkeypatch.setattr(store, "audit_llm_lifecycle", audit)
+            store_diagnostics = StoreDiagnostics(store)
+            # Own restoration before hooks can change any instance binding.
+            store_hooks.callback(store_diagnostics.__exit__, None, None, None)
+            store_diagnostics.__enter__()
             handler = make_handler(config, core.cfg.lock, str(root / "ledger" / "config"),
                                    str(root / "history"), core.current, core.history,
                                    security_store=store, insecure_http=True,
@@ -169,6 +175,7 @@ def application(root, monkeypatch, *, enabled=True):
                     errors = copy.deepcopy(diagnostics)
                 return {**copy.deepcopy(state), **errors,
                         "privacy_diagnostics": privacy_diagnostics.snapshot(),
+                        "store_diagnostics": store_diagnostics.snapshot(),
                         "native": [{"path": r["path"], "body": r["body"].decode()} for r in native_requests],
                         "config": {k: copy.deepcopy(v) for k, v in config.items()
                                    if k in ("config_revision", "custom_decoders", "custom_a_decoders")},
