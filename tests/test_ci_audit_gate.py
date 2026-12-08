@@ -144,7 +144,7 @@ def test_ci_audit_runner_includes_runtime_setuptools_and_installer(tmp_path, inv
 def test_ci_retained_inventories_include_runtime_and_installer():
     lines = (ROOT / ".github/workflows/ci.yml").read_text().splitlines()
     commands = [shlex.split(line.strip()) for line in lines if "-m pip freeze" in line]
-    assert len(commands) == 2  # unit matrix and browser installation evidence
+    assert len(commands) == 3  # unit matrix, standalone coverage and browser evidence
     for command in commands:
         args = command[1:command.index(">")]
         result = subprocess.run([sys.executable, *args], capture_output=True, text=True,
@@ -167,4 +167,4 @@ def test_ci_bootstraps_every_new_application_and_tool_environment():
         assert shlex.split(lines[index + 1].strip()) == [
             environment + "/bin/python", "-m", "pip", "install", "-r", "requirements-bootstrap.txt",
         ]
-    assert len(environments) == 6
+    assert len(environments) == 8  # includes the standalone coverage app/tools pair

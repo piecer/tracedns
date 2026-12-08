@@ -28,7 +28,7 @@ def test_ci_workflow_has_fail_closed_jobs_and_exact_action_pins():
     assert triggers["push"]["branches"] == ["master"]
     assert data["permissions"] == {"contents": "read"}
     jobs = data["jobs"]
-    assert set(jobs) == {"unit", "lint", "browser", "dependency-audit"}
+    assert set(jobs) == {"unit", "relationship-coverage", "lint", "browser", "dependency-audit", "required-checks"}
     for job in jobs.values():
         assert not job.get("continue-on-error")
         assert job["timeout-minutes"] > 0
@@ -54,8 +54,52 @@ def test_ci_workflow_has_fail_closed_jobs_and_exact_action_pins():
 def test_ci_retains_relationship_coverage_gate():
     import yaml
     data = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
-    steps = data['jobs']['unit']['steps']
+    jobs = data['jobs']
+    assert 'relationship-coverage' in jobs, 'coverage needs an independent job budget'
+    job = jobs['relationship-coverage']
+    assert 'if' not in job and 'needs' not in job
+    assert job['timeout-minutes'] == jobs['unit']['timeout-minutes'] == 35
+    assert job['runs-on'] == jobs['unit']['runs-on'] == 'ubuntu-24.04'
+    steps = job['steps']
     coverage = [s for s in steps if 'make botnet-coverage' in s.get('run', '')]
     assert len(coverage) == 1
     assert 'loopback_only.sh make botnet-coverage' in coverage[0]['run']
-    assert coverage[0]['if'] == "matrix.python == '3.12' && matrix.profile == 'ens'"
+    assert 'if' not in coverage[0]
+    assert not any('make botnet-coverage' in s.get('run', '') for s in jobs['unit']['steps'])
+    python = next(s for s in steps if s.get('uses', '').startswith('actions/setup-python@'))
+    assert python['with']['python-version'] == '3.12'
+    assert any(s.get('uses', '').startswith('actions/setup-node@') for s in steps)
+    commands = '\n'.join(s.get('run', '') for s in steps)
+    assert 'requirements-bootstrap.txt' in commands and 'requirements-ens.txt' in commands
+    assert '.venv/bin/python -m pip check' in commands and '--with-deps chromium' in commands
+    upload = next(s for s in steps if s.get('uses', '').startswith('actions/upload-artifact@'))
+    assert upload['if'] == 'always()'
+    assert upload['with']['name'] == 'relationship-coverage'
+    assert upload['with']['path'] == 'artifacts/' and upload['with']['if-no-files-found'] == 'error'
+
+
+def test_ci_required_gate_rejects_every_non_success_dependency(tmp_path):
+    import json
+    import os
+    import yaml
+    data = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    assert 'required-checks' in data['jobs'], 'all independent jobs need an always-run final gate'
+    gate = data['jobs']['required-checks']
+    expected = {'unit', 'relationship-coverage', 'lint', 'browser', 'dependency-audit'}
+    assert set(gate['needs']) == expected and gate['if'] == 'always()'
+    step, = gate['steps']
+    assert step['env']['NEEDS_JSON'] == '${{ toJSON(needs) }}'
+    good = {name: {'result': 'success'} for name in expected}
+    probes = [('success', json.dumps(good), True)]
+    for name in sorted(expected):
+        for state in ('failure', 'cancelled', 'skipped', None, True):
+            bad = {**good, name: {'result': state}}
+            probes.append((f'{name}-{state}', json.dumps(bad), False))
+        probes.append((f'missing-{name}', json.dumps({k: v for k, v in good.items() if k != name}), False))
+    probes.extend((('unknown', json.dumps({**good, 'unknown': {'result': 'success'}}), False),
+                   ('invalid-json', '{', False), ('null', 'null', False), ('list', '[]', False)))
+    for label, raw, accepted in probes:
+        result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']],
+                                cwd=tmp_path, env={'PATH': os.defpath, 'NEEDS_JSON': raw},
+                                capture_output=True, text=True, timeout=10)
+        assert (result.returncode == 0) is accepted, (label, result.stdout, result.stderr)

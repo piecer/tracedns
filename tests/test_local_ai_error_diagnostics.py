@@ -1,5 +1,6 @@
 """Closed, test-only error evidence; no exception prose or request secrets."""
 import importlib.util
+import inspect
 import json
 import sqlite3
 
@@ -195,7 +196,7 @@ def test_http_application_observer_keeps_native_code_and_original_failure_assert
     from security.store import SecurityStore
     from test_local_ai_application import application
 
-    fixture = application.__wrapped__(tmp_path, monkeypatch)
+    fixture = inspect.unwrap(application)(tmp_path, monkeypatch)
     app = next(fixture)
     def native_failure(*args, **kwargs):
         with sqlite3.connect(':memory:') as db:
@@ -224,14 +225,18 @@ def test_ci_local_ai_evidence_crosses_environment_guard_and_remains_exclusive(tm
     import yaml
 
     root = Path(__file__).resolve().parents[1]
-    steps = yaml.safe_load((root / '.github/workflows/ci.yml').read_text())['jobs']['unit']['steps']
+    jobs = yaml.safe_load((root / '.github/workflows/ci.yml').read_text())['jobs']
+    assert 'relationship-coverage' in jobs
+    steps = jobs['unit']['steps'] + jobs['relationship-coverage']['steps']
     expected = {'Canonical unit tests (loopback only)': 'artifacts/unit-local-ai-app',
                 'Relationship coverage floor (loopback only)': 'artifacts/coverage-local-ai-app'}
     selected = [step for step in steps if step.get('name') in expected]
     assert len(selected) == 2
     assert {step['env'].get('UI_APP_EVIDENCE') for step in selected} == set(expected.values())
-    upload = next(step for step in steps if step.get('uses', '').startswith('actions/upload-artifact@'))
-    assert upload['if'] == 'always()' and upload['with']['path'] == 'artifacts/'
+    for name in ('unit', 'relationship-coverage'):
+        upload = next(step for step in jobs[name]['steps']
+                      if step.get('uses', '').startswith('actions/upload-artifact@'))
+        assert upload['if'] == 'always()' and upload['with']['path'] == 'artifacts/'
     # Exercise the YAML shell, actual environment-allowlist prefix and GNU make.
     # The outer test launcher owns the kernel netns: nested sudo/unshare is not
     # available on every runner after the ordinary wrapper drops privileges.

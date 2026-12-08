@@ -80,17 +80,60 @@ jobs:
         env:
           PYTEST_ADDOPTS: --junitxml=artifacts/security-regression.xml
         run: bash scripts/ci/loopback_only.sh make security-regression 2>&1 | tee artifacts/security-regression.log
-      - name: Relationship coverage floor (loopback only)
-        if: matrix.python == '3.12' && matrix.profile == 'ens'
-        env:
-          PYTEST_ADDOPTS: -ra --junitxml=artifacts/coverage.xml
-          UI_APP_EVIDENCE: artifacts/coverage-local-ai-app
-        run: bash scripts/ci/loopback_only.sh make botnet-coverage UI_APP_EVIDENCE="$UI_APP_EVIDENCE" 2>&1 | tee artifacts/coverage.log
       - name: Preserve results and skip reasons
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: unit-${{ matrix.python }}-${{ matrix.profile }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+  # Keep both plain and instrumented full suites, with independent job budgets.
+  relationship-coverage:
+    name: relationship coverage (Python 3.12, ens)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install coverage candidate and browser fixtures (network allowed)
+        run: |
+          mkdir -p artifacts
+          exec > >(tee artifacts/install.log) 2>&1
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements-bootstrap.txt
+          python -m venv "$RUNNER_TEMP/ci-tools"
+          "$RUNNER_TEMP/ci-tools/bin/python" -m pip install -r requirements-bootstrap.txt
+          "$RUNNER_TEMP/ci-tools/bin/python" -m pip install -r requirements-ci.txt
+          .venv/bin/python -m pip install -r requirements-ens.txt
+          .venv/bin/python -c 'from web3 import Web3; from pymisp import PyMISP'
+          .venv/bin/python -m pip check
+          .venv/bin/python -m pip freeze --all > artifacts/freeze.txt
+          .venv/bin/python -VV
+          node --version
+          npm --version
+          npm ci
+          npx playwright install --with-deps chromium
+          echo "PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
+      - name: Relationship coverage floor (loopback only)
+        env:
+          PYTEST_ADDOPTS: -ra --junitxml=artifacts/coverage.xml
+          UI_APP_EVIDENCE: artifacts/coverage-local-ai-app
+        run: bash scripts/ci/loopback_only.sh make botnet-coverage UI_APP_EVIDENCE="$UI_APP_EVIDENCE" 2>&1 | tee artifacts/coverage.log
+      - name: Preserve coverage results and skip reasons
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: relationship-coverage
           path: artifacts/
           if-no-files-found: error
           retention-days: 14
@@ -201,3 +244,30 @@ jobs:
           path: artifacts/
           if-no-files-found: error
           retention-days: 30
+
+  required-checks:
+    name: required CI checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: always()
+    needs: [unit, relationship-coverage, lint, browser, dependency-audit]
+    steps:
+      - name: Require every independent check to succeed
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          required = {'unit', 'relationship-coverage', 'lint', 'browser', 'dependency-audit'}
+          try:
+              results = json.loads(os.environ.get('NEEDS_JSON', ''))
+          except (ValueError, TypeError):
+              raise SystemExit('Invalid CI dependency results') from None
+          if type(results) is not dict or set(results) != required:
+              raise SystemExit('Incomplete CI dependency results')
+          if any(type(results[name]) is not dict or results[name].get('result') != 'success'
+                 for name in required):
+              raise SystemExit('Required CI checks did not all succeed')
+          print('All required CI checks succeeded')
+          PY
