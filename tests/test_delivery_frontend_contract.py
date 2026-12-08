@@ -2,7 +2,6 @@
 import copy
 import json
 from pathlib import Path
-import re
 import subprocess
 
 from http_api.delivery_health import HEALTH_SCHEMA, REASONS
@@ -68,6 +67,7 @@ def test_shipped_health_required_types_closed_enums_and_precision(tmp_path):
 
 
 def test_shipped_health_reason_registry_matches_backend():
-    source = (ROOT / 'dns_frontend.js').read_text()
-    registry = source.split('const reasons = new Set([', 1)[1].split(']);', 1)[0]
-    assert set(re.findall(r"'([a-z_]+)'", registry)) == set(REASONS)
+    result = subprocess.run(['node', '-e',
+        "console.log(JSON.stringify(require('./delivery_health.js').reasonCodes))"],
+        cwd=ROOT, capture_output=True, text=True, timeout=10, check=True)
+    assert set(json.loads(result.stdout)) == set(REASONS)

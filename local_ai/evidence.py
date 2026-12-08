@@ -6,7 +6,7 @@ from typing import Any, cast
 
 from http_api.delivery_diagnostics import DIAGNOSTICS_SCHEMA, _project as _diagnostics
 from http_api.delivery_health import PROGRESS_SCHEMA, _project as _progress
-from http_api.relationship_handlers import _EVIDENCE_SEMANTICS
+from http_api.relationship_scoring import _EVIDENCE_SEMANTICS
 from local_ai.contracts import AIError
 
 MAX_PROJECTION_BYTES = 8 * 1024

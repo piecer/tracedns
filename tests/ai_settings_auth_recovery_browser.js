@@ -75,7 +75,7 @@ async function browserRegression() {
     cdp.on('Debugger.scriptParsed', event => {
       if(!event.url) return;
       const name = new URL(event.url).pathname.slice(1);
-      if(!['dns_frontend.js','auth_frontend.js'].includes(name)) return;
+      if(!['dns_frontend.js','auth_frontend.js','delivery_health.js','ai_settings.js'].includes(name)) return;
       pendingSources.push(cdp.send('Debugger.getScriptSource', {scriptId:event.scriptId}).then(result => {
         const bytes = Buffer.from(result.scriptSource);
         const expected = fs.readFileSync(path.join(root, name));
@@ -135,7 +135,7 @@ async function browserRegression() {
   } finally {
     try {
       await Promise.all(pendingSources);
-      if(report.passed) for(const name of ['dns_frontend.js','auth_frontend.js']) assert(sources.some(row => row.name === name));
+      if(report.passed) for(const name of ['dns_frontend.js','auth_frontend.js','delivery_health.js','ai_settings.js']) assert(sources.some(row => row.name === name));
       report.passed = report.passed && errors.length === 0;
       fs.writeFileSync(path.join(out, 'auth-recovery.json'), JSON.stringify({...report, errors, requests, sources}, null, 2));
       assert.deepEqual(errors, [], 'page execution and exact source observation must succeed');
@@ -166,21 +166,17 @@ async function ownerFences(owner) {
     onInvalidated:fn => { invalidators.push(fn); },
     readJSON:(url, options) => new Promise(resolve => calls.push({url, options, resolve})),
   };
-  const context = vm.createContext({AbortController, console,
+  const source = fs.readFileSync(path.join(root, 'ai_settings.js'), 'utf8');
+  const panel = require(path.join(root, 'ai_settings.js')).install({
     window:{TraceAuth:auth, addEventListener:(name,fn) => listen(windowEvents,name,fn)},
     document:{getElementById:node, addEventListener:(name,fn) => listen(documentEvents,name,fn)},
     retireLocalAI(){},
   });
-  const source = fs.readFileSync(path.join(root, 'dns_frontend.js'), 'utf8');
-  const start = source.indexOf('const aiSettingsPanel = (() => {');
-  const end = source.indexOf('\nfunction settingsDraftStamp', start);
-  assert(start >= 0 && end > start);
-  vm.runInContext(source.slice(start, end) + '\nthis.openPanel = () => aiSettingsPanel.open();', context);
   const clickLoad = () => fire(node('loadAISettings').events, 'click');
   const submit = () => fire(node('aiSettingsForm').events, 'submit', {preventDefault(){}});
   const edit = (id, value) => { node(id).value = value; fire(node('aiSettingsForm').events, 'input', {target:node(id)}); };
   const staleNotifications = () => { for(const fn of registered) fn(auth.user); };
-  context.openPanel(); await drain();
+  panel.open(); await drain();
   assert.match(node('aiSettingsStatus').textContent, /Load failed/);
   assert.equal(registered.length, 1);
   assert.equal(node('loadAISettings').disabled, true);
@@ -199,7 +195,7 @@ async function ownerFences(owner) {
   assert.equal(node('saveAISettings').disabled, true);
   assert.equal(calls.length, 0, 'notification is never a settings request');
   if(!permitted) {
-    staleNotifications(); context.openPanel(); submit();
+    staleNotifications(); panel.open(); submit();
     await drain();
     assert.equal(node('loadAISettings').disabled, true);
     assert.equal(node('aiSettingsFields').disabled, true);
@@ -249,7 +245,7 @@ async function ownerFences(owner) {
       assert.equal(calls.length, 2, 'notification cannot retry a POST or reload');
     }
   }
-  console.log(JSON.stringify({scope:'extracted-panel-controlled-auth', owner, passed:true,
+  console.log(JSON.stringify({scope:'factory-panel-controlled-auth', owner, passed:true,
     calls:calls.map(call => ({url:call.url, method:call.options.method || 'GET'})), source_sha256:digest(source)}));
 }
 

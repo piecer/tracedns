@@ -11,12 +11,17 @@ async function openView(page, origin, testInfo) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await loginView(page, origin);
-  const bytes = await (await page.request.get(origin + '/dns_frontend.js')).body();
-  expect(bytes.equals(fs.readFileSync(path.resolve(__dirname, '../../dns_frontend.js')))).toBe(true);
-  await testInfo.attach('served-source', {body: JSON.stringify({
-    path: path.resolve(__dirname, '../../dns_frontend.js'),
-    sha256: crypto.createHash('sha256').update(bytes).digest('hex')
-  }), contentType: 'application/json'});
+  for(const name of ['dns_frontend.js', 'delivery_health.js', 'ai_settings.js']) {
+    const response = await page.request.get(origin + '/' + name);
+    expect(response.status()).toBe(200);
+    const bytes = await response.body();
+    const sourcePath = path.resolve(__dirname, '../../' + name);
+    expect(bytes.equals(fs.readFileSync(sourcePath))).toBe(true);
+    await testInfo.attach(name === 'dns_frontend.js' ? 'served-source' : 'served-source-' + name, {body: JSON.stringify({
+      path: sourcePath,
+      sha256: crypto.createHash('sha256').update(bytes).digest('hex')
+    }), contentType: 'application/json'});
+  }
   await page.click('#pauseRefreshBtn');
   return errors;
 }
