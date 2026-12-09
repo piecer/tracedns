@@ -4,6 +4,7 @@ The peer speaks native HTTP, not a live model. Compatible contract injections
 in the lifecycle tests are deliberately NOT compatible transport acceptance.
 """
 import json
+from contextlib import ExitStack
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from test_stage3_core_runtime import app_factory
 def app(tmp_path, monkeypatch):
     from http_server import ThreadingHTTPServer, make_handler
     from security.store import SecurityStore
+    from local_ai_store_diagnostics import StoreDiagnostics
 
     def reply(sock, stop):
         request = json.loads(requests[-1]['body'])
@@ -33,11 +35,27 @@ def app(tmp_path, monkeypatch):
     with peer(chat=reply) as (origin, requests, _):
         monkeypatch.setenv('MISP_SIGHTING_BATCH_FILE', str(tmp_path / 'sightings.json'))
         config = {'domains': [], 'servers': [], 'interval': 60, 'config_revision': 0, 'alerts': {}}
-        core = app_factory(tmp_path / 'ledger', config=config)
-        store = SecurityStore(tmp_path / 'security' / 'auth.db', create=True)
-        store.bootstrap('fixture', 'fixture-only-password')
-        server = thread = None
+        core = server = thread = None
+        observers = ExitStack()
+        owner = SimpleNamespace(store_diagnostics=None, store_capture_failed=False,
+                                evidence_finalizers=[], cleanup_complete=False)
+        primary = False
         try:
+            core = app_factory(tmp_path / 'ledger', config=config)
+            store = SecurityStore(tmp_path / 'security' / 'auth.db', create=True)
+            store.bootstrap('fixture', 'fixture-only-password')
+            try:
+                observer = StoreDiagnostics(store)
+                # Own rollback before any instance mutation, including failed entry.
+                observers.callback(observer.__exit__, None, None, None)
+                observer.__enter__()
+                owner.store_diagnostics = observer
+            except BaseException:
+                owner.store_capture_failed = True
+                try:
+                    observers.close()
+                except BaseException:
+                    pass  # Retry remaining owned restoration during final cleanup.
             handler = make_handler(config, core.cfg.lock, core.service.config_path, str(tmp_path / 'history'),
                                    core.current, core.history, security_store=store, insecure_http=True,
                                    state_repository=core.repo, config_service=core.service,
@@ -54,19 +72,50 @@ def app(tmp_path, monkeypatch):
             thread.start()
             client = Client(server.server_port)
             assert client.login('fixture', 'fixture-only-password')[0] == 200
-            yield SimpleNamespace(client=client, handler=handler, core=core, store=store, config=config,
+            owner.__dict__.update(client=client, handler=handler, core=core, store=store, config=config,
                                   native_requests=requests,
                                   native={'enabled': True, 'provider': 'ollama', 'base_url': origin,
                                           'model': MODEL, 'model_digest': DIGEST})
+            yield owner
+        except BaseException:
+            primary = True
+            raise
         finally:
-            if server is not None:
-                server.shutdown()
-                server.server_close()
-            if thread is not None:
+            first_error = None
+            def cleanup(call, *args):
+                nonlocal first_error
+                try:
+                    call(*args)
+                except BaseException as error:
+                    if first_error is None:
+                        first_error = error
+            def joined():
                 thread.join(5)
                 assert not thread.is_alive()
-                assert all(not isinstance(r, dict) or r.get('complete', True) for r in server.background_shutdown)
-            core.delivery.stop()
+            def background_closed():
+                assert all(not isinstance(r, dict) or r.get('complete', True)
+                           for r in server.background_shutdown)
+            if server is not None:
+                if thread is not None and thread.is_alive():
+                    cleanup(server.shutdown)
+                cleanup(server.server_close)
+            if thread is not None and thread.ident is not None:
+                cleanup(joined)
+            if server is not None:
+                cleanup(background_closed)
+            if core is not None:
+                cleanup(core.delivery.stop)
+            owner.cleanup_complete = first_error is None
+            # Store diagnostics remain installed through server/background/core
+            # retirement. Final evidence must not be skipped by a body failure.
+            for finalize in owner.evidence_finalizers:
+                try:
+                    finalize()
+                except BaseException:
+                    owner.store_capture_failed = True
+            cleanup(observers.close)
+            if first_error is not None and not primary:
+                raise first_error
 
 
 def test_absent_startup_enable_then_real_native_job_same_owner(app):

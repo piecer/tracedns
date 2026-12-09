@@ -62,8 +62,10 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
                 self.wfile.write(body)
 
         observer = ThreadingHTTPServer(('127.0.0.1', 0), Observer)
-        thread = threading.Thread(target=observer.serve_forever)
+        thread = None
+        primary = False
         try:
+            thread = threading.Thread(target=observer.serve_forever)
             thread.start()
             result = subprocess.run(['node', 'tests/ai_settings_application_browser.js',
                                      f'http://127.0.0.1:{app.client.port}',
@@ -83,9 +85,25 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
             else:
                 assert len(requests) == 1 and not app.native_requests
             assert app.store.llm_provider_state()['blocked'] is (scenario == 'uncertain')
+        except BaseException:
+            primary = True
+            raise
         finally:
-            if thread.is_alive():
-                observer.shutdown()
-            observer.server_close()
-            thread.join(5)
-            assert not thread.is_alive()
+            first_error = None
+            def cleanup(call):
+                nonlocal first_error
+                try:
+                    call()
+                except BaseException as error:
+                    if first_error is None:
+                        first_error = error
+            def joined():
+                thread.join(5)
+                assert not thread.is_alive()
+            if thread is not None and thread.is_alive():
+                cleanup(observer.shutdown)
+            cleanup(observer.server_close)
+            if thread is not None and thread.ident is not None:
+                cleanup(joined)
+            if first_error is not None and not primary:
+                raise first_error

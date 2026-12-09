@@ -589,7 +589,16 @@ async function delayedCreate(page, navigate) {
 }
 cases['delayed-create'] = page=>delayedCreate(page,false);
 cases['delayed-create-navigation'] = page=>delayedCreate(page,true);
+async function historyReady() {
+  const readiness=(await state()).history_readiness;
+  assert(readiness,'history acceptance requires an explicit live-owner schedule');
+  assert.deepEqual(readiness,{model_parked:true,maintenance_parked:true,model_live:true,model_ready:true,
+    service_live:true,authority_unchanged:true,bindings_unchanged:true,failures:[],
+    model_owner_unchanged:true,service_owner_unchanged:true});
+  observations.push({label:'controlled history readiness; not native availability repair',readiness});
+}
 cases['failed-rerun-retains-history'] = async page => {
+  await historyReady();
   await relationship(page);
   await page.locator('#ipRelPairsTable').getByRole('button',{name:/^Inspect pair/}).first().click();
   await page.locator('#pairLocalAI').click();
@@ -617,9 +626,74 @@ cases['failed-rerun-retains-history'] = async page => {
     assert.deepEqual(JSON.parse(creates[1].body),JSON.parse(creates[0].body),'same original source, not a replacement');
     assert.equal((await state()).native.filter(r=>r.path==='/api/chat').length,2);
     assert.equal((await state()).config.config_revision,0,'no authoritative revision change');
+    const createResponses=responses.filter(r=>r.path==='/ai/jobs');
+    assert.deepEqual(createResponses.map(r=>r.status),[202,202],'invalid output requires both native admissions');
+    const secondJob=JSON.parse(createResponses[1].body).job_id;
+    assert.notEqual(secondJob,JSON.parse(createResponses[0].body).job_id);
+    await expect.poll(()=>responses.some(r=>{
+      const body=JSON.parse(r.body);
+      return r.path==='/ai/jobs/'+secondJob && r.status===200 && body.status==='failed'
+        && body.error==='invalid_model_output' && body.audit_status==='success' && body.result===null;
+    })).toBe(true);
+    await historyReady();
     await page.screenshot({path:path.join(output,'failed-rerun-history.png'),fullPage:true});
     observations.push({label:'ordinary failed rerun retains historical text, coverage and metadata',creates:2,nativeChats:2});
   } finally {await configure('native','normal');}
+};
+cases['privacy-busy-rerun-retains-history'] = async page => {
+  await historyReady();
+  await relationship(page);
+  await page.locator('#ipRelPairsTable').getByRole('button',{name:/^Inspect pair/}).first().click();
+  await page.locator('#pairLocalAI').click();
+  await run(page);await completed(page);
+  const originalText=await panel(page).locator('[data-ai="interpretation"]').textContent();
+  const originalCoverage=await panel(page).locator('[data-ai="warnings"]').textContent();
+  await panel(page).locator('[data-ai="provenance"] summary').click();
+  const originalMetadata=await panel(page).locator('[data-ai="provenance"] pre').textContent();
+  const armed=await configure('privacy','busy-next-prepare');
+  assert.equal(armed.history_privacy.armed,true);
+  assert.equal(armed.native.filter(r=>r.path==='/api/chat').length,1);
+  await run(page);
+  await expect(panel(page).locator('[data-ai="status"]')).toHaveText('Request failed. No automatic retry.');
+  await expect(panel(page).getByRole('button',{name:'Run',exact:true})).toBeEnabled();
+  assert.equal(await panel(page).locator('[data-ai="interpretation"]').textContent(),originalText);
+  assert.equal(await panel(page).locator('[data-ai="warnings"]').textContent(),originalCoverage);
+  await expect(panel(page).locator('[data-ai="interpretation"] button').first()).toBeDisabled();
+  await expect(panel(page).locator('[data-ai="next-checks"] button')).toBeDisabled();
+  await expect(panel(page).locator('[data-ai="provenance"]')).toContainText('Previous result');
+  await panel(page).locator('[data-ai="provenance"] summary').click();
+  assert.equal(await panel(page).locator('[data-ai="provenance"] pre').textContent(),originalMetadata);
+  await expect(panel(page)).not.toContainText('PRIVATE_PROVIDER_PROSE');
+  await expect.poll(()=>responses.filter(r=>r.path==='/ai/jobs').length).toBe(2);
+  const createResponses=responses.filter(r=>r.path==='/ai/jobs');
+  assert.deepEqual(createResponses.map(r=>r.status),[202,503]);
+  const refusal=JSON.parse(createResponses[1].body);
+  assert.deepEqual(Object.keys(refusal).sort(),['code','error','request_id']);
+  assert.equal(refusal.error,'privacy_unavailable');
+  assert.equal(refusal.code,'privacy_unavailable');
+  assert.equal(typeof refusal.request_id,'string');
+  assert(!responses.some(r=>JSON.parse(r.body).error==='invalid_model_output'),
+    'privacy refusal is not invalid-provider-output coverage');
+  const creates=requests.filter(r=>r.path==='/ai/jobs'&&r.method==='POST');
+  assert.equal(creates.length,2,'two explicit runs; no automatic retry or new job');
+  assert.deepEqual(JSON.parse(creates[1].body),JSON.parse(creates[0].body),'same original source, not a replacement');
+  const after=await state();
+  assert.equal(after.native.filter(r=>r.path==='/api/chat').length,1,'pre-admission refusal never reaches the second provider');
+  assert.equal(after.config.config_revision,0,'no authoritative revision change');
+  const gate=after.history_privacy;
+  assert.equal(gate.fired,1);assert.equal(gate.native_fence_calls,1);
+  assert.equal(gate.native_code,'lock_busy');assert.equal(gate.phase,'captured');
+  assert(gate.holder_acquired && gate.holder_released && gate.same_model && gate.preparing_thread);
+  assert(gate.deadline_unchanged && gate.remaining_s>0 && !gate.armed);
+  assert.deepEqual(gate.failures,[]);
+  const rejects=after.privacy_diagnostics.records.filter(r=>r.event==='reject');
+  assert.equal(rejects.length,1);
+  assert.equal(rejects[0].code,'lock_busy');assert.equal(rejects[0].function,'Builder.fence');
+  assert(rejects[0].remaining_s>0);
+  await historyReady();
+  await page.screenshot({path:path.join(output,'privacy-busy-rerun-history.png'),fullPage:true});
+  observations.push({label:'native pre-admission privacy refusal retains historical text, coverage and metadata',
+    creates:2,nativeChats:1,refusal,gate});
 };
 cases['source-retirement-after-success'] = async page => {
   await relationship(page);

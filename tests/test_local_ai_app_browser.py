@@ -14,7 +14,7 @@ CASES = ["delivery", "decoder", "pair", "refusal", "manual-check", "result-order
          "unavailable", "stopped", "unsettled", "disabled", "audit-pending", "audit-failed",
          "cancel", "auth-retirement", "decoder-fences", "decoder-A", "decoder-ko", "delayed-create", "delayed-create-navigation",
          "provider-failed", "source-exclusions", "source-retirement-after-success",
-         "failed-rerun-retains-history", "same-source-eviction-create-404", "decoder-max-excerpt",
+         "failed-rerun-retains-history", "privacy-busy-rerun-retains-history", "same-source-eviction-create-404", "decoder-max-excerpt",
          "review-manual-preview-save", "review-delivery-missing", "review-delivery-wrong-citation",
          "review-decoder-coverage", "review-decoder-null-model"]
 
@@ -45,7 +45,9 @@ def test_application_browser(tmp_path, monkeypatch, case):
     output.mkdir(parents=True, exist_ok=False)
     before = source_manifest()
     (output / "sources.json").write_text(json.dumps(before, indent=2))
-    with application(tmp_path / "app", monkeypatch, enabled=case != 'disabled') as app:
+    history_schedule = case in ('failed-rerun-retains-history', 'privacy-busy-rerun-retains-history')
+    with application(tmp_path / "app", monkeypatch, enabled=case != 'disabled',
+                     history_schedule=history_schedule) as app:
         command = ["node", str(ROOT / "tests/local_ai_app_browser.js"),
                    app.origin, app.control, str(output), case]
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=100)
