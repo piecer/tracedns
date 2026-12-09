@@ -30,13 +30,21 @@ for(const role of ['admin','operator','viewer']) for(const size of sizes){
         await actor.locator('.skip-link').focus();await actor.keyboard.press('Enter');
         await expect(actor.locator('#workspace')).toBeFocused();
         const before=requests.length;
-        const views=['Status','IPs','ValidIPs','Query','DomainAnalysis','IpIntel',...(role==='viewer'?[]:['DomainVerify','Settings'])];
+        const views=['Status','IPs','ValidIPs','Query','DomainAnalysis','IpIntel',...(role==='viewer'?[]:['DomainVerify','Settings','Delivery'])];
+        if(role==='viewer') await expect(actor.locator('#menuDelivery')).toBeHidden();
         const geometry=[];
         for(const view of views){
           await actor.click('#menu'+view);
           await expect(actor.locator('.section.active')).toHaveCount(1);
           await expect(actor.locator('#menu'+view)).toHaveAttribute('aria-current','page');
           await expect(actor.locator('.section.active > h3')).toBeVisible();
+          if(view==='Delivery'){
+            await expect(actor.locator('#deliveryHealth')).toBeVisible();
+            await expect(actor.locator('#deliveryOperations')).toBeVisible();
+          }else{
+            await expect(actor.locator('#deliveryHealth')).toBeHidden();
+            await expect(actor.locator('#deliveryOperations')).toBeHidden();
+          }
           if(view==='Status') await expect(actor.locator('#resultsTable tbody tr')).toHaveCount(12);
           if(view==='DomainAnalysis') await expect(actor.locator('#domainDomainStatsTable tbody tr')).toHaveCount(12);
           await actor.evaluate(()=>window.scrollTo(0,0));

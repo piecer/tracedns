@@ -28,6 +28,8 @@ const path = require('node:path');
     await page.fill('#password','test-admin-password');
     await page.click('#login-submit');
     const panel = page.locator('#deliveryHealth');
+    await page.waitForLoadState('load');
+    await page.locator('#menuDelivery').click();
     await page.locator('#deliveryDisclosure > summary').click();
     await panel.getByText('Teams dispatch: active', {exact:false}).waitFor();
     assert((await panel.innerText()).includes('ACKed: 0'));

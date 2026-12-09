@@ -20,6 +20,7 @@ const {chromium, expect} = require('@playwright/test');
     await expect(page).not.toHaveURL(/login\.html/);
     // Visibility can precede the final script attaching the click listener.
     await page.waitForLoadState('load');
+    await page.locator('#menuDelivery').click();
     await page.locator('#deliveryOperations > summary').click();
     await expect(page.locator('#diagnosticsRead')).toBeVisible();
     assert.deepEqual(reads, []);
@@ -52,6 +53,31 @@ const {chromium, expect} = require('@playwright/test');
     await page.keyboard.press('Enter');
     await expect(page.locator('#diagnosticsStatus')).toContainText('Cached counts at observation');
     assert.deepEqual(reads, ['GET', 'GET']);
+    // Transport fault control uses the same producer-generated successful body.
+    // Deliberately ignore abort to prove a late read cannot publish after exit.
+    await page.evaluate(expected => {
+      const original=window.fetch;
+      window.diagnosticsProbe={calls:0,aborts:0};
+      window.fetch=(url,options={})=>{
+        if(new URL(url,location.href).pathname!=='/delivery-diagnostics')return original(url,options);
+        window.diagnosticsProbe.calls++;
+        options.signal.addEventListener('abort',()=>window.diagnosticsProbe.aborts++,{once:true});
+        return new Promise(resolve=>{window.releaseDiagnostics=()=>resolve(new Response(JSON.stringify(expected)));});
+      };
+    },input.expected);
+    await page.locator('#diagnosticsRead').click();
+    await expect(page.locator('#diagnosticsCancel')).toBeEnabled();
+    await page.locator('#menuStatus').click();
+    await expect(page.locator('#deliveryOperations')).toBeHidden();
+    await expect(page.locator('#diagnosticsCancel')).toBeDisabled();
+    assert.equal(await page.evaluate(()=>window.diagnosticsProbe.aborts),1);
+    const retiredStatus=await page.locator('#diagnosticsStatus').textContent();
+    await page.evaluate(()=>window.releaseDiagnostics());
+    await page.locator('#menuDelivery').click();
+    await page.locator('#deliveryOperations > summary').click();
+    await expect(page.locator('#diagnosticsStatus')).toHaveText(retiredStatus);
+    assert.equal(await page.evaluate(()=>window.diagnosticsProbe.calls),1,'returning never rereads diagnostics');
+    assert.deepEqual(reads,['GET','GET']);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({browser_verified:true, screenshot, diagnostics_reads:reads.length}));
   } finally { await browser.close(); }

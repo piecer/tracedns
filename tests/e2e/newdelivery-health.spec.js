@@ -36,6 +36,7 @@ async function login(page, username = 'admin', password = 'test-admin-password')
   await page.waitForLoadState('load');
   if(page.url().includes('/dns_frontend.html') &&
       await page.evaluate(async () => (await window.TraceAuth.ready)?.role !== 'viewer')) {
+    await page.locator('#menuDelivery').click();
     await page.locator('#deliveryDisclosure > summary').click();
   }
 }
@@ -125,6 +126,7 @@ test('oversized bodies and out-of-range integer tokens fail closed', async ({pag
     await expect(page.locator('#deliveryDetails')).toContainText('Unknown');
     mutation = 'integer';
     await page.reload();
+    await page.locator('#menuDelivery').click();
     await page.locator('#deliveryDisclosure > summary').click();
     await expect(page.locator('#deliveryStatus')).toContainText('unavailable');
     await expect(page.locator('#deliveryDetails')).toContainText('Unknown');
@@ -153,6 +155,7 @@ test('delayed auth cannot compress the interval between actual health requests',
     await page.reload();
     await page.clock.runFor(8000);
     release();
+    await page.locator('#menuDelivery').click();
     await page.locator('#deliveryDisclosure > summary').click();
     await expect(page.locator('#deliveryDetails')).toContainText('Pending: 2');
     expect(calls).toBe(1);
@@ -340,6 +343,7 @@ test('auth startup failure recovers into real delivery screen without reload', a
     await expect(page.locator('#security-message')).toContainText('Authentication unavailable');
     fail = false;
     await page.clock.runFor(16000);
+    await page.locator('#menuDelivery').click();
     await expect(page.locator('#deliveryHealth')).toBeVisible();
     await page.locator('#deliveryDisclosure > summary').click();
     await expect(page.locator('#deliveryDetails')).toContainText('Pending: 2');
@@ -376,6 +380,9 @@ test('real viewer makes no health requests; operator may read but not edit alert
         await expect(client.locator('#current-user')).toContainText('delivery-' + role);
         if(role === 'viewer') {
           await client.clock.runFor(61000);
+          await expect(client.locator('#menuDelivery')).toBeHidden();
+          await client.evaluate(()=>{location.hash='#deliveryDiagnostics';});
+          await expect(client.locator('#delivery')).toBeHidden();
           await expect(client.locator('#deliveryHealth')).toBeHidden();
           expect(calls).toBe(0);
           expect((await client.request.get(url + '/api/v1/delivery-health')).status()).toBe(403);

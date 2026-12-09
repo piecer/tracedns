@@ -36,6 +36,7 @@ async function measure(page, label) {
   return data;
 }
 async function deliveryOpen(page) {
+  await page.locator('#menuDelivery').click();
   if(!await page.locator('#deliveryOperations').evaluate(el=>el.open))
     await page.locator('#deliveryOperations > summary').click();
   await page.locator('#deliveryLocalAI').focus();
@@ -561,7 +562,7 @@ cases['source-exclusions']=async page=>{
   assert.equal((await state()).misp_fixture_reads,1);
   assert.equal((await state()).native.length,0);
 };
-cases['delayed-create'] = async page => {
+async function delayedCreate(page, navigate) {
   let release, observed=false;
   const barrier=new Promise(resolve=>release=resolve);
   await page.route('**/ai/jobs',async route=>{
@@ -572,7 +573,8 @@ cases['delayed-create'] = async page => {
   try {
     await deliveryOpen(page);await run(page);
     await expect.poll(()=>observed).toBe(true);
-    await page.locator('#deliveryOperations > summary').click();
+    if(navigate) await page.locator('#menuStatus').click();
+    else await page.locator('#deliveryOperations > summary').click();
     await expect(panel(page)).toHaveCount(0);
     release();
     await expect.poll(async()=>(await state()).audit_entered).toBe(1);
@@ -584,7 +586,9 @@ cases['delayed-create'] = async page => {
     await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
     await expect(panel(page)).toHaveCount(0);
   } finally {release();}
-};
+}
+cases['delayed-create'] = page=>delayedCreate(page,false);
+cases['delayed-create-navigation'] = page=>delayedCreate(page,true);
 cases['failed-rerun-retains-history'] = async page => {
   await relationship(page);
   await page.locator('#ipRelPairsTable').getByRole('button',{name:/^Inspect pair/}).first().click();

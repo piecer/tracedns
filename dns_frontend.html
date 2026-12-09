@@ -38,10 +38,13 @@
   </div>
   <div class="nav-group" role="group" aria-label="Operations and settings" data-access="operator"><span>Operations</span>
     <button id="menuSettings" data-access="operator">Settings</button>
-    <a class="nav-link" href="#deliveryDiagnostics">Delivery</a>
+    <button id="menuDelivery" type="button" data-access="operator" aria-controls="delivery" aria-label="Delivery" disabled>Delivery <span id="deliveryAttention" class="delivery-attention" hidden>Attention</span></button>
   </div>
 </nav>
 <main id="workspace" tabindex="-1">
+<section id="delivery" class="section" data-access="operator" aria-labelledby="deliveryViewHeading">
+<h3 id="deliveryViewHeading" tabindex="-1">Delivery</h3>
+<p class="section-intro">Notification health and read-only diagnostics. Diagnostics are read only when requested.</p>
 <section id="deliveryHealth" class="delivery-health" aria-labelledby="deliveryHeading" hidden>
   <h2 id="deliveryHeading" tabindex="-1">Notification delivery</h2>
   <p id="deliveryStatus" role="status" aria-live="polite" aria-atomic="true">Unknown — waiting for health.</p>
@@ -73,6 +76,7 @@
   </details>
 </section>
 </details>
+</section>
 <div class="overview-grid" id="overviewGrid">
   <div class="metric-card">
     <span class="metric-label">Targets in Status snapshot (total)</span>

@@ -1,5 +1,6 @@
 const SECTION_BUTTON_MAP = {
   settings: 'menuSettings',
+  delivery: 'menuDelivery',
   domainverify: 'menuDomainVerify',
   status: 'menuStatus',
   query: 'menuQuery',
@@ -8,6 +9,7 @@ const SECTION_BUTTON_MAP = {
   ips: 'menuIPs',
   validips: 'menuValidIPs'
 };
+let pendingDeliveryAnchor = null;
 
 const localFeedbackOwners = new Map();
 // A disclosure owns only its mounted UI. Detach never cancels or resumes a job.
@@ -51,6 +53,7 @@ function feedbackFailure(scope, token, error, mutation = false){
   if(scope) scope.fail(token, window.TraceViewFeedback.code(error, mutation));
 }
 window.TraceAuth?.onInvalidated?.(() => {
+  pendingDeliveryAnchor = null;
   retireLocalAI();
   cancelSectionRefreshes();
   closeTargetDetail(false);
@@ -264,6 +267,10 @@ function triggerSectionRefresh(name){
 }
 
 function showSection(name){
+  if(name === 'delivery' && (window.TraceAuth?.accessInvalidated ||
+    !['admin','operator'].includes(window.TraceAuth?.user?.role))) return;
+  // Any accepted navigation supersedes a delivery anchor waiting for auth.
+  pendingDeliveryAnchor = null;
   if(name !== getActiveSectionId()) retireLocalAI();
   cancelSectionRefreshes(name);
   if(name !== 'domainanalysis' && getActiveSectionId()==='domainanalysis'){
@@ -274,8 +281,12 @@ function showSection(name){
   if(name !== 'domainverify' && domainVerifyController) cancelDomainVerify();
   document.getElementById('ipDetail')?.remove();
   if(name !== 'status') closeTargetDetail(false);
-  ['settings','domainverify','status','query','domainanalysis','ipintel','ips','validips'].forEach(id=>document.getElementById(id).classList.remove('active'));
+  if(name !== 'delivery') document.getElementById('deliveryOperations').open = false;
+  Object.keys(SECTION_BUTTON_MAP).forEach(id=>document.getElementById(id).classList.remove('active'));
   document.getElementById(name).classList.add('active');
+  // Authorization admits the existing unknown-state shell, not a health read.
+  // Make the anchor focusable even when the independently paced poll is pending.
+  if(name === 'delivery') document.getElementById('deliveryHealth').hidden = false;
   if(name === 'ipintel'){
     if(suspendedAnalysisView) resumeAnalysisView();
     else setIpRelView('table');
@@ -290,12 +301,14 @@ function showSection(name){
   const currentView = document.getElementById('currentView');
   if(currentView) currentView.textContent = ({status:'Monitoring / Status', ips:'Monitoring / All IPs',
     validips:'Monitoring / Valid IPs', query:'Lookup / Query', domainverify:'Lookup / Domain Verify',
-    domainanalysis:'Analysis / Domains', ipintel:'Analysis / IP relationships', settings:'Operations / Settings'})[name];
+    domainanalysis:'Analysis / Domains', ipintel:'Analysis / IP relationships', settings:'Operations / Settings',
+    delivery:'Operations / Delivery'})[name];
   const overview = document.getElementById('overviewGrid');
   if(overview) overview.hidden = name !== 'status';
   triggerSectionRefresh(name);
 }
 document.getElementById('menuSettings').onclick = ()=> showSection('settings');
+document.getElementById('menuDelivery').onclick = ()=> showSection('delivery');
 document.getElementById('menuDomainVerify').onclick = ()=> showSection('domainverify');
 document.getElementById('menuStatus').onclick = ()=> showSection('status');
 document.getElementById('menuQuery').onclick = ()=> showSection('query');
@@ -312,19 +325,31 @@ function openViewAnchor(){
     document.getElementById(hash === '#settings-ai' ? 'settingsTabAI' : 'settingsTabAlerts').focus();
   }
   const ids = hash === '#deliveryHealth' ? ['deliveryDisclosure','deliveryHeading']
-    : hash === '#deliveryDiagnostics' ? ['deliveryOperations','diagnosticsHeading'] : null;
-  if(!ids) return;
+    : hash === '#deliveryDiagnostics' ? ['deliveryOperations','diagnosticsHeading']
+    : hash === '#delivery' ? [null,'deliveryViewHeading'] : null;
+  pendingDeliveryAnchor = ids && !window.TraceAuth?.accessInvalidated ? hash : null;
+  if(!ids || window.TraceAuth?.accessInvalidated || !['admin','operator'].includes(window.TraceAuth?.user?.role)) return;
+  showSection('delivery');
   const disclosure = document.getElementById(ids[0]);
-  if(disclosure){
-    disclosure.open = true;
-    const heading = document.getElementById(ids[1]);
-    heading.focus();
-    heading.scrollIntoView({block:'nearest'});
-  }
+  if(disclosure) disclosure.open = true;
+  const heading = document.getElementById(ids[1]);
+  heading.focus();
+  heading.scrollIntoView({block:'nearest'});
 }
 window.addEventListener('hashchange', openViewAnchor);
-window.addEventListener('load', () => {
-  if(['#deliveryHealth','#deliveryDiagnostics'].includes(window.location.hash)) openViewAnchor();
+document.addEventListener('click', event => {
+  if(event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const link = event.target.closest?.('#deliveryResendHealthLink, #deliveryResendDiagnosticsLink');
+  // Bubble after the dialog's own cancellation handler. Reusing a hash does
+  // not emit hashchange; prevent native fragment focus from undoing our focus.
+  if(link && window.location.hash === link.hash){ event.preventDefault(); openViewAnchor(); }
+});
+window.TraceAuth?.onReady?.(user => {
+  const permitted = !window.TraceAuth.accessInvalidated && ['admin','operator'].includes(user.role);
+  const menu = document.getElementById('menuDelivery');
+  menu.disabled = !permitted;
+  menu.hidden = !permitted;
+  if(permitted && pendingDeliveryAnchor === window.location.hash) openViewAnchor();
 });
 
 function log(msg){ document.getElementById('log').textContent += msg + "\n"; }
@@ -4814,6 +4839,7 @@ window.addEventListener('load', ()=>{
   // Initialize sections
   try {
     showSection(openAlertsSettings || openAISettings ? 'settings' : 'status');
+    if(['#delivery','#deliveryHealth','#deliveryDiagnostics'].includes(window.location.hash)) openViewAnchor();
   } catch(e) {
     console.error('Failed to show settings section:', e);
   }
