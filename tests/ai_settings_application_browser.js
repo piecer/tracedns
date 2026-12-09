@@ -26,7 +26,11 @@ async function run(page,language='en'){
     .some(j=>['completed','failed'].includes(j.status)&&j.audit_status==='success'),{timeout:15000}).toBe(true);
   return responses.slice(start).map(r=>r.json).find(j=>['completed','failed'].includes(j.status)&&j.audit_status==='success');
 }
-async function completed(page,language='en'){
+async function completed(page,job,language='en'){
+  // Fail at the actual terminal envelope, before waiting for success-only UI.
+  // Keep diagnostics to closed metadata, never provider output or sample data.
+  assert.deepEqual({status:job?.status,audit_status:job?.audit_status,error:job?.error,result_present:job?.result!=null},
+    {status:'completed',audit_status:'success',error:null,result_present:true},'expected audited completed job');
   await expect(panel(page).locator('[data-ai="status"]')).toHaveText(language==='ko'?'완료 — 감사 기록이 확인된 결과입니다.':'Completed; audited result.');
 }
 async function provenance(page,result){
@@ -70,7 +74,13 @@ async function provenance(page,result){
     await page.reload();await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
     await expect(page.locator('#aiBaseURL')).toHaveValue(endpoint);await expect(page.locator('#aiApiKey')).toHaveValue('');
     if(scenario==='decoder'){
-      await page.locator('#settingsTabCustom').click();await page.locator('#reloadCustom').click();
+      await page.locator('#settingsTabCustom').click();
+      // This fresh page's startup read must apply before admitting a second
+      // read. An unchanged revision cannot acknowledge the explicit Reload.
+      await expect.poll(()=>page.evaluate(()=>decoderRevision)).toBe(1);
+      await expect(page.locator('#customPreviewResult')).toBeEmpty();
+      await page.locator('#reloadCustom').click();
+      await expect(page.locator('#customPreviewResult')).toHaveText('Catalog reloaded; draft retained — review it before saving.');
       await expect.poll(()=>page.evaluate(()=>decoderRevision)).toBe(1);
       await page.locator('#custom_decoder_type').selectOption('TXT');await page.locator('#custom_name').fill('compatible_manual');
       await page.locator('#custom_steps').fill('[{"op":"ascii"}]');await page.locator('#custom_sample').fill('MTkyLjAuMi4x');
@@ -82,7 +92,7 @@ async function provenance(page,result){
       await holdout.getByLabel('Expected IPv4 (comma or space separated)',{exact:true}).fill('198.51.100.17');
       await holdout.getByLabel('Usage',{exact:true}).selectOption('validation');
       await panel(page).getByLabel(/^Generate new candidates/).check();
-      const job=await run(page);await completed(page);assert.equal(job.result.model.provider,'openai_compatible');
+      const job=await run(page);await completed(page,job);assert.equal(job.result.model.provider,'openai_compatible');
       const candidate=job.result.generated.candidates[0];assert.equal(candidate.validation.passed,1);
       await provenance(page,job.result);
       while(!await panel(page).locator('[data-candidate-name="generated_1"]').count())await panel(page).locator('[data-ai="candidates-next"]').click();
@@ -105,7 +115,7 @@ async function provenance(page,result){
         await page.locator('#menuSettings').click();await page.locator('#settingsTabAI').click();await page.locator('#aiEnabled').uncheck();await saved(page);
         assert.equal((await observe()).blocked,scenario==='uncertain');
       }else{
-        await completed(page,language);const result=job.result;
+        await completed(page,job,language);const result=job.result;
         assert.equal(result.model.provider,'openai_compatible');assert.equal(result.model.requested_model,'requested/alias');
         assert.equal(result.model.reported_model,'reported/alias-2026');assert(!Object.hasOwn(result.model,'model_digest'));
         if(scenario.startsWith('delivery'))for(const k of ['prompt_tokens','completion_tokens','total_tokens'])assert(!Object.hasOwn(result.model,k));
@@ -118,13 +128,13 @@ async function provenance(page,result){
           await page.locator('#aiBaseURL').fill(native.base_url);await page.locator('#aiModel').fill(native.model);
           await page.locator('#aiModelDigest').fill(native.model_digest);await page.locator('#aiClearKey').check();await saved(page);
           assert.equal((await observe()).native_calls,0);
-          await openDelivery(page);const nativeJob=await run(page);await completed(page);assert.equal(nativeJob.result.model.model_digest,native.model_digest);
+          await openDelivery(page);const nativeJob=await run(page);await completed(page,nativeJob);assert.equal(nativeJob.result.model.model_digest,native.model_digest);
           await page.locator('#menuSettings').click();await page.locator('#settingsTabAI').click();await page.locator('#aiProvider').selectOption('openai_compatible');
           await page.locator('#aiEndpointPolicy').selectOption('loopback');await page.locator('#aiBaseURL').fill(endpoint);
           await page.locator('#aiModel').fill('requested/anonymous');await saved(page);
           await expect(page.locator('#aiKeyConfigured')).toContainText('Key not configured');
           assert.equal((await observe()).compatible_calls,1);
-          await openDelivery(page);const anonymous=await run(page);await completed(page);assert.equal(anonymous.result.model.requested_model,'requested/anonymous');
+          await openDelivery(page);const anonymous=await run(page);await completed(page,anonymous);assert.equal(anonymous.result.model.requested_model,'requested/anonymous');
         }
       }
     }

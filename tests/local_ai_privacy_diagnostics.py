@@ -4,6 +4,7 @@ Native Reject construction is observed before sanitizers erase its stack. No
 line tracer, clock on success, substituted exception class or product policy.
 """
 import copy
+import hashlib
 import inspect
 import json
 import math
@@ -237,6 +238,123 @@ def _revision(config):
     return value if type(value) is int and 0 <= value <= 9007199254740991 else None
 
 
+class _JobRecords:
+    """Separate first-N pools: queued polls cannot consume terminal/failure slots."""
+    def __init__(self):
+        self.pools = {name: _Records() for name in ('routine', 'terminal', 'failure')}
+
+    def failed(self):
+        for pool in self.pools.values():
+            pool._capture_failed = True
+
+    def record(self, kind, status, wire=None):
+        payload = None
+        if type(wire) is bytes and len(wire) <= 32768:
+            try:
+                payload = json.loads(wire)
+            except (ValueError, UnicodeError, RecursionError):
+                self.failed()
+        row = {'requestKind': kind,
+               'httpStatus': status if type(status) is int and 100 <= status <= 599 else None,
+               'status': None, 'audit_status': None, 'errorCode': None,
+               'resultPresent': None, 'capture_missing': True}
+        if type(payload) is dict:
+            state, audit = payload.get('status'), payload.get('audit_status')
+            row['status'] = state if type(state) is str and state in (
+                'queued', 'running', 'cancel_pending', 'completed', 'failed', 'cancelled') else None
+            row['audit_status'] = audit if type(audit) is str and audit in ('pending', 'success', 'failed') else None
+            code = payload.get('error') if 'status' in payload else payload.get('code')
+            row['errorCode'] = code if type(code) is str and code in ERROR_STATUS else None
+            result = payload.get('result')
+            if 'result' in payload and (result is None or type(result) is dict):
+                row['resultPresent'] = result is not None
+            if 'status' in payload:
+                row['capture_missing'] = not (
+                    row['status'] is not None and row['audit_status'] is not None and
+                    'error' in payload and (code is None or row['errorCode'] is not None) and
+                    row['resultPresent'] is not None)
+            else:
+                row['capture_missing'] = row['errorCode'] is None
+        failure = (row['capture_missing'] or row['httpStatus'] is None or
+                   row['httpStatus'] >= 400 or row['status'] == 'failed' or
+                   row['audit_status'] == 'failed' or row['errorCode'] is not None)
+        pool = 'failure' if failure else 'terminal' if row['status'] in ('completed', 'cancelled') else 'routine'
+        self.pools[pool]._append(row)
+
+    def snapshot(self):
+        return {name: pool.snapshot() for name, pool in self.pools.items()}
+
+
+def _job_request(handler):
+    from http_api.local_ai import JOB_PATH
+    path, method = getattr(handler, 'path', None), getattr(handler, 'command', None)
+    if type(path) is not str or type(method) is not str or len(path) > 64:
+        return None
+    if path.startswith('/api/v1/'):
+        path = path[7:]
+    if path == '/ai/jobs' and method == 'POST':
+        return 'create'
+    match = JOB_PATH.fullmatch(path)
+    if match is not None:
+        if method == 'GET' and not match[2]:
+            return 'poll'
+        if method == 'POST' and match[2]:
+            return 'cancel'
+    return None
+
+
+def settings_source_manifest():
+    """Bind settings fixtures/peers/scripts as well as the application sources.
+
+    Fixed root names avoid sweeping caller configuration or untracked files.
+    This manifest is independent of the different local-AI browser fixture.
+    """
+    root = Path(__file__).resolve().parents[1]
+    names = (
+        'dns_frontend.html', 'dns_frontend.js', 'dns_frontend.css', 'auth_frontend.js',
+        'local_ai_frontend.js', 'local_ai_frontend.css', 'ai_settings.js',
+        'delivery_health.js', 'delivery_diagnostics.js', 'delivery_resend.js',
+        'view_feedback.js', 'teams_test.js', 'security_ui.js', 'login.html',
+        'account.html', 'settings.html', 'leaflet.js', 'leaflet.css', 'cytoscape.min.js',
+        'http_server.py', 'http_api_handlers.py', 'config_manager.py', 'history_manager.py',
+        'models.py', 'alerts.py', 'lookup_context.py', 'regex_safety.py', 'detect_types.py',
+        'decoder_registry.py', 'decoder_validation.py', 'a_decoder.py', 'txt_decoder.py',
+        'dns_query.py', 'dht_query.py', 'ens_query.py', 'ens_decoder.py',
+        'ens_ipv6_decoder.py', 'ens_static_mapping.py', 'sns_query.py', 'rpc_query.py',
+        'mispupdate_code.py', 'vt_lookup.py', 'package.json', 'package-lock.json',
+        'pyproject.toml', 'requirements.txt', 'requirements-ci.txt',
+        'tests/test_ai_settings_api.py', 'tests/test_ai_settings_application_browser.py',
+        'tests/test_ai_settings_catalog_readiness.py', 'tests/ai_settings_catalog_readiness_browser.cjs',
+        'tests/ai_settings_application_browser.js', 'tests/ai_settings_body_retirement_preload.js',
+        'tests/test_http_auth_integration.py', 'tests/test_local_ai_application.py',
+        'tests/test_local_ai_provider.py', 'tests/test_local_ai_openai_provider.py',
+        'tests/test_stage3_core_runtime.py', 'tests/local_ai_privacy_diagnostics.py',
+        'tests/local_ai_store_diagnostics.py', 'tests/local_ai_error_diagnostics.py',
+    )
+    paths = {root / name for name in names}
+    for directory in ('local_ai', 'http_api', 'security', 'monitor'):
+        paths.update((root / directory).glob('*.py'))
+    manifest = {}
+    for path in sorted(paths):
+        data = path.read_bytes()
+        manifest[str(path.relative_to(root))] = {
+            'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data),
+            'mode': oct(path.stat().st_mode & 0o777)}
+    return manifest
+
+
+def _store_snapshot(app):
+    try:
+        observer = getattr(app, 'store_diagnostics', None)
+        if observer is not None:
+            return observer.snapshot()
+    except BaseException:
+        pass
+    missing = _Records().snapshot()
+    missing['capture_failed'] = True
+    return missing
+
+
 def settings_evidence(test):
     """Preserve the original callable/signature/assertions, even on observer faults.
 
@@ -246,19 +364,30 @@ def settings_evidence(test):
     """
     @wraps(test)
     def observed(app, tmp_path, scenario):
-        from http_api import ai_settings, local_ai
-        stack = ExitStack()
-        privacy_records = PrivacyDiagnostics()
-        encodes, http = _Records(), _Records()
-        local = threading.local()
+        stack = None
         output = None
+        sources = None
         capture_failed = False
         outcome = 'raised'
         try:
             try:
+                from http_api import ai_settings, local_ai
+                stack = ExitStack()
+                privacy_records = PrivacyDiagnostics()
+                encodes, http = _Records(), _Records()
+                jobs = _JobRecords()
+                local = threading.local()
                 root = Path(os.environ.get('UI_APP_EVIDENCE', str(tmp_path / 'evidence')))
                 root.mkdir(parents=True, exist_ok=True)
                 output = Path(tempfile.mkdtemp(prefix='settings-' + tmp_path.name + '-', dir=root))
+                sources = settings_source_manifest()
+                with (output / 'sources.json').open('x') as target:
+                    json.dump(sources, target, indent=2, allow_nan=False)
+                # Parse only the actual adapter's native bounded job wire. The
+                # settings receipt retains its separate existing 16KiB cap.
+                checkout = Path(__file__).resolve().parents[1]
+                assert Path(local_ai.__file__).resolve() == checkout / 'http_api/local_ai.py'
+                assert local_ai.MAX_RESPONSE_BYTES == 32768
                 stack.enter_context(privacy_records)
                 encode = ai_settings.encode_receipt
 
@@ -285,7 +414,6 @@ def settings_evidence(test):
 
                 stack.callback(setattr, ai_settings, 'encode_receipt', encode)
                 ai_settings.encode_receipt = encode_observed
-                write = local_ai._write
 
                 def http_row(handler, status):
                     return {'status': status if type(status) is int and 100 <= status <= 599 else None,
@@ -301,12 +429,16 @@ def settings_evidence(test):
                     def response_observed(handler, code, message=None):
                         value = send_response(handler, code, message)
                         try:
+                            kind = _job_request(handler)
+                            if kind is not None and not getattr(local, 'job_writing', False):
+                                jobs.record(kind, code)
                             if handler.path in ('/ai/settings', '/api/v1/ai/settings'):
                                 row = http_row(handler, code)
                                 http._append(row)
                                 local.row = row
                         except BaseException:
                             http._capture_failed = True
+                            jobs.failed()
                         return value
 
                     if owned_response:
@@ -315,18 +447,27 @@ def settings_evidence(test):
                         stack.callback(delattr, app.handler, 'send_response')
                     app.handler.send_response = response_observed
 
-                @wraps(write)
-                def write_observed(handler, wire, status):
+                def write_observed(write, handler, wire, status):
+                    kind = None
                     try:
                         local.row = None
+                        kind = _job_request(handler)
+                        local.job_writing = kind is not None
                     except BaseException:
                         http._capture_failed = True
+                        jobs.failed()
                     result = 'raised'
                     try:
                         value = write(handler, wire, status)
                         result = 'returned'
                         return value
                     finally:
+                        try:
+                            local.job_writing = False
+                            if kind is not None:
+                                jobs.record(kind, status, wire)
+                        except BaseException:
+                            jobs.failed()
                         try:
                             if handler.path in ('/ai/settings', '/api/v1/ai/settings'):
                                 payload = None
@@ -351,14 +492,35 @@ def settings_evidence(test):
                         except BaseException:
                             http._capture_failed = True
 
+                def observe_write(write):
+                    @wraps(write)
+                    def bound(handler, wire, status):
+                        return write_observed(write, handler, wire, status)
+                    return bound
+
                 for module in (local_ai, ai_settings):
                     original = module._write
+                    bound = observe_write(original)
                     stack.callback(setattr, module, '_write', original)
-                    module._write = write_observed
+                    module._write = bound
+                finalizers = getattr(app, 'evidence_finalizers', None)
+                if type(finalizers) is list and len(finalizers) < _LIMIT:
+                    def finalize_store():
+                        document = {'stage': 'after_workers',
+                                    'cleanup_complete': app.cleanup_complete is True,
+                                    'store_capture_failed': app.store_capture_failed is True,
+                                    'store_diagnostics': _store_snapshot(app),
+                                    'sources_unchanged': sources == settings_source_manifest()}
+                        with (output / 'store-final.json').open('x') as target:
+                            json.dump(document, target, indent=2, allow_nan=False)
+                    finalizers.append(finalize_store)
+                elif type(finalizers) is list:
+                    capture_failed = True
             except BaseException:
                 capture_failed = True
                 try:
-                    stack.close()
+                    if stack is not None:
+                        stack.close()
                 except BaseException:
                     pass  # Still execute the test; the owning finally also closes.
             try:
@@ -373,11 +535,16 @@ def settings_evidence(test):
                 raise
         finally:
             try:
-                stack.close()
+                if stack is not None:
+                    stack.close()
                 if output is not None:
                     document = {'outcome': outcome, 'revision': _revision(app.config),
                                 'capture_failed': capture_failed,
+                                'sources_unchanged': sources is not None and sources == settings_source_manifest(),
+                                'store_capture_failed': getattr(app, 'store_capture_failed', True) is True,
+                                'store_diagnostics': _store_snapshot(app),
                                 'privacy_diagnostics': privacy_records.snapshot(),
+                                'job_http': jobs.snapshot(),
                                 'settings_encode': encodes.snapshot(), 'settings_http': http.snapshot()}
                     with (output / 'server.json').open('x') as target:
                         json.dump(document, target, indent=2, allow_nan=False)
