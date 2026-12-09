@@ -22,11 +22,13 @@ function environment(role = 'admin') {
     target.fire = name => { for(const fn of handlers.get(name) || []) fn(); };
     return target;
   }
-  const element = () => events({textContent:'', hidden:true, children:[], open:true,
-    setAttribute(){}, removeAttribute(){},
+  const element = () => events({textContent:'', hidden:true, children:[], open:true, attributes:new Map(),
+    setAttribute(name, value){ this.attributes.set(name, value); },
+    getAttribute(name){ return this.attributes.get(name); },
+    removeAttribute(name){ this.attributes.delete(name); },
     appendChild(child){ this.children.push(child); },
     replaceChildren(fragment){ this.children = fragment ? fragment.children : []; }});
-  for(const id of ['deliveryHealth','deliveryStatus','deliveryWarnings','deliveryDetails','deliveryChecked','deliveryDisclosure']) nodes.set(id, element());
+  for(const id of ['deliveryHealth','deliveryStatus','deliveryWarnings','deliveryDetails','deliveryChecked','deliveryDisclosure','menuDelivery','deliveryAttention']) nodes.set(id, element());
   const document = events({hidden:false, getElementById:id => nodes.get(id),
     createDocumentFragment:element, createElement:element});
   const window = events({TraceAuth:{ready:Promise.resolve({role}), onInvalidated:fn => invalidators.push(fn)},
@@ -177,4 +179,76 @@ test('two installed owners do not share last-good or incomplete-accounting state
   first.invalidators.forEach(fn => fn());
   assert.equal(first.nodes.get('deliveryDetails').children.length, 0);
   assert(second.nodes.get('deliveryDetails').children.length > 0);
+});
+
+test('delivery menu highlights an issue and clears after a healthy snapshot', () => {
+  const env = environment(), owner = api().install(env.deps);
+  const menu = env.nodes.get('menuDelivery'), badge = env.nodes.get('deliveryAttention');
+  owner.render(health());
+  assert.equal(badge.hidden, true, 'ordinary disabled integrations are not an incident');
+  owner.render({...health(), status:'degraded', storage_ok:false});
+  assert.equal(badge.hidden, false);
+  assert.equal(menu.getAttribute('data-attention'), 'true');
+  assert.match(menu.getAttribute('aria-label'), /Delivery.*attention/);
+  owner.render(health());
+  assert.equal(badge.hidden, true);
+  assert.equal(menu.getAttribute('data-attention'), 'false');
+  assert.equal(menu.getAttribute('aria-label'), 'Delivery');
+});
+
+function progressHealth(){
+  return {...health(), progress_version:1, counts_age_seconds:0,
+    progress:{state:'idle', operation:null, channel:null, last_progress_at:0,
+      last_progress_age_seconds:0, in_flight_age_seconds:null, stall_after_seconds:60,
+      channels:Object.fromEntries(['teams','misp'].map(key=>[key,
+        {state:'disabled',last_attempt_at:null,in_flight_age_seconds:null}]))},
+    recovery:{state:'ready',retry_in_seconds:null,targets_rebaselining:0,absence_state:'ready'},
+    lookup:{last_attempt_at:null,last_success_at:null,in_flight:0,failed_targets:0,
+      uncertain_targets:0,coverage:'complete',counts_stale:false}};
+}
+
+for(const [label, mutate] of Object.entries({
+  blocked:h=>{h.blocked=1;}, retry:h=>{h.retry_wait=1;},
+  missed:h=>{h.missed_total=1;}, volatile:h=>{h.missed_unpersisted=1;}, historical:h=>{h.failed_total=1;},
+  accounting:h=>{h.accounting_complete=false;}, precision:h=>{h.acked_total=2**53;},
+  coverage:h=>{h.coverage='gap';}, tracking:h=>{h.tracking_complete=false;}, stale:h=>{h.counts_stale=true;},
+  reason:h=>{h.last_error='delivery_unknown';},
+  channel:h=>{h.channels.teams.last_error='provider_tls';}, channelBlocked:h=>{h.channels.teams.blocked=1;},
+  worker:h=>{h.channels.teams.enabled=true;},
+  stalled:h=>{h.progress.state='stalled';}, failed:h=>{h.progress.state='failed';},
+  dispatch:h=>{h.progress.channels.teams.state='stalled';},
+  unavailable:h=>{h.channels.teams.enabled=true;h.worker_running=true;h.progress.channels.teams.state='unavailable';},
+  recovery:h=>{h.recovery.state='backoff';}, rebaselining:h=>{h.recovery.targets_rebaselining=1;},
+  absence:h=>{h.recovery.absence_state='awaiting_full';},
+  lookupCoverage:h=>{h.lookup.coverage='partial';}, lookupStale:h=>{h.lookup.counts_stale=true;},
+  lookupFailed:h=>{h.lookup.failed_targets=1;}, lookupUncertain:h=>{h.lookup.uncertain_targets=1;}
+})) test(`delivery attention retains ${label} evidence even with a quiet backend headline`, () => {
+  const env=environment(), owner=api().install(env.deps), h=progressHealth();
+  mutate(h); owner.render(h);
+  assert.equal(env.nodes.get('deliveryAttention').hidden,false);
+});
+
+test('queued work and disabled/stopped integrations are quiet; incomplete history stays flagged', () => {
+  const env=environment(), owner=api().install(env.deps), h=progressHealth();
+  h.progress.state='stopped'; h.recovery.state='stopped';
+  owner.render(h); assert.equal(env.nodes.get('deliveryAttention').hidden,true);
+  h.status='ok'; h.worker_running=true; h.channels.teams.enabled=true;
+  h.pending=2; h.progress.state='active'; h.recovery.state='ready'; h.progress.channels.teams.state='queued';
+  owner.render(h); assert.equal(env.nodes.get('deliveryAttention').hidden,true);
+  owner.render({...h,accounting_complete:false}); owner.render(h);
+  assert.equal(env.nodes.get('deliveryAttention').hidden,false);
+  assert.match(env.nodes.get('deliveryWarnings').textContent,/lower bound/);
+});
+
+test('failed and paused health reads highlight the menu; recovery and revocation update it', async () => {
+  const env=environment(); let fail=false;
+  env.window.fetch=async()=>{if(fail)throw new Error('offline');return new Response(JSON.stringify(health()));};
+  api().install(env.deps); env.window.fire('load'); await env.tick();
+  const badge=env.nodes.get('deliveryAttention'); assert.equal(badge.hidden,true);
+  fail=true; await env.tick(15000); assert.equal(badge.hidden,false);
+  assert.match(env.nodes.get('menuDelivery').getAttribute('aria-label'),/unavailable/);
+  fail=false; await env.tick(15000); assert.equal(badge.hidden,true);
+  env.window.fire('pagehide'); assert.equal(badge.hidden,false);
+  env.invalidators.forEach(fn=>fn()); assert.equal(badge.hidden,true);
+  assert.equal(env.nodes.get('menuDelivery').getAttribute('aria-label'),'Delivery');
 });

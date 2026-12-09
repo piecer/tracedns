@@ -318,9 +318,12 @@ function produce(value = {}) {
       assert.equal(posts.length, 0);
     } else if(scenario === 'runtime-reflow') {
       await expect(page.locator('#aiModel')).toHaveValue('fixture-model');
+      await page.locator('#menuDelivery').click();
       await page.locator('#deliveryOperations > summary').click();
       await page.locator('#deliveryLocalAI').click();
       await expect(page.locator('#deliveryLocalAIPanel')).not.toBeEmpty();
+      await page.locator('#menuSettings').click();
+      await expect(page.locator('#deliveryLocalAIPanel')).toBeEmpty();
       for(const mode of ['ready','disabled','draining','unsettled','unavailable','stopped']) {
         postHook = async (route, data) => {
           state = produce({stored:state.stored, revision:state.revision, patch:data.settings,

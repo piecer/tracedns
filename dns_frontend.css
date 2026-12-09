@@ -1142,6 +1142,9 @@ details > summary{
 .nav-group{flex-shrink:0;white-space:nowrap;}
 .nav-group>span{display:block;font-size:.7rem;color:var(--muted);font-weight:700;margin-bottom:3px;}
 .workspace-nav button,.workspace-nav a.nav-link{padding:7px 10px;margin:0;border-radius:8px;font-size:.8rem;box-shadow:none;}
+.workspace-nav #menuDelivery[data-attention="true"]{background:#fff3cd;color:#703b00;border-color:#b76e00;}
+.delivery-attention{display:inline-block;margin-left:4px;padding:1px 5px;border:1px solid currentColor;border-radius:5px;font-size:.75rem;font-weight:700;}
+#delivery>.delivery-health,#delivery>.operations-disclosure{margin:12px 0;}
 .delivery-health{margin:10px 18px 4px;padding:10px 12px;}
 .delivery-health h2{font-size:.9rem;margin:0 0 4px;}
 .delivery-health p{font-size:.82rem;line-height:1.4;margin:4px 0;}

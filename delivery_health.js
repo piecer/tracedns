@@ -116,6 +116,16 @@
     const checked = document.getElementById('deliveryChecked');
     const disclosure = document.getElementById('deliveryDisclosure');
     const warnings = document.getElementById('deliveryWarnings');
+    const menu = document.getElementById('menuDelivery');
+    const badge = document.getElementById('deliveryAttention');
+    function attention(message){
+      if(menu){
+        menu.setAttribute('data-attention', message ? 'true' : 'false');
+        menu.setAttribute('aria-label', message ? `Delivery — attention needed: ${message}` : 'Delivery');
+        menu.title = message || 'Notification health and delivery diagnostics';
+      }
+      if(badge){ badge.hidden = !message; badge.textContent = message ? 'Attention' : ''; }
+    }
     const feedback = window.TraceViewFeedback?.register('delivery-health', state => {
       if(state.error) status.setAttribute('data-feedback-id', state.error.identity);
       else status.removeAttribute('data-feedback-id');
@@ -139,6 +149,24 @@
     function render(h){
       const unsafe = JSON.stringify(h, (_, v) => typeof v === 'number' && !Number.isSafeInteger(v) ? 'UNSAFE' : v).includes('UNSAFE');
       incompleteSeen = incompleteSeen || !h.accounting_complete || unsafe;
+      const enabled = Object.values(h.channels).some(c => c.enabled);
+      const currentIssue = ['degraded','blocked'].includes(h.status) || !h.storage_ok ||
+        h.blocked > 0 || h.retry_wait > 0 || h.last_error !== null || (enabled && !h.worker_running) ||
+        Object.values(h.channels).some(c => c.blocked > 0 || c.last_error !== null);
+      const evidenceIssue = incompleteSeen || h.missed_total > 0 || h.missed_unpersisted > 0 ||
+        h.failed_total > 0 || h.coverage !== 'covered' || !h.tracking_complete || h.counts_stale;
+      const p = h.progress, r = h.recovery, l = h.lookup;
+      const progressIssue = h.progress_version === 1 && (
+        ['failed','stalled','recovering'].includes(p.state) ||
+        Object.entries(p.channels).some(([key,c]) => ['blocked','retry_wait','stalled'].includes(c.state) ||
+          (h.channels[key].enabled && c.state === 'unavailable')) ||
+        ['recovering','backoff','uncertain','failed'].includes(r.state) || (enabled && r.state === 'stopped') ||
+        r.targets_rebaselining > 0 || r.absence_state !== 'ready' ||
+        l.coverage !== 'complete' || l.counts_stale || l.failed_targets > 0 || l.uncertain_targets > 0);
+      // A quiet backend status cannot erase retained loss or uncertain coverage.
+      // Ordinary queued work and intentionally disabled channels are not errors.
+      attention(currentIssue || evidenceIssue || progressIssue
+        ? 'Review current warnings or retained delivery loss.' : '');
       lastHeadline = [
         `Backend delivery status: ${h.status}.`,
         `Worker: ${h.worker_running ? 'running' : 'not running'}; ${h.progress_version === 1 ? 'progress: ' + h.progress.state : 'progress unavailable on this server'}.`
@@ -222,6 +250,7 @@
         if(!user || !['admin', 'operator'].includes(user.role)){
           permitted = false;
           panel.hidden = true;
+          attention('');
           return;
         }
         panel.hidden = false;
@@ -245,10 +274,12 @@
           if(warnings) warnings.textContent = '';
           checked.textContent = 'Last successful health read: unknown';
           lastGood = false;
+          attention('');
         }
         if(feedback && !window.TraceViewFeedback.current(token)) return;
         feedback?.fail(token, window.TraceViewFeedback.code(error));
         status.textContent = lastGood ? 'Delivery health unavailable — stale last successful snapshot. ' + lastHeadline : 'Delivery health unavailable — unknown.';
+        if(permitted) attention('Delivery health unavailable; status is unknown or stale.');
       } finally {
         clearTimeout(deadline);
         controller.signal.removeEventListener('abort', abortListener);
@@ -263,6 +294,7 @@
       feedback?.invalidate();
       if(active) active.abort();
       if(lastGood) status.textContent = 'Delivery health paused — stale last successful snapshot. ' + lastHeadline;
+      if(lastGood && permitted) attention('Delivery health paused; snapshot is stale.');
     }
     window.TraceAuth.onInvalidated?.(() => {
       permitted = false;
@@ -274,6 +306,7 @@
       if(warnings) warnings.textContent = '';
       status.textContent = 'Access changed. Reload to check permissions.';
       checked.textContent = 'Last successful health read: unknown';
+      attention('');
     });
     // Join the console's ordinary load lifecycle. Installing the script alone
     // (for an embedded view or a fixture) must not start unrelated background I/O.

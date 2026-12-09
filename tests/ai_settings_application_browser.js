@@ -14,6 +14,7 @@ async function saved(page){
   await expect(panel(page)).toHaveCount(0);
 }
 async function openDelivery(page){
+  await page.locator('#menuDelivery').click();
   if(!await page.locator('#deliveryOperations').evaluate(e=>e.open))await page.locator('#deliveryOperations > summary').click();
   await page.locator('#deliveryLocalAI').click();await expect(panel(page)).toBeVisible();
 }
@@ -101,7 +102,7 @@ async function provenance(page,result){
         await expect(panel(page).locator('[data-ai="status"]')).toContainText(label);
         assert.equal((await page.context().request.get(origin+'/auth/me')).status(),200);
         assert.equal((await observe()).blocked,scenario==='uncertain');
-        await page.locator('#settingsTabAI').click();await page.locator('#aiEnabled').uncheck();await saved(page);
+        await page.locator('#menuSettings').click();await page.locator('#settingsTabAI').click();await page.locator('#aiEnabled').uncheck();await saved(page);
         assert.equal((await observe()).blocked,scenario==='uncertain');
       }else{
         await completed(page,language);const result=job.result;
@@ -113,12 +114,12 @@ async function provenance(page,result){
         await provenance(page,result);
         await expect(panel(page).locator('h3')).toHaveText(language==='ko'?'AI 도움':'AI assistance');
         if(scenario==='reconfigure'){
-          await page.locator('#settingsTabAI').click();await page.locator('#aiProvider').selectOption('ollama');
+          await page.locator('#menuSettings').click();await page.locator('#settingsTabAI').click();await page.locator('#aiProvider').selectOption('ollama');
           await page.locator('#aiBaseURL').fill(native.base_url);await page.locator('#aiModel').fill(native.model);
           await page.locator('#aiModelDigest').fill(native.model_digest);await page.locator('#aiClearKey').check();await saved(page);
           assert.equal((await observe()).native_calls,0);
           await openDelivery(page);const nativeJob=await run(page);await completed(page);assert.equal(nativeJob.result.model.model_digest,native.model_digest);
-          await page.locator('#settingsTabAI').click();await page.locator('#aiProvider').selectOption('openai_compatible');
+          await page.locator('#menuSettings').click();await page.locator('#settingsTabAI').click();await page.locator('#aiProvider').selectOption('openai_compatible');
           await page.locator('#aiEndpointPolicy').selectOption('loopback');await page.locator('#aiBaseURL').fill(endpoint);
           await page.locator('#aiModel').fill('requested/anonymous');await saved(page);
           await expect(page.locator('#aiKeyConfigured')).toContainText('Key not configured');
