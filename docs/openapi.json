@@ -22544,7 +22544,7 @@
     },
     "/domain-precheck": {
       "post": {
-        "description": "Run DNS/ENS/SNS/DHT/RPC queries before registration; does not add a monitoring target. DHT/RPC disable VT and decoder sweeps; RPC reads a fixed Polygon AES-GCM C2 profile without contacting C2. Other types DEFAULT include_vt=true; prefer false unless external sharing is authorized. AUTO queries TXT+A. Inspect by_server errors/can_add; HTTP 200 and can_add do not prove a successful lookup. vt_lookup_budget only bounds decoder-candidate sweep, not initial selected-IP enrichment.",
+        "description": "Run DNS/ENS/SNS/DHT/RPC queries before registration; does not add a monitoring target. DHT/RPC disable VT and decoder sweeps; RPC reads a fixed Polygon AES-GCM C2 profile without contacting C2. Other types DEFAULT include_vt=true; prefer false unless external sharing is authorized. AUTO queries TXT+A. Inspect by_server errors/can_add; HTTP 200 and can_add do not prove a successful lookup. vt_lookup_budget only bounds decoder-candidate sweep, not initial selected-IP enrichment. This is the legacy inline contract. vt_mode=prepare instead returns DNS/decoder facts, fixed phase timings and a bounded vt_plan without calling VT or creating a job. Explicitly submit plan.ips to /domain-precheck/vt-jobs for one shared selected/candidate budget; its polling never repeats DNS. Plan overflow is unavailable/plan_limit, not a clean VT result.",
         "operationId": "post_domain_precheck",
         "parameters": [
           {
@@ -22707,6 +22707,14 @@
                   "vt_lookup_budget": {
                     "type": "integer"
                   },
+                  "vt_mode": {
+                    "default": "inline",
+                    "description": "prepare returns DNS/decoder facts plus a bounded full-IP VT plan without VT calls or job admission.",
+                    "enum": [
+                      "inline",
+                      "prepare"
+                    ]
+                  },
                   "vt_workers": {
                     "type": "integer"
                   }
@@ -22850,6 +22858,1327 @@
           }
         ],
         "summary": "POST /domain-precheck",
+        "x-roles": [
+          "operator",
+          "admin"
+        ]
+      }
+    },
+    "/domain-precheck/vt-jobs": {
+      "post": {
+        "description": "Operator/admin explicit optional VT enrichment. Closed 128 KiB request, at most 5000 raw IPv4 tokens. Nonglobal addresses are skipped; one deduplicated budget covers selected and candidate IPs. 202 is admission, not completion. Four shared workers/eight retained jobs; requested workers are capped by the shared pool. Logical deadline at most 20 seconds; late physical callbacks remain accounted. Fixed cooldown, no within-job retry. No DNS re-query or automatic registration.",
+        "operationId": "post_domain_precheck_vt_jobs",
+        "parameters": [
+          {
+            "description": "Exact server public origin, scheme + authority; no path.",
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "budget": {
+                    "maximum": 5000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "ips": {
+                    "items": {
+                      "format": "ipv4",
+                      "maxLength": 15,
+                      "type": "string"
+                    },
+                    "maxItems": 5000,
+                    "type": "array"
+                  },
+                  "workers": {
+                    "maximum": 32,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "ips",
+                  "budget",
+                  "workers"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cancellation_complete": {
+                      "type": "boolean"
+                    },
+                    "cancellation_requested": {
+                      "type": "boolean"
+                    },
+                    "counts": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "attempted": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "budget": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "completed": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "eligible": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "omitted": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "pending": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "requested": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "running": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "selected": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "skipped": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "requested",
+                        "eligible",
+                        "budget",
+                        "selected",
+                        "attempted",
+                        "completed",
+                        "pending",
+                        "failed",
+                        "omitted",
+                        "skipped",
+                        "running"
+                      ],
+                      "type": "object"
+                    },
+                    "errors": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cache_busy": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "disabled": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "invalid_response": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "not_found": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "rate_limited": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "response_too_large": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "timeout": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "unauthorized": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "unavailable": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "upstream_error": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "job_id": {
+                      "pattern": "^[a-f0-9]{32}$",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        null,
+                        "budget",
+                        "ineligible",
+                        "unavailable",
+                        "timeout",
+                        "result_limit",
+                        "cancelled",
+                        "shutdown"
+                      ]
+                    },
+                    "remaining_ms": {
+                      "maximum": 20000,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reports": {
+                      "additionalProperties": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "as_owner": {
+                            "maxLength": 256,
+                            "type": "string"
+                          },
+                          "asn": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "country": {
+                            "maxLength": 8,
+                            "type": "string"
+                          },
+                          "harmless": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "last_analysis_date": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "malicious": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "suspicious": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "undetected": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "malicious",
+                          "suspicious"
+                        ],
+                        "type": "object"
+                      },
+                      "maxProperties": 5000,
+                      "type": "object"
+                    },
+                    "status": {
+                      "enum": [
+                        "queued",
+                        "running",
+                        "completed",
+                        "partial",
+                        "cancelled"
+                      ]
+                    },
+                    "timings": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cache_wait_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "elapsed_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "flush_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "inflight_wait_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "lookup_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "elapsed_ms",
+                        "lookup_ms",
+                        "cache_wait_ms",
+                        "inflight_wait_ms",
+                        "flush_ms"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "job_id",
+                    "status",
+                    "reason",
+                    "remaining_ms",
+                    "counts",
+                    "reports",
+                    "errors",
+                    "timings",
+                    "cancellation_requested",
+                    "cancellation_complete"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Role, CSRF, origin, host or password-change restriction"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unknown route/resource or expired/inaccessible job"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Method not allowed"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Revision conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Body too large"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Login or queue capacity limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal failure"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service/audit unavailable; worker saturation may return an empty body"
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ],
+        "summary": "POST /domain-precheck/vt-jobs",
+        "x-max-body-bytes": 131072,
+        "x-max-retained-result-bytes": 1048576,
+        "x-roles": [
+          "operator",
+          "admin"
+        ]
+      }
+    },
+    "/domain-precheck/vt-jobs/{job_id}": {
+      "get": {
+        "description": "Originating user AND session only, including administrators. Read bounded VT progress/results without admitting more work. completed/partial/cancelled are terminal. pending counts unresolved coverage, not necessarily queued work; running counts actual physical custody. Retired records expire after 120 seconds and may be evicted earlier for capacity. Retained result limit 1 MiB/job and 4 MiB aggregate. Missing/expired/foreign job is 404, never empty success.",
+        "operationId": "get_domain_precheck_vt_jobs_job_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cancellation_complete": {
+                      "type": "boolean"
+                    },
+                    "cancellation_requested": {
+                      "type": "boolean"
+                    },
+                    "counts": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "attempted": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "budget": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "completed": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "eligible": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "omitted": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "pending": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "requested": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "running": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "selected": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "skipped": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "requested",
+                        "eligible",
+                        "budget",
+                        "selected",
+                        "attempted",
+                        "completed",
+                        "pending",
+                        "failed",
+                        "omitted",
+                        "skipped",
+                        "running"
+                      ],
+                      "type": "object"
+                    },
+                    "errors": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cache_busy": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "disabled": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "invalid_response": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "not_found": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "rate_limited": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "response_too_large": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "timeout": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "unauthorized": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "unavailable": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "upstream_error": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "job_id": {
+                      "pattern": "^[a-f0-9]{32}$",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        null,
+                        "budget",
+                        "ineligible",
+                        "unavailable",
+                        "timeout",
+                        "result_limit",
+                        "cancelled",
+                        "shutdown"
+                      ]
+                    },
+                    "remaining_ms": {
+                      "maximum": 20000,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reports": {
+                      "additionalProperties": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "as_owner": {
+                            "maxLength": 256,
+                            "type": "string"
+                          },
+                          "asn": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "country": {
+                            "maxLength": 8,
+                            "type": "string"
+                          },
+                          "harmless": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "last_analysis_date": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "malicious": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "suspicious": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "undetected": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "malicious",
+                          "suspicious"
+                        ],
+                        "type": "object"
+                      },
+                      "maxProperties": 5000,
+                      "type": "object"
+                    },
+                    "status": {
+                      "enum": [
+                        "queued",
+                        "running",
+                        "completed",
+                        "partial",
+                        "cancelled"
+                      ]
+                    },
+                    "timings": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cache_wait_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "elapsed_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "flush_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "inflight_wait_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "lookup_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "elapsed_ms",
+                        "lookup_ms",
+                        "cache_wait_ms",
+                        "inflight_wait_ms",
+                        "flush_ms"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "job_id",
+                    "status",
+                    "reason",
+                    "remaining_ms",
+                    "counts",
+                    "reports",
+                    "errors",
+                    "timings",
+                    "cancellation_requested",
+                    "cancellation_complete"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Role, CSRF, origin, host or password-change restriction"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unknown route/resource or expired/inaccessible job"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Method not allowed"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Revision conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Body too large"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Login or queue capacity limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal failure"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service/audit unavailable; worker saturation may return an empty body"
+          }
+        },
+        "summary": "GET /domain-precheck/vt-jobs/{job_id}",
+        "x-max-body-bytes": 131072,
+        "x-max-retained-result-bytes": 1048576,
+        "x-roles": [
+          "operator",
+          "admin"
+        ]
+      }
+    },
+    "/domain-precheck/vt-jobs/{job_id}/cancel": {
+      "post": {
+        "description": "Originating user AND session only. Stop queued dispatch/publication, not native provider execution. cancellation_complete is false while callbacks drain. A terminal result is not changed by a later cancel. No automatic retry.",
+        "operationId": "post_domain_precheck_vt_jobs_job_id_cancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{32}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact server public origin, scheme + authority; no path.",
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cancellation_complete": {
+                      "type": "boolean"
+                    },
+                    "cancellation_requested": {
+                      "type": "boolean"
+                    },
+                    "counts": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "attempted": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "budget": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "completed": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "eligible": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "omitted": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "pending": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "requested": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "running": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "selected": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "skipped": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "requested",
+                        "eligible",
+                        "budget",
+                        "selected",
+                        "attempted",
+                        "completed",
+                        "pending",
+                        "failed",
+                        "omitted",
+                        "skipped",
+                        "running"
+                      ],
+                      "type": "object"
+                    },
+                    "errors": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cache_busy": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "disabled": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "invalid_response": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "not_found": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "rate_limited": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "response_too_large": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "timeout": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "unauthorized": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "unavailable": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "upstream_error": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "job_id": {
+                      "pattern": "^[a-f0-9]{32}$",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        null,
+                        "budget",
+                        "ineligible",
+                        "unavailable",
+                        "timeout",
+                        "result_limit",
+                        "cancelled",
+                        "shutdown"
+                      ]
+                    },
+                    "remaining_ms": {
+                      "maximum": 20000,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reports": {
+                      "additionalProperties": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "as_owner": {
+                            "maxLength": 256,
+                            "type": "string"
+                          },
+                          "asn": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "country": {
+                            "maxLength": 8,
+                            "type": "string"
+                          },
+                          "harmless": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "last_analysis_date": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "malicious": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "suspicious": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "undetected": {
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "malicious",
+                          "suspicious"
+                        ],
+                        "type": "object"
+                      },
+                      "maxProperties": 5000,
+                      "type": "object"
+                    },
+                    "status": {
+                      "enum": [
+                        "queued",
+                        "running",
+                        "completed",
+                        "partial",
+                        "cancelled"
+                      ]
+                    },
+                    "timings": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cache_wait_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "elapsed_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "flush_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "inflight_wait_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "lookup_ms": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "elapsed_ms",
+                        "lookup_ms",
+                        "cache_wait_ms",
+                        "inflight_wait_ms",
+                        "flush_ms"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "job_id",
+                    "status",
+                    "reason",
+                    "remaining_ms",
+                    "counts",
+                    "reports",
+                    "errors",
+                    "timings",
+                    "cancellation_requested",
+                    "cancellation_complete"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Role, CSRF, origin, host or password-change restriction"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unknown route/resource or expired/inaccessible job"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Method not allowed"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Revision conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Body too large"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Login or queue capacity limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal failure"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service/audit unavailable; worker saturation may return an empty body"
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ],
+        "summary": "POST /domain-precheck/vt-jobs/{job_id}/cancel",
+        "x-max-body-bytes": 131072,
+        "x-max-retained-result-bytes": 1048576,
         "x-roles": [
           "operator",
           "admin"

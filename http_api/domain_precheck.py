@@ -55,6 +55,7 @@ class PrecheckRequest:
     decoder_top_n: int
     vt_lookup_budget: int
     vt_workers: int
+    vt_mode: str = 'inline'
 
 
 @dataclass
@@ -134,6 +135,9 @@ def _parse_request(handler, data, deps):
     if requested_type == 'SNS' and sns_decode not in deps.ens_methods:
         return None, handler._send_json({'error': f'unknown sns_decode: {sns_decode}'}, 400)
 
+    vt_mode = data.get('vt_mode', 'inline')
+    if type(vt_mode) is not str or vt_mode not in ('inline', 'prepare'):
+        return None, handler._send_json({'error': 'vt_mode must be inline or prepare'}, 400)
     include_vt_raw = data.get('include_vt', True)
     if isinstance(include_vt_raw, str):
         include_vt = include_vt_raw.strip().lower() not in ('0', 'false', 'off', 'no', 'n')
@@ -178,6 +182,7 @@ def _parse_request(handler, data, deps):
         decoder_top_n=decoder_top_n,
         vt_lookup_budget=vt_lookup_budget,
         vt_workers=vt_workers,
+        vt_mode=vt_mode,
     ), None
 
 
@@ -701,6 +706,7 @@ def _append_txt_candidates(decoder_candidates, request, observations, vt_enabled
                     'sample_ips': ips[:8],
                     'vt_summary': vt_summary,
                     'anomaly_score': anomaly_score,
+                    **({'_vt_ips': ips} if request.vt_mode == 'prepare' else {}),
                 })
 
 
@@ -734,6 +740,7 @@ def _append_a_candidates(decoder_candidates, request, observations, selected, de
                     'ip_count': len(ips),
                     'sample_ips': ips[:8],
                     'vt_summary': None,
+                    **({'_vt_ips': ips} if request.vt_mode == 'prepare' else {}),
                 })
 
 
@@ -818,6 +825,9 @@ def handle_domain_precheck(handler, shared_config, config_lock, deps):
     request, rejection = _parse_request(handler, data, deps)
     if request is None:
         return rejection
+    if request.vt_mode == 'prepare':
+        from .domain_vt_plan import prepare_response
+        return handler._send_json(prepare_response(request, data, shared_config, config_lock, deps))
     servers, ens_rpc_url = _select_servers(data, request, shared_config, config_lock, deps)
     observations = _observe_providers(request, servers, ens_rpc_url, deps)
     selected = _select_results(request, observations)

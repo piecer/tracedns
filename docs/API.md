@@ -196,6 +196,9 @@ Timeout/transport error 후에는 전송됐을 수도 있으므로 Teams를 확�
 | 강제 조회 | POST `/resolve` | domains 목록 또는 domain(A 단축), 설정된 서버/대상만 |
 | TXT 샘플 분석 | POST `/analyze` | domain + txt 또는 sample; 로컬 디코딩 |
 | 등록 전 조회 | POST `/domain-precheck` | domain, type, 디코더 옵션, include_vt |
+| 등록 전 VT 보강 시작 | POST `/domain-precheck/vt-jobs` | operator/admin, ips + budget + workers; 202는 수락 |
+| 등록 전 VT 보강 상태 | GET `/domain-precheck/vt-jobs/{job_id}` | 생성한 사용자와 동일 세션만 조회 |
+| 등록 전 VT 보강 중단 | POST `/domain-precheck/vt-jobs/{job_id}/cancel` | 빈 객체; 실행 중인 실제 호출의 종료와는 별개 |
 | IP 목록 분석 | POST `/ip-list-analysis` | ips 문자열/배열 또는 attributes; include_vt |
 | IP 관계 분석 | POST `/ip-relationship-jobs` | ips, include_vt, vt_budget, top_pairs, min_score 등 |
 | 분석 상태/결과 | GET `/ip-relationship-jobs/{job_id}` | result=1로 결과 포함 |
@@ -214,6 +217,45 @@ Timeout/transport error 후에는 전송됐을 수도 있으므로 Teams를 확�
 | 계정 관리 | GET/POST `/admin/users` | admin, 생성 시 username/password/role |
 | 사용자 변경 | POST `/admin/users/{user_id}/update`, `/reset`, `/revoke` | role/active 변경, 비밀번호 재설정, 전체 세션 철회 |
 | 감사 조회/출력 | GET `/admin/audit`, POST `/admin/audit/export` | admin; export는 한 페이지의 JSONL |
+
+### Domain Verify의 단계별 VT 보강
+
+새 화면은 `/domain-precheck`에 `vt_mode:"prepare"`를 보내 DNS·디코딩 결과부터 표시한다.
+이 요청은 VT 호출이나 작업 생성을 하지 않는다. `can_add`, 원래 관측과 `domain_object`는
+VT 완료와 독립적이며, VT 대기 중에도 사용자가 확인 후 등록할 수 있다.
+`timings`는 `dns_ms`, `analysis_ms`, `total_ms`다. 준비된 `vt_plan`이 없는 응답에는
+화면이 임의의 VT 작업을 추가하지 않는다. `include_vt:false`와 DHT/RPC에는 보강이 없다.
+
+`vt_plan.status=ready`이면 `ips`, `budget`, `workers`만 VT 작업에 제출한다.
+선택 IP와 디코더 후보의 전체 IP를 합쳐 중복 제거하며, 샘플 미리보기만으로 평가하지 않는다.
+준비 한도 초과는 `unavailable/plan_limit`으로 표시하고 DNS 결과는 보존한다.
+작업 요청은 128 KiB, 원본 IP 항목 5,000개 이하이고 추가 필드는 거절한다.
+budget은 0–5,000, workers는 1–32지만 실제 공유 실행은 최대 4개다.
+동일 작업 내 재시도는 없고, 실패 IP에는 작업 간 30초의 제한된 cooldown이 있다.
+
+작업은 최대 8개를 보관하고 논리적 기한은 20초다. `completed`와 `partial`을 구분하며
+`counts`의 `completed`는 보고서 성공 수, `failed`는 처리했지만 얻지 못한 수,
+`omitted`는 예산 제외, `pending`은 아직 결과가 없는 선택 IP 수다.
+`attempted`에는 캐시·cooldown 판정도 포함되므로 실제 외부 HTTP 호출 수로 해석하지 않는다.
+`running`은 실제 실행 중인 호출 수다. 기한/취소 후에도 이미 시작된 호출은 남을 수 있으며,
+종료할 때까지 실행 슬롯을 유지하고 늦은 결과로 논리적 종료 상태를 되살리지 않는다.
+`cancellation_complete:false`는 실제 호출이 아직 배출 중일 수 있음을 뜻한다.
+취소는 이미 완료된 결과를 취소 상태로 바꾸지 않는다.
+
+작업 소유자가 보관하는 축약 보고서의 JSON 예산은 작업당 1 MiB, 전체 4 MiB다.
+이는 기존 VT 캐시나 전체 프로세스 메모리의 상한이 아니다. 종료 작업은 실제 호출까지
+모두 반환한 시점부터 120초 후 만료되며, 아직 실행 중인 작업은 제거하지 않는다.
+용량 확보를 위해 더 일찍 제거될 수도 있다. 404는 만료·미존재·다른 세션일 수 있고
+빈 성공으로 취급하면 안 된다. `/api/v1` 별칭에도 동일한 권한·CSRF·감사 규칙이 적용된다.
+화면의 Clear·입력 변경·탭 이탈은 기존 VT 표시 소유권을 폐기하고 가능한 경우 한 번 취소한다.
+실패·부분 결과를 정상 0점으로 표시하지 않으며, 정상 0/0 보고서는 실제 결과로 표시한다.
+
+`vt_mode`를 생략하거나 `inline`으로 지정한 기존 API는 호환 동작을 유지한다.
+이 경로의 기존 예산은 후보 분석에만 적용되므로 새 작업의 전체 예산·기한과 혼동하지 않는다.
+새 deadline 조회는 메모리 캐시를 갱신하되 파일 저장은 지연한다. 기존 명시적 flush,
+legacy 조회의 flush, batch 종료 또는 정상 프로세스 종료가 dirty 항목을 저장한다.
+파일 잠금·쓰기·fsync는 메모리 캐시 잠금 밖에서 실행하므로 다른 IP의 캐시 읽기를 막지 않는다.
+DNS 해석·파일 시스템 호출을 강제로 중단한다는 보장은 아니다.
 
 MISP 검색은 TLS 인증서 검증을 사용하며 자동 리디렉션을 따르지 않는다.
 상위 서버의 비-2xx 응답, 연결/TLS 오류, JSON 파싱 오류는 500 오류 응답이며,
@@ -460,7 +502,7 @@ UI는 이 커밋된 catalog를 사용하며 성공 후 GET이 실패해도 저�
 
 ## 기존 구현의 한계
 
-- domain-precheck의 `vt_lookup_budget`는 디코더 후보 분석만 제한한다. 초기 선택 IP의 VT
+- 기존 inline domain-precheck의 `vt_lookup_budget`는 디코더 후보 분석만 제한한다. 초기 선택 IP의 VT
   조회까지 제한하는 전역 quota가 아니다. SNS precheck는 기존 `DEFAULT_SOLAR_PROXY_HOSTS`
   경로를 사용하므로 config의 `DEFAULT_SNS_PROXY_HOSTS` 변경 반영을 가정하지 않는다.
 - 관계 분석의 기존 `pairs[].score`와 `relationship_strength`는 의미가 다르다.
