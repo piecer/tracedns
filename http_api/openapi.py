@@ -139,7 +139,13 @@ BODIES = {
                              'servers': {'oneOf': [STRING, STRINGS]},
                              'ens_rpc_url': {'type': 'string', 'writeOnly': True},
                              'include_vt': {'type': 'boolean', 'default': True}, 'analyze_decoders': BOOLEAN,
+                             'vt_mode': {'enum': ['inline', 'prepare'], 'default': 'inline',
+                                         'description': 'prepare returns DNS/decoder facts plus a bounded full-IP VT plan without VT calls or job admission.'},
                              'decoder_top_n': INTEGER, 'vt_lookup_budget': INTEGER, 'vt_workers': INTEGER}, ('domain',)),
+    '/domain-precheck/vt-jobs': obj({'ips': {'type': 'array', 'items': {'type': 'string', 'format': 'ipv4', 'maxLength': 15}, 'maxItems': 5000},
+                                    'budget': {'type': 'integer', 'minimum': 0, 'maximum': 5000},
+                                    'workers': {'type': 'integer', 'minimum': 1, 'maximum': 32}}, ('ips', 'budget', 'workers')),
+    '/domain-precheck/vt-jobs/{job_id}/cancel': obj({}),
     '/ip-list-analysis': obj({'ips': IP_INPUT, 'attributes': {'type': 'array', 'items': OBJECT},
                               'include_vt': {'type': 'boolean', 'default': True},
                               'row_limit': INTEGER, 'vt_lookup_budget': INTEGER, 'vt_workers': INTEGER}),
@@ -161,6 +167,8 @@ BODIES = {
 }
 BODIES['/resolve']['anyOf'] = [{'required': ['domains']}, {'required': ['domain']}]
 BODIES['/analyze']['anyOf'] = [{'required': ['txt']}, {'required': ['sample']}]
+for _path in ('/domain-precheck/vt-jobs', '/domain-precheck/vt-jobs/{job_id}/cancel'):
+    BODIES[_path]['additionalProperties'] = False
 QUERIES = {
     '/results': {'aggregate': {'type': 'boolean', 'default': False}, 'include_raw': BOOLEAN},
     '/history': {'domain': STRING}, '/ip': {'ip': STRING},
@@ -224,6 +232,9 @@ DESCRIPTIONS = {
     '/resolve': 'Queue force-resolve for configured targets/servers only. Supply domains OR domain (A shorthand). 200 requested=true means accepted, NOT completed. Correlate job_id with /auth/activity action=force.resolve and target=job_id (outcome=completed or failure), then read /results and /history. May trigger configured alerts/MISP writes.',
     '/analyze': 'Analyze supplied TXT locally with built-in decoders. Requires domain and txt (or sample); no DNS lookup.',
     '/domain-precheck': 'Run DNS/ENS/SNS/DHT/RPC queries before registration; does not add a monitoring target. DHT/RPC disable VT and decoder sweeps; RPC reads a fixed Polygon AES-GCM C2 profile without contacting C2. Other types DEFAULT include_vt=true; prefer false unless external sharing is authorized. AUTO queries TXT+A. Inspect by_server errors/can_add; HTTP 200 and can_add do not prove a successful lookup. vt_lookup_budget only bounds decoder-candidate sweep, not initial selected-IP enrichment.',
+    '/domain-precheck/vt-jobs': 'Operator/admin explicit optional VT enrichment. Closed 128 KiB request, at most 5000 raw IPv4 tokens. Nonglobal addresses are skipped; one deduplicated budget covers selected and candidate IPs. 202 is admission, not completion. Four shared workers/eight retained jobs; requested workers are capped by the shared pool. Logical deadline at most 20 seconds; late physical callbacks remain accounted. Fixed cooldown, no within-job retry. No DNS re-query or automatic registration.',
+    '/domain-precheck/vt-jobs/{job_id}': 'Originating user AND session only, including administrators. Read bounded VT progress/results without admitting more work. completed/partial/cancelled are terminal. pending counts unresolved coverage, not necessarily queued work; running counts actual physical custody. Retired records expire after 120 seconds and may be evicted earlier for capacity. Retained result limit 1 MiB/job and 4 MiB aggregate. Missing/expired/foreign job is 404, never empty success.',
+    '/domain-precheck/vt-jobs/{job_id}/cancel': 'Originating user AND session only. Stop queued dispatch/publication, not native provider execution. cancellation_complete is false while callbacks drain. A terminal result is not changed by a later cancel. No automatic retry.',
     '/ip-list-analysis': 'Analyze IP inputs or MISP-style attributes. DEFAULT include_vt=true. Returns rows and counts; enrichment may be partial.',
     '/ip-relationship-analysis': 'Synchronous relationship analysis; prefer async jobs. IP input limits: 20000 tokens, 10000 unique valid IPs. Set include_vt=false for no VT lookup.',
     '/ip-relationship-jobs': 'Create asynchronous relationship analysis. 202 is acceptance, not completion. Poll job_id. misp_event_id fetches external MISP context even if include_vt=false.',
@@ -311,10 +322,44 @@ WRITE_RESPONSES = {
 }
 
 
+def _vt_object(properties, required=None):
+    return {**obj(properties, tuple(properties) if required is None else required), 'additionalProperties': False}
+
+
+VT_REPORT = _vt_object({
+    **{name: {'type': 'integer', 'minimum': 0, 'maximum': 2**63 - 1}
+       for name in ('malicious', 'suspicious', 'harmless', 'undetected', 'last_analysis_date', 'asn')},
+    'as_owner': {'type': 'string', 'maxLength': 256}, 'country': {'type': 'string', 'maxLength': 8},
+}, ('malicious', 'suspicious'))
+VT_JOB = _vt_object({
+    'job_id': {'type': 'string', 'pattern': '^[a-f0-9]{32}$'},
+    'status': {'enum': ['queued', 'running', 'completed', 'partial', 'cancelled']},
+    'reason': {'enum': [None, 'budget', 'ineligible', 'unavailable', 'timeout', 'result_limit', 'cancelled', 'shutdown']},
+    'remaining_ms': {'type': 'integer', 'minimum': 0, 'maximum': 20000},
+    'counts': _vt_object({name: {'type': 'integer', 'minimum': 0, 'maximum': 5000} for name in
+                         ('requested', 'eligible', 'budget', 'selected', 'attempted', 'completed',
+                          'pending', 'failed', 'omitted', 'skipped', 'running')}),
+    'reports': {'type': 'object', 'maxProperties': 5000, 'additionalProperties': VT_REPORT},
+    'errors': _vt_object({name: {'type': 'integer', 'minimum': 0, 'maximum': 5000} for name in
+                         ('disabled', 'timeout', 'rate_limited', 'unauthorized', 'not_found', 'upstream_error',
+                          'invalid_response', 'response_too_large', 'cache_busy', 'unavailable')}, ()),
+    'timings': _vt_object({name: {'type': 'number', 'minimum': 0, 'maximum': 1_000_000_000} for name in
+                          ('elapsed_ms', 'lookup_ms', 'cache_wait_ms', 'inflight_wait_ms', 'flush_ms')}),
+    'cancellation_requested': BOOLEAN, 'cancellation_complete': BOOLEAN,
+})
+READ_RESPONSES['/domain-precheck/vt-jobs/{job_id}'] = VT_JOB
+WRITE_RESPONSES['/domain-precheck/vt-jobs'] = VT_JOB
+WRITE_RESPONSES['/domain-precheck/vt-jobs/{job_id}/cancel'] = VT_JOB
+DESCRIPTIONS['/domain-precheck'] += (' This is the legacy inline contract. vt_mode=prepare instead returns '
+    'DNS/decoder facts, fixed phase timings and a bounded vt_plan without calling VT or creating a job. '
+    'Explicitly submit plan.ips to /domain-precheck/vt-jobs for one shared selected/candidate budget; '
+    'its polling never repeats DNS. Plan overflow is unavailable/plan_limit, not a clean VT result.')
+
+
 def roles(path, method):
     if path == '/ai/settings':
         return ['admin']
-    if path.startswith('/ai/'):
+    if path.startswith(('/ai/', '/domain-precheck/vt-jobs')):
         return ['operator', 'admin']
     if path.startswith('/admin/') or path in RESEND_PATHS or path in ('/settings', '/teams/test') or (path.startswith('/decoders/custom') and method != 'GET'):
         return ['admin']
@@ -331,7 +376,7 @@ def openapi_document():
     for path, methods in ROUTES.items():
         paths[path] = {}
         for method in methods:
-            success = '202' if path in ('/ip-relationship-jobs', '/ai/jobs') else '201' if path == '/admin/users' and method == 'POST' else '200'
+            success = '202' if path in ('/ip-relationship-jobs', '/ai/jobs', '/domain-precheck/vt-jobs') else '201' if path == '/admin/users' and method == 'POST' else '200'
             operation = {
                 'operationId': method.lower() + '_' + (path.strip('/').replace('/', '_').replace('-', '_').replace('.', '_').replace('{', '').replace('}', '') or 'discovery'),
                 'summary': method + ' ' + path,
@@ -351,6 +396,9 @@ def openapi_document():
             for status in ('400', '413'):
                 operation['responses'][status]['content']['text/plain'] = {'schema': STRING}
             operation['responses']['503']['description'] += '; worker saturation may return an empty body'
+            if path.startswith('/domain-precheck/vt-jobs'):
+                operation['x-max-body-bytes'] = 131072
+                operation['x-max-retained-result-bytes'] = 1048576
             if path.startswith('/ai/'):
                 operation['x-max-body-bytes'] = 16384
                 operation['x-max-response-bytes'] = 32768
@@ -421,7 +469,7 @@ def openapi_document():
                 operation['responses']['429']['headers'] = {'Retry-After': {
                     'description': 'Seconds, only when retry_after is present; do not automatically resend.',
                     'schema': {'type': 'integer', 'minimum': 0, 'maximum': 30}}}
-            if path.endswith('/cancel') and not path.startswith('/ai/'):
+            if path.endswith('/cancel') and not path.startswith(('/ai/', '/domain-precheck/vt-jobs/')):
                 operation['responses']['409']['description'] = 'Already running or already finished; cancelled=false'
                 operation['responses']['409']['content']['application/json']['schema'] = OBJECT
             params = []

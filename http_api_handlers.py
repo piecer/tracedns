@@ -100,6 +100,7 @@ ALLOWED_STATIC_FILES = {
     "dns_frontend.css",
     "dns_frontend.js",
     "delivery_health.js",
+    "domain_verify_vt.js",
     "ai_settings.js",
     "local_ai_frontend.js",
     "local_ai_frontend.css",
@@ -1593,6 +1594,10 @@ def attach_api_handlers(
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
 
+        if parsed.path.startswith('/domain-precheck/vt-jobs/'):
+            from http_api.domain_vt_http import handle_domain_vt
+            return handle_domain_vt(self)
+
         if parsed.path.startswith('/ai/'):
             from http_api.local_ai import handle_local_ai
             return handle_local_ai(ctx, self)
@@ -1678,6 +1683,10 @@ def attach_api_handlers(
     def do_POST(self):
         """Handle POST requests (simple routing)."""
         parsed = urlparse(self.path)
+
+        if parsed.path == '/domain-precheck/vt-jobs' or parsed.path.startswith('/domain-precheck/vt-jobs/'):
+            from http_api.domain_vt_http import handle_domain_vt
+            return handle_domain_vt(self)
 
         if parsed.path.startswith('/ai/'):
             from http_api.local_ai import handle_local_ai

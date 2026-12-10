@@ -993,7 +993,7 @@ function renderDomainVerifyIpTable(result){
       tdOwner.textContent = String(vt.as_owner || '-');
       tdCountry.textContent = String(vt.country || '-');
     } else {
-      tdVt.textContent = (result && result.include_vt) ? '-' : 'VT off';
+      tdVt.textContent = (result && result.include_vt) ? (row.vt_status || '-') : 'VT off';
       tdAsn.textContent = '-';
       tdOwner.textContent = '-';
       tdCountry.textContent = '-';
@@ -1029,7 +1029,7 @@ function renderDomainVerifyDecoderTable(result){
 
     const tdAn = document.createElement('td');
     const an = Number(row.anomaly_score || 0);
-    tdAn.textContent = String(an || 0);
+    tdAn.textContent = row.vt_status && row.anomaly_score == null ? row.vt_status : String(an || 0);
     tdAn.title = 'Composite anomaly score (higher = more suspicious signals)';
 
     const tdVT = document.createElement('td');
@@ -1040,14 +1040,14 @@ function renderDomainVerifyDecoderTable(result){
       badge.className = 'vt-badge';
       if(m > 0) badge.classList.add('high');
       else if(s > 0) badge.classList.add('mid');
-      badge.textContent = `${m}/${s}`;
+      badge.textContent = `${m}/${s}${row.vt_status === 'partial' ? ' (partial)' : ''}`;
       tdVT.appendChild(badge);
       // more context in title
       const mr = (row.vt_summary.malicious_ratio != null) ? String(row.vt_summary.malicious_ratio) : '-';
       const sr = (row.vt_summary.suspicious_ratio != null) ? String(row.vt_summary.suspicious_ratio) : '-';
       tdVT.title = `malicious_ratio=${mr} suspicious_ratio=${sr} unique_asn=${row.vt_summary.unique_asn || 0} unique_country=${row.vt_summary.unique_country || 0}`;
     } else {
-      tdVT.textContent = (result && result.include_vt) ? '-' : 'VT off';
+      tdVT.textContent = (result && result.include_vt) ? (row.vt_status || '-') : 'VT off';
     }
 
     const tdAs = document.createElement('td'); tdAs.textContent = Array.isArray(row.vt_summary && row.vt_summary.top_asn) ? row.vt_summary.top_asn.map(x=>x[0]+'('+x[1]+')').join(', ') : '-';
@@ -1167,6 +1167,7 @@ function updateDomainVerifyAddButton(){
 // Also available to the shell when leaving/replacing this view. Aborting a
 // browser read does not claim cancellation of server/provider work.
 function cancelDomainVerify(){
+  window.TraceDomainVerifyVT?.retire();
   ++domainAddReviewGeneration;
   document.getElementById('domainVerifySavedTargets')?.replaceChildren();
   const acknowledge = document.getElementById('acknowledgeVerifiedDomainBtn');
@@ -1265,6 +1266,7 @@ async function runDomainVerify(){
         sns_decode: snsDecode,
         sns_options: snsOptions,
         include_vt: includeVt,
+        ...(window.TraceDomainVerifyVT ? {vt_mode:'prepare'} : {}),
         analyze_decoders: analyzeDecoders,
         decoder_top_n: decoderTopN,
         vt_lookup_budget: vtBudget,
@@ -1301,6 +1303,7 @@ async function runDomainVerify(){
     }else{
       setDomainVerifyStatus(j.can_add === false ? 'Validation complete (no addable IP)' : 'Validation complete', j.can_add === false ? 'err' : 'ok');
     }
+    window.TraceDomainVerifyVT?.run(j, {current:()=>current() && window.DOMAIN_VERIFY_LAST === j, onUpdate:renderDomainVerifyEvidence});
   }catch(e){
     if(!current()) return;
     feedbackFailure(feedback, token, e);

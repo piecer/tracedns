@@ -14,8 +14,10 @@ Notes:
 import atexit
 import os
 import json
+import math
 import time
 import threading
+import tempfile
 import urllib.request
 import urllib.error
 from contextlib import contextmanager
@@ -41,9 +43,25 @@ except Exception:
     _CACHE = {}
 
 _CACHE_LOCK = threading.Lock()
+_CACHE_WRITER_LOCK = threading.Lock()
+_CACHE_GENERATION = 0
 _CACHE_DIRTY = False
 _CACHE_BATCH_DEPTH = 0
 _CACHE_INFLIGHT = {}
+
+
+class _Flight(threading.Event):
+    def __init__(self):
+        super().__init__()
+        self._vt_report: dict | None = None
+        self._vt_error_code: str | None = 'unavailable'
+
+
+def _reap_finished_flights():
+    # Called only under _CACHE_LOCK; event completion means native owner returned.
+    for ip, flight in list(_CACHE_INFLIGHT.items()):
+        if flight.is_set():
+            _CACHE_INFLIGHT.pop(ip, None)
 
 
 def set_api_key(api_key):
@@ -116,46 +134,72 @@ def _cache_file_lock():
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
+def _merge_cache(target, source):
+    """Merge entry snapshots, retaining the newest observation per IP."""
+    for ip, entry in source.items():
+        if not isinstance(entry, dict):
+            continue
+        persisted = target.get(ip)
+        if (not isinstance(persisted, dict)
+                or int(entry.get('fetched_at', 0)) >= int(persisted.get('fetched_at', 0))):
+            target[ip] = entry
+
+
 def _save_cache_locked():
-    tmp_path = f'{CACHE_FILE}.tmp.{os.getpid()}.{threading.get_ident()}'
+    """Writer-lock-only helper: NEVER hold the memory mutex during file I/O."""
+    global _CACHE_DIRTY
+    with _CACHE_LOCK:
+        snapshot = dict(_CACHE)
+        generation = _CACHE_GENERATION
+    tmp_path = None
     try:
         with _cache_file_lock():
             try:
                 with open(CACHE_FILE, 'r', encoding='utf-8') as existing_file:
                     existing = json.load(existing_file)
-            except Exception:
+            except (FileNotFoundError, json.JSONDecodeError):
                 existing = {}
             merged = dict(existing) if isinstance(existing, dict) else {}
-            for ip, entry in _CACHE.items():
-                persisted = merged.get(ip)
-                if not isinstance(persisted, dict) or int(entry.get('fetched_at', 0)) >= int(persisted.get('fetched_at', 0)):
-                    merged[ip] = entry
-            with open(tmp_path, 'w', encoding='utf-8') as f:
+            _merge_cache(merged, snapshot)
+            # Exclusive creation: never truncate/remove another writer's staging file.
+            fd, tmp_path = tempfile.mkstemp(prefix='.vt-cache-', dir=os.path.dirname(CACHE_FILE) or '.')
+            try:
+                stream = os.fdopen(fd, 'w', encoding='utf-8')
+            except BaseException:
+                os.close(fd)
+                raise
+            with stream as f:
                 json.dump(merged, f, ensure_ascii=False, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp_path, CACHE_FILE)
-            _CACHE.clear()
+            tmp_path = None
+        with _CACHE_LOCK:
+            # A network result may have arrived while flock/fsync was blocked.
+            # Merge back, never clear that result or its persistence obligation.
+            current = dict(_CACHE)
+            _merge_cache(merged, current)
             _CACHE.update(merged)
+            if _CACHE_GENERATION == generation:
+                _CACHE_DIRTY = False
         return True
     except Exception:
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
         return False
+    finally:
+        if tmp_path is not None:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def flush_cache(force=False):
-    """Flush in-memory cache to disk when dirty (or always if force=True)."""
-    global _CACHE_DIRTY
-    with _CACHE_LOCK:
-        if (not force) and (not _CACHE_DIRTY):
-            return False
-        if not _save_cache_locked():
-            return False
-        _CACHE_DIRTY = False
-        return True
+    """Serialize writers separately; memory hits never wait for flock or disk."""
+    with _CACHE_WRITER_LOCK:
+        with _CACHE_LOCK:
+            if (not force) and (not _CACHE_DIRTY):
+                return False
+        return _save_cache_locked()
 
 
 def begin_cache_batch():
@@ -223,7 +267,119 @@ def _fetch_from_vt(ip, api_key):
         return None
 
 
-def get_ip_report(ip, force=False, cache_only=False):
+def _diagnostics(diagnostics):
+    target = diagnostics if diagnostics is not None else {}
+    target.clear()
+    target.update(error_code=None, cache_wait_ms=0.0, inflight_wait_ms=0.0,
+                  lookup_ms=0.0, flush_ms=0.0)
+    return target
+
+
+def _elapsed(diagnostics, key, start):
+    diagnostics[key] = min(20000.0, diagnostics[key] + max(0.0, (time.monotonic() - start) * 1000))
+
+
+def _deadline_cache_lock(deadline, diagnostics):
+    start = time.monotonic()
+    seconds = deadline - start
+    acquired = seconds > 0 and _CACHE_LOCK.acquire(timeout=min(seconds, threading.TIMEOUT_MAX))
+    _elapsed(diagnostics, 'cache_wait_ms', start)
+    if not acquired:
+        diagnostics['error_code'] = 'cache_busy' if seconds > 0 else 'timeout'
+    return acquired
+
+
+def _get_ip_report_deadline(ip, force, cache_only, deadline, diagnostics):
+    """Bounded waits and deferred persistence; no auxiliary/background threads.
+
+    Native getaddrinfo/connect cannot be forcibly interrupted. The invoking
+    service must keep its physical slot until this function actually returns.
+    Dirty results persist on an explicit/legacy flush or graceful shutdown.
+    """
+    global _CACHE_DIRTY, _CACHE_GENERATION
+    import vt_transport
+
+    if not isinstance(deadline, (float, int)) or not math.isfinite(deadline) or time.monotonic() >= deadline:
+        diagnostics['error_code'] = 'timeout'
+        return None
+    api_key = _GLOBAL_API_KEY or os.environ.get(API_KEY_ENV)
+    if not api_key:
+        diagnostics['error_code'] = 'disabled'
+        return None
+    if not _deadline_cache_lock(deadline, diagnostics):
+        return None
+    try:
+        if time.monotonic() >= deadline:
+            diagnostics['error_code'] = 'timeout'
+            return None
+        entry = _CACHE.get(ip)
+        if entry and not force and int(time.time()) - entry.get('fetched_at', 0) < CACHE_TTL:
+            report = entry.get('report')
+            if report is None:
+                diagnostics['error_code'] = 'unavailable'
+            return report
+        if cache_only:
+            diagnostics['error_code'] = 'unavailable'
+            return None
+        _reap_finished_flights()
+        inflight = _CACHE_INFLIGHT.get(ip)
+        owner = inflight is None
+        if owner:
+            inflight = _Flight()
+            _CACHE_INFLIGHT[ip] = inflight
+    finally:
+        _CACHE_LOCK.release()
+
+    if not owner:
+        started = time.monotonic()
+        ready = inflight.wait(max(0.0, deadline - started))
+        _elapsed(diagnostics, 'inflight_wait_ms', started)
+        if not ready or time.monotonic() >= deadline:
+            diagnostics['error_code'] = 'timeout'
+            return None
+        diagnostics['error_code'] = getattr(inflight, '_vt_error_code', 'unavailable')
+        return getattr(inflight, '_vt_report', None)
+
+    report = None
+    code = 'unavailable'
+    try:
+        started = time.monotonic()
+        try:
+            report, code = vt_transport.fetch(ip, api_key, deadline)
+        finally:
+            _elapsed(diagnostics, 'lookup_ms', started)
+        if time.monotonic() >= deadline:
+            report, code = None, 'timeout'
+        if report is not None:
+            if not _deadline_cache_lock(deadline, diagnostics):
+                report, code = None, diagnostics['error_code']
+            else:
+                try:
+                    if time.monotonic() >= deadline:
+                        report, code = None, 'timeout'
+                    else:
+                        _CACHE[ip] = {'fetched_at': int(time.time()), 'report': report}
+                        _CACHE_GENERATION += 1
+                        _CACHE_DIRTY = True
+                finally:
+                    _CACHE_LOCK.release()
+        diagnostics['error_code'] = code
+        return report
+    finally:
+        # Settlement needs no memory mutex; an expired follower cannot remove or
+        # replace its owner. Keep identity until the transport physically returns.
+        inflight._vt_report = report
+        inflight._vt_error_code = code
+        inflight.set()
+        if _CACHE_LOCK.acquire(blocking=False):
+            try:
+                if _CACHE_INFLIGHT.get(ip) is inflight:
+                    _CACHE_INFLIGHT.pop(ip, None)
+            finally:
+                _CACHE_LOCK.release()
+
+
+def get_ip_report(ip, force=False, cache_only=False, *, deadline=None, diagnostics=None):
     """Return VT report for ip. If unavailable returns None.
 
     Cache entries are kept with a timestamp; TTL controlled by CACHE_TTL.
@@ -231,11 +387,15 @@ def get_ip_report(ip, force=False, cache_only=False):
     cache_only=True 인 경우 네트워크 조회 없이 캐시 데이터만 반환합니다.
     """
     global _GLOBAL_API_KEY
-    
+    diag = _diagnostics(diagnostics)
+    if deadline is not None:
+        return _get_ip_report_deadline(ip, force, cache_only, deadline, diag)
+
     # 우선순위: set_api_key()로 설정된 값 > 환경 변수
     api_key = _GLOBAL_API_KEY or os.environ.get(API_KEY_ENV)
     
     if not api_key:
+        diag['error_code'] = 'disabled'
         return None
 
     now = int(time.time())
@@ -244,12 +404,17 @@ def get_ip_report(ip, force=False, cache_only=False):
         if entry and not force:
             ts = entry.get('fetched_at', 0)
             if now - ts < CACHE_TTL:
-                return entry.get('report')
+                report = entry.get('report')
+                if report is None:
+                    diag['error_code'] = 'unavailable'
+                return report
         if cache_only:
+            diag['error_code'] = 'unavailable'
             return None
+        _reap_finished_flights()
         inflight = _CACHE_INFLIGHT.get(ip)
         if inflight is None:
-            inflight = threading.Event()
+            inflight = _Flight()
             _CACHE_INFLIGHT[ip] = inflight
             fetch_owner = True
         else:
@@ -259,7 +424,10 @@ def get_ip_report(ip, force=False, cache_only=False):
         inflight.wait()
         with _CACHE_LOCK:
             entry = _CACHE.get(ip)
-            return entry.get('report') if entry else None
+            report = entry.get('report') if entry else None
+            if report is None:
+                diag['error_code'] = 'unavailable'
+            return report
 
     report = None
     write_now = False
@@ -267,17 +435,21 @@ def get_ip_report(ip, force=False, cache_only=False):
         report = _fetch_from_vt(ip, api_key)
         if report is not None:
             with _CACHE_LOCK:
-                global _CACHE_DIRTY
+                global _CACHE_DIRTY, _CACHE_GENERATION
                 _CACHE[ip] = {'fetched_at': now, 'report': report}
+                _CACHE_GENERATION += 1
                 _CACHE_DIRTY = True
                 write_now = (_CACHE_BATCH_DEPTH == 0)
     finally:
         with _CACHE_LOCK:
             _CACHE_INFLIGHT.pop(ip, None)
+            inflight._vt_report = report
+            inflight._vt_error_code = None if report is not None else 'unavailable'
             inflight.set()
     if report is None:
         # A missing report also represents transient network, rate-limit, and
         # server failures. Do not turn those failures into a full-TTL cache hit.
+        diag['error_code'] = 'unavailable'
         return None
     # best-effort save (immediate only when not in a batch)
     if write_now:

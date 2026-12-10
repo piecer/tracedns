@@ -137,6 +137,8 @@ def make_handler(shared_config, config_lock, config_path, history_dir, current_r
     """
     frontend_html = load_frontend_html()
     from http_api.enrichment import BackgroundEnrichment
+    from http_api.domain_vt_jobs import DomainVTJobs
+    from http_api.domain_vt_http import lookup_ip
     from http_api.read_source import create_read_model
     from http_api_handlers import get_ip_report
     from http_api.relationship_handlers import RelationshipJobService
@@ -178,7 +180,8 @@ def make_handler(shared_config, config_lock, config_path, history_dir, current_r
         local_ai_security_store=security_store,
     )
     handler.relationship_jobs = relationship_jobs
-    handler.background_services = (enrichment, read_model, relationship_jobs)
+    handler.domain_vt_jobs = DomainVTJobs(lookup_ip)
+    handler.background_services = (enrichment, read_model, relationship_jobs, handler.domain_vt_jobs)
     if handler.local_ai is not None:
         handler.background_services += (handler.local_ai,)
     from security.http import HttpSecurity, secure_handler

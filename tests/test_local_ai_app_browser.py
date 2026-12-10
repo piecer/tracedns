@@ -21,7 +21,7 @@ CASES = ["delivery", "decoder", "pair", "refusal", "manual-check", "result-order
 
 def source_manifest():
     paths = [ROOT / name for name in ("dns_frontend.html", "dns_frontend.js", "dns_frontend.css",
-             "auth_frontend.js", "delivery_health.js", "ai_settings.js",
+             "auth_frontend.js", "delivery_health.js", "ai_settings.js", "domain_verify_vt.js",
              "local_ai_frontend.js", "local_ai_frontend.css", "http_server.py",
              "http_api_handlers.py", "tests/local_ai_app_fixture.py", "tests/local_ai_app_browser.js",
              "tests/test_local_ai_app_browser.py", "tests/test_local_ai_sources.py",

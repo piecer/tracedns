@@ -6,7 +6,7 @@ READ = {'/config', '/results', '/decoders', '/decoders/custom', '/history', '/ip
 OPERATE = {'/resolve', '/ip', '/analyze', '/verify', '/domain-precheck', '/ip-list-analysis',
            '/ip-relationship-jobs', '/ip-relationship-analysis', '/misp/search', '/misp/event-ips'}
 PAGES = {'/', '/dns_frontend.html', '/dns_dashboard.html', '/dns_frontend.js', '/dns_frontend.css',
-         '/delivery_health.js', '/ai_settings.js',
+         '/delivery_health.js', '/ai_settings.js', '/domain_verify_vt.js',
          '/local_ai_frontend.js', '/local_ai_frontend.css',
          '/view_feedback.js',
          '/delivery_resend.js', '/teams_test.js', '/delivery_diagnostics.js', '/auth_frontend.js', '/security_ui.js', '/account.html', '/audit.html',
@@ -37,6 +37,12 @@ def allowed(role, method, path, qs=None, body=None):
     if method == 'GET' and path in READ:
         return role != 'viewer' or not external_read(path, qs)
     if method == 'GET' and path in ('/delivery-health', '/delivery-diagnostics'):
+        return role in ('admin', 'operator')
+    if path == '/domain-precheck/vt-jobs' and method == 'POST':
+        return role in ('admin', 'operator')
+    if method == 'GET' and re.fullmatch(r'/domain-precheck/vt-jobs/[a-f0-9]{32}', path):
+        return role in ('admin', 'operator')
+    if method == 'POST' and re.fullmatch(r'/domain-precheck/vt-jobs/[a-f0-9]{32}/cancel', path):
         return role in ('admin', 'operator')
     if method == 'GET' and (path == '/ai/status' or re.fullmatch(r'/ai/jobs/[a-f0-9]{32}', path)):
         return role in ('admin', 'operator')

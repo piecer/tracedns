@@ -124,17 +124,26 @@ class HttpSecurity:
                 limit = (16384 if path.startswith(('/auth/', '/admin/')) else handler.max_body_bytes)
                 if path in RESEND_PATHS:
                     limit = min(limit, RESEND_MAX_BODY)
+                if path.startswith('/domain-precheck/vt-jobs'):
+                    from http_api.domain_vt_http import MAX_BODY_BYTES
+                    limit = min(limit, MAX_BODY_BYTES)
+                    if handler.headers.get('Transfer-Encoding') is not None:
+                        raise SecurityError('Unsupported Transfer-Encoding', 400)
                 if path.startswith('/ai/'):
                     limit = min(limit, 16384)
+                if path.startswith(('/ai/', '/domain-precheck/vt-jobs')):
                     get_all = getattr(handler.headers, 'get_all', None)
                     if get_all and any(len(get_all(name, [])) > 1 for name in ('Content-Length', 'Transfer-Encoding')):
                         raise SecurityError('Ambiguous request framing', 400)
                 raw, rejected = get_request_body(handler, max_length=limit)
                 if rejected:
                     return
-                if path.startswith('/ai/'):
+                if path.startswith(('/ai/', '/domain-precheck/vt-jobs')):
                     if len(raw) != int(handler.headers.get('Content-Length', '0')):
                         raise SecurityError('Incomplete request body', 400)
+                if path.startswith('/domain-precheck/vt-jobs'):
+                    handler._domain_vt_body = raw
+                if path.startswith('/ai/'):
                     handler._ai_request_body = raw
                 try:
                     data = json.loads(raw) if raw else {}
