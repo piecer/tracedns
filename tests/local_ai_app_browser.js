@@ -4,10 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {chromium, expect} = require(process.env.UI_PLAYWRIGHT_MODULE || '@playwright/test');
-const [origin, control, output, selection] = process.argv.slice(2);
+const [origin, control, output, selection, schedule] = process.argv.slice(2);
 const observations = [], requests = [], responses = [], errors = [];
 const cases = {};
 let runResponseStart=0;
+let readinessReleased=false;
 const panel = page => page.locator('.local-ai');
 const state = async () => (await fetch(control)).json();
 const configure = async (action, mode) => (await fetch(control, {
@@ -151,6 +152,7 @@ cases.decoder = async page => {
   const before=await state();
   await run(page);
   const accepted=await completed(page);
+  await releaseReadiness();
   const reached=await candidate(page,'generated_1');
   assert(reached.length>5,'later candidate pages must be exercised');
   await expect(panel(page).locator('[data-ai="candidate-detail"]')).toContainText('198.51.100.17');
@@ -235,10 +237,43 @@ cases['decoder-max-excerpt'] = async page => {
   await page.screenshot({path:path.join(output,'decoder-max-excerpt.png'),fullPage:true});
 };
 // Persistent actual-app regressions promoted from independent review.
+cases['initial-privacy-refusal'] = async page => {
+  await decoderOpen(page);await decoderSamples(page);
+  const before=await state();
+  assert.equal(before.initial_privacy_refusal.armed,true);
+  await run(page);
+  await expect(panel(page).locator('[data-ai="status"]')).toHaveText('Request failed. No automatic retry.');
+  await expect(panel(page).getByRole('button',{name:'Run',exact:true})).toBeEnabled();
+  await expect(panel(page).locator('[data-candidate-name]')).toHaveCount(0);
+  await expect(panel(page).getByRole('button',{name:'Apply to draft',exact:true})).toHaveCount(0);
+  await expect.poll(()=>responses.filter(r=>r.path==='/ai/jobs').length).toBe(1);
+  const create=responses.find(r=>r.path==='/ai/jobs');
+  assert.equal(create.status,503);
+  const refusal=JSON.parse(create.body);
+  assert.deepEqual(Object.keys(refusal).sort(),['code','error','request_id']);
+  assert.equal(refusal.code,'privacy_unavailable');assert.equal(refusal.error,'privacy_unavailable');
+  assert.match(refusal.request_id,/^[a-f0-9]{32}$/);
+  assert.equal(requests.filter(r=>r.path==='/ai/jobs'&&r.method==='POST').length,1);
+  assert.equal(requests.filter(r=>r.path==='/decoders/custom/preview'||(r.path==='/decoders/custom'&&r.method==='POST')).length,0);
+  const after=await state(), gate=after.initial_privacy_refusal;
+  assert.deepEqual(after.native,[]);assert.deepEqual(after.config,before.config);
+  assert.deepEqual(after.interlock,{blocked:false,job_id:null,outcome:'absent'});
+  assert.equal(gate.fired,1);assert.equal(gate.native_own_key_calls,1);assert.equal(gate.waits,1);
+  assert.equal(gate.phase,'initial_root');assert.equal(gate.native_code,'slice_full');
+  assert.equal(gate.terminal_status,'deadline');assert.deepEqual(gate.failures,[]);
+  for(const key of ['same_owners','preparing_thread','deadline_unchanged','slice_end_unchanged',
+    'whole_remaining_positive','slice_expired','builder_retired','budget_closed','interlock_absent'])assert.equal(gate[key],true,key);
+  for(const key of ['armed','fence_deferred','budget_active','active','interlock_blocked'])assert.equal(gate[key],false,key);
+  for(const key of ['lifecycle_calls','begin_provider_calls','generate_calls','provider_generate_calls',
+    'jobs','queued','users','preparing','retirements','worker_bytes','metadata_bytes',
+    'hold_worker_bytes','hold_metadata_bytes'])assert.equal(gate[key],0,key);
+  observations.push({label:'native initial decoder refusal; zero job/provider/lifecycle admission',refusal,gate});
+};
 cases['review-manual-preview-save'] = async page => {
   await decoderOpen(page);await decoderSamples(page);
   const before=await state();
   await run(page);const accepted=await completed(page);
+  await releaseReadiness();
   const expected=accepted.generated.candidates[0].steps;
   await candidate(page,'generated_1');
   await panel(page).getByRole('button',{name:'Apply to draft',exact:true}).click();
@@ -473,6 +508,7 @@ cases.cancel = async page => {
 };
 cases['auth-retirement'] = async page => {
   await decoderOpen(page);await decoderSamples(page,false);await run(page);await completed(page);
+  await releaseReadiness();
   await page.evaluate(()=>{
     const editor=document.querySelector('[data-ai="sample-editors"]'), result=document.querySelector('[data-ai="results"]');
     const input=editor.querySelector('textarea');
@@ -597,6 +633,28 @@ async function historyReady() {
     model_owner_unchanged:true,service_owner_unchanged:true});
   observations.push({label:'controlled history readiness; not native availability repair',readiness});
 }
+async function acceptanceReady() {
+  assert(Object.hasOwn(cases,selection),'unknown browser case');
+  assert(['controlled','accepted-prefix','native'].includes(schedule),'unknown browser schedule');
+  if(schedule==='native'){
+    const readiness=(await state()).history_readiness;
+    assert.equal(readiness,null,'native case must not install acceptance readiness');
+    observations.push({label:'native schedule; no acceptance readiness installed',selection,schedule});
+  }else{
+    await historyReady();
+    observations.push({label:'controlled acceptance precondition; not native availability repair',selection,schedule});
+  }
+}
+async function releaseReadiness() {
+  assert.equal(schedule,'accepted-prefix','only classified accepted-prefix cases release here');
+  assert.equal(readinessReleased,false,'one explicit result boundary per case');
+  const receipt=(await configure('readiness','release')).history_readiness_release;
+  assert.deepEqual(receipt,{released:true,model_resumed:true,maintenance_resumed:true,
+    model_owner_unchanged:true,service_owner_unchanged:true,bindings_unchanged:true,
+    threads_unchanged:true,model_live:true,service_live:true,failures:[]});
+  readinessReleased=true;
+  observations.push({label:'accepted prefix released; both native callbacks resumed',selection,schedule,receipt});
+}
 cases['failed-rerun-retains-history'] = async page => {
   await historyReady();
   await relationship(page);
@@ -700,6 +758,7 @@ cases['source-retirement-after-success'] = async page => {
   await page.locator('#ipRelPairsTable').getByRole('button',{name:/^Inspect pair/}).first().click();
   await page.locator('#pairLocalAI').click();
   await run(page); await completed(page);
+  await releaseReadiness();
   await expect.poll(()=>responses.some(r=>JSON.parse(r.body).result?.interpretation)).toBe(true);
   const successful=responses.map(r=>JSON.parse(r.body)).find(r=>r.result?.interpretation);
   const originalText=successful.result.interpretation.summary[0].text;
@@ -762,6 +821,7 @@ cases['same-source-eviction-create-404'] = async page => {
   await page.locator('#ipRelPairsTable').getByRole('button',{name:/^Inspect pair/}).first().click();
   await page.locator('#pairLocalAI').click();
   await run(page);await completed(page);
+  await releaseReadiness();
   await expect.poll(()=>responses.some(r=>JSON.parse(r.body).result?.interpretation)).toBe(true);
   const successful=responses.map(r=>JSON.parse(r.body)).find(r=>r.result?.interpretation);
   const firstCreate=JSON.parse(requests.find(r=>r.path==='/ai/jobs'&&r.method==='POST').body);
@@ -849,6 +909,8 @@ cases['same-source-eviction-create-404'] = async page => {
 };
 
 (async () => {
+  assert(Object.hasOwn(cases,selection),'unknown browser case');
+  assert(['controlled','accepted-prefix','native'].includes(schedule),'unknown browser schedule');
   const browser = await chromium.launch({headless:true});
   const context = await browser.newContext({viewport:{width:1280,height:900}});
   const page = await context.newPage();page.setDefaultTimeout(5000);
@@ -867,14 +929,19 @@ cases['same-source-eviction-create-404'] = async page => {
   let failed;
   try {
     await login(page);
+    await acceptanceReady();
     await cases[selection](page);
+    if(schedule==='accepted-prefix')assert(readinessReleased,'accepted prefix must resume native callbacks');
     assert.deepEqual(errors,[]);
   } catch(error) {failed=error;console.error(error.stack);}
   finally {
     await page.screenshot({path:path.join(output,'final.png'),fullPage:true}).catch(()=>{});
-    await context.request.dispose();await context.close();await browser.close();
-    await Promise.all(responseReads);
-    fs.writeFileSync(path.join(output,'browser.json'),JSON.stringify({selection,requests,responses,observations,errors,passed:!failed},null,2));
+    const cleanup=async operation=>{
+      try{await operation();}catch(error){if(!failed)failed=error;console.error(error.stack);}
+    };
+    await cleanup(()=>context.request.dispose());await cleanup(()=>context.close());await cleanup(()=>browser.close());
+    await cleanup(()=>Promise.all(responseReads));
+    await cleanup(()=>fs.writeFileSync(path.join(output,'browser.json'),JSON.stringify({selection,schedule,requests,responses,observations,errors,passed:!failed},null,2)));
   }
   if(failed)process.exitCode=1;
   else console.log('PASS '+selection);

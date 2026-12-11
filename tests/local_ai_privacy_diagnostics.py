@@ -335,6 +335,9 @@ def settings_source_manifest():
         'tests/local_ai_publication_diagnostics.py', 'tests/test_local_ai_publication_diagnostics.py',
         'tests/test_ai_settings_failure_boundaries.py', 'tests/local_ai_app_fixture.py',
         'tests/test_ai_settings_ci_source_binding.py',
+        'tests/test_local_ai_browser_readiness.py', 'tests/local_ai_initial_admission_refusal.py',
+        'tests/test_local_ai_initial_admission_refusal.py',
+        'tests/test_local_ai_initial_admission_refusal_browser.py',
     )
     paths = {root / name for name in names}
     for directory in ('local_ai', 'http_api', 'security', 'monitor'):
