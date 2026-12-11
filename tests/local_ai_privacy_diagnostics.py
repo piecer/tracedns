@@ -330,6 +330,11 @@ def settings_source_manifest():
         'tests/test_local_ai_provider.py', 'tests/test_local_ai_openai_provider.py',
         'tests/test_stage3_core_runtime.py', 'tests/local_ai_privacy_diagnostics.py',
         'tests/local_ai_store_diagnostics.py', 'tests/local_ai_error_diagnostics.py',
+        'tests/ai_settings_readiness.py', 'tests/test_ai_settings_readiness.py',
+        'tests/ai_settings_privacy_refusal_browser.js',
+        'tests/local_ai_publication_diagnostics.py', 'tests/test_local_ai_publication_diagnostics.py',
+        'tests/test_ai_settings_failure_boundaries.py', 'tests/local_ai_app_fixture.py',
+        'tests/test_ai_settings_ci_source_binding.py',
     )
     paths = {root / name for name in names}
     for directory in ('local_ai', 'http_api', 'security', 'monitor'):

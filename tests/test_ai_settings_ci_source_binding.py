@@ -1,0 +1,73 @@
+"""Bind all new CI scheduling/observation helpers into retained evidence."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from local_ai_privacy_diagnostics import settings_source_manifest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_settings_evidence_binds_ci_readiness_and_publication_helpers():
+    required = {
+        'tests/ai_settings_readiness.py',
+        'tests/test_ai_settings_readiness.py',
+        'tests/ai_settings_privacy_refusal_browser.js',
+        'tests/local_ai_publication_diagnostics.py',
+        'tests/test_local_ai_publication_diagnostics.py',
+        'tests/test_ai_settings_failure_boundaries.py',
+        'tests/local_ai_app_fixture.py',
+        'tests/test_ai_settings_ci_source_binding.py',
+    }
+    manifest = settings_source_manifest()
+    assert required <= set(manifest), sorted(required - set(manifest))
+    for name in required:
+        data = (ROOT / name).read_bytes()
+        assert manifest[name]['sha256'] == hashlib.sha256(data).hexdigest()
+        assert manifest[name]['size'] == len(data)
+        assert int(manifest[name]['mode'], 8) == (ROOT / name).stat().st_mode & 0o777
+
+
+def test_canonical_settings_collection_excludes_unarranged_native_control(tmp_path):
+    """Exercise pytest collection, without starting an app, browser or peer."""
+    module = 'tests/test_ai_settings_application_browser.py'
+    expected = {
+        f'{module}::test_actual_ai_settings_application_browser[{scenario}]'
+        for scenario in ('delivery-en', 'delivery-ko', 'decoder', 'auth-error',
+                         'request-error', 'rate-error', 'uncertain', 'reconfigure')
+    } | {
+        f'{module}::test_actual_ai_settings_privacy_refusal_browser[{scenario}]'
+        for scenario in ('initial', 'final')
+    }
+    env = os.environ.copy()
+    # Do not inherit the parent's selection or overwrite its JUnit receipt.
+    for name in ('AI_SETTINGS_NATIVE_SCHEDULE', 'PYTEST_ADDOPTS'):
+        env.pop(name, None)
+    env['PYTEST_DISABLE_PLUGIN_AUTOLOAD'] = '1'
+    command = [sys.executable, '-m', 'pytest', '--collect-only', '-q',
+               '--color=no', '-p', 'no:cacheprovider']
+    result = subprocess.run(command + [module], cwd=ROOT, env=env,
+                            capture_output=True, text=True, timeout=30)
+    (tmp_path / 'default-collection.log').write_text(result.stdout + result.stderr)
+    assert result.returncode == 0, result.stdout + result.stderr
+    collected = [line.strip() for line in result.stdout.splitlines()
+                 if line.startswith(module + '::')]
+    assert expected <= set(collected), 'original success and strict-refusal cases must remain collected'
+    assert f'{module}::test_actual_ai_settings_native_unarranged_control' not in collected, (
+        'default canonical collection must not require unarranged native successful saves'
+    )
+    assert len(collected) == len(set(collected)), collected
+
+    # The existing explicit diagnostic entry remains selectable, not deleted
+    # along with the accidental default control. Collection never executes it.
+    diagnostic = f'{module}::test_actual_ai_settings_application_browser[auth-error]'
+    result = subprocess.run(command + [diagnostic], cwd=ROOT,
+                            env={**env, 'AI_SETTINGS_NATIVE_SCHEDULE': '1'},
+                            capture_output=True, text=True, timeout=30)
+    (tmp_path / 'native-diagnostic-collection.log').write_text(result.stdout + result.stderr)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [line.strip() for line in result.stdout.splitlines()
+            if line.startswith(module + '::')] == [diagnostic]

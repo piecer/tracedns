@@ -1,5 +1,6 @@
 """Unintercepted authenticated UI -> settings -> compatible/native peers -> result."""
 import json
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import subprocess
@@ -10,6 +11,7 @@ import pytest
 
 from test_ai_settings_api import app as app_fixture
 from local_ai_privacy_diagnostics import settings_evidence
+from ai_settings_readiness import SettingsReadiness
 from test_local_ai_openai_provider import KEY, envelope, no_proxy as no_proxy, peer, response
 
 app = app_fixture
@@ -45,7 +47,11 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
             reply.pop('usage')  # Missing observations must not become invented zero counters.
         sock.sendall(response(reply if upstream == 200 else b'SYNTHETIC upstream failure', upstream))
 
-    with peer(answer) as (url, requests):
+    # Explicit native characterization selects this test's [auth-error] node
+    # with AI_SETTINGS_NATIVE_SCHEDULE=1; it is not an extra default CI case.
+    controlled = os.environ.get('AI_SETTINGS_NATIVE_SCHEDULE') != '1'
+    with peer(answer) as (url, requests), (SettingsReadiness(app) if controlled else nullcontext()) as readiness:
+        observer_failures = []
         class Observer(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
@@ -60,6 +66,23 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+
+            def do_POST(self):
+                try:
+                    assert readiness is not None
+                    assert self.path in ('/settings/begin', '/settings/end')
+                    state = readiness.begin() if self.path.endswith('/begin') else readiness.end()
+                    body = json.dumps(state).encode()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except Exception:
+                    observer_failures.append('settings_readiness_observer_failed')
+                    if readiness is not None:
+                        readiness.end()
+                    self.send_error(500)
 
         observer = ThreadingHTTPServer(('127.0.0.1', 0), Observer)
         thread = None
@@ -77,6 +100,14 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
             receipt = json.loads((tmp_path / 'acceptance.json').read_text())
             assert receipt['scope'] == 'authenticated-real-api-controlled-provider'
             assert receipt['page_errors'] == []
+            assert not observer_failures
+            assert receipt['settings_schedule'] == ('controlled-success-precondition' if controlled else 'native-unarranged')
+            assert receipt['settings_posts'] == (3 if scenario == 'reconfigure' else
+                                                 2 if scenario in ('auth-error', 'request-error', 'rate-error', 'uncertain') else 1)
+            if readiness is not None:
+                state = readiness.snapshot()
+                assert state['begun'] == state['resumed'] == receipt['settings_posts']
+                assert state['bindings_unchanged'] and not state['model_parked'] and not state['failures']
             assert requests and requests[0]['headers']['Authorization'] == 'Bearer ' + KEY
             assert all(KEY not in row['body'].decode() for row in requests)
             if scenario == 'reconfigure':
@@ -100,6 +131,8 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
             def joined():
                 thread.join(5)
                 assert not thread.is_alive()
+            if readiness is not None:
+                cleanup(readiness.end)
             if thread is not None and thread.is_alive():
                 cleanup(observer.shutdown)
             cleanup(observer.server_close)
@@ -107,3 +140,79 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
                 cleanup(joined)
             if first_error is not None and not primary:
                 raise first_error
+
+
+@pytest.mark.parametrize('scenario', ['initial', 'final'])
+@settings_evidence
+def test_actual_ai_settings_privacy_refusal_browser(app, tmp_path, scenario):
+    """Committed rev1 + native 503/unknown UI, never a successful-save oracle."""
+    from ai_settings_readiness import SettingsPrivacyRefusal
+
+    def forbidden(sock, stop):
+        raise AssertionError('settings Save must not contact a provider')
+
+    with (peer(forbidden) as (url, requests), SettingsReadiness(app) as readiness,
+          SettingsPrivacyRefusal(app, scenario) as refusal):
+        failures = []
+
+        class Observer(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def reply(self, state):
+                wire = json.dumps(state).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(wire)))
+                self.end_headers()
+                self.wfile.write(wire)
+
+            def do_GET(self):
+                assert refusal.response_written.wait(5)
+                self.reply({'revision': app.config['config_revision'], 'compatible_calls': len(requests),
+                            'native_calls': len(app.native_requests), 'jobs': len(app.handler.local_ai._jobs),
+                            'response': refusal.response})
+
+            def do_POST(self):
+                try:
+                    assert self.path in ('/settings/begin', '/settings/end')
+                    self.reply(readiness.begin() if self.path.endswith('/begin') else readiness.end())
+                except Exception:
+                    failures.append('observer_failed')
+                    readiness.end()
+                    self.send_error(500)
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Observer)
+        thread = threading.Thread(target=server.serve_forever)
+        started = False
+        try:
+            thread.start()
+            started = True
+            result = subprocess.run(['node', 'tests/ai_settings_privacy_refusal_browser.js',
+                                     f'http://127.0.0.1:{app.client.port}',
+                                     f'http://127.0.0.1:{server.server_port}', url + '/v1',
+                                     scenario, str(tmp_path)], cwd=ROOT,
+                                    capture_output=True, text=True, timeout=100)
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert not failures
+            receipt = json.loads((tmp_path / 'refusal.json').read_text())
+            assert receipt == {'scope': 'native-strict-refusal-controlled-clock-pause', 'phase': scenario,
+                               'settings_posts': 1, 'page_errors': [], 'context_closed': True, 'browser_closed': True}
+            assert app.config['config_revision'] == 1
+            persisted = json.loads(Path(app.core.service.config_path).read_text())
+            assert persisted['config_revision'] == 1 and persisted['local_ai']['api_key'] == KEY
+            assert app.handler.local_ai is app.core.service.local_ai
+            assert not requests and not app.native_requests and not app.handler.local_ai._jobs
+            refusal.assert_refused()
+            assert readiness.snapshot()['begun'] == readiness.snapshot()['resumed'] == 1
+            (tmp_path / 'refusal-server.json').write_text(json.dumps(refusal.record, indent=2))
+        finally:
+            try:
+                readiness.end()
+            finally:
+                if started:
+                    server.shutdown()
+                server.server_close()
+                if started:
+                    thread.join(5)
+                    assert not thread.is_alive()

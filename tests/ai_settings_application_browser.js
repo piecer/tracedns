@@ -7,11 +7,22 @@ const KEY='SYNTHETIC-opaque!+/=:TOKEN', native=JSON.parse(process.env.AI_TEST_NA
 const requests=[], responses=[], pageErrors=[], messages=[], pendingBodies=[];
 const panel=page=>page.locator('.local-ai');
 const observe=async()=>{const r=await fetch(observer);assert.equal(r.status,200);return r.json();};
+async function readiness(action){
+  if(process.env.AI_SETTINGS_NATIVE_SCHEDULE==='1')return;
+  const response=await fetch(observer+'/settings/'+action,{method:'POST'});
+  assert.equal(response.status,200,'actual unlocked settings callback readiness: '+action);
+  const state=await response.json();assert.equal(state.action,action);assert.deepEqual(state.failures,[]);
+}
 async function saved(page){
-  await page.locator('#saveAISettings').click();
-  await expect(page.locator('#aiSettingsStatus')).toContainText('Saved local settings');
-  await expect(page.locator('#aiApiKey')).toHaveValue('');
-  await expect(panel(page)).toHaveCount(0);
+  await readiness('begin');
+  let primary;
+  try{
+    await page.locator('#saveAISettings').click();
+    await expect(page.locator('#aiSettingsStatus')).toContainText('Saved local settings');
+    await expect(page.locator('#aiApiKey')).toHaveValue('');
+    await expect(panel(page)).toHaveCount(0);
+  }catch(error){primary=error;throw error;}
+  finally{try{await readiness('end');}catch(error){if(!primary)throw error;}}
 }
 async function openDelivery(page){
   await page.locator('#menuDelivery').click();
@@ -152,6 +163,7 @@ async function provenance(page,result){
     }
     await page.screenshot({path:path.join(output,'result.png'),fullPage:true});
     fs.writeFileSync(path.join(output,'acceptance.json'),JSON.stringify({scope:'authenticated-real-api-controlled-provider',scenario,page_errors:pageErrors,
+      settings_schedule:process.env.AI_SETTINGS_NATIVE_SCHEDULE==='1'?'native-unarranged':'controlled-success-precondition',
       settings_posts:requests.filter(r=>r.path==='/ai/settings'&&r.method==='POST').length,
       job_posts:requests.filter(r=>r.path==='/ai/jobs'&&r.method==='POST').length,observed:await observe()},null,2));
   }catch(error){remember(error);}
