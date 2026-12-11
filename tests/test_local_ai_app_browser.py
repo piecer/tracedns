@@ -18,13 +18,53 @@ CASES = ["delivery", "decoder", "pair", "refusal", "manual-check", "result-order
          "review-manual-preview-save", "review-delivery-missing", "review-delivery-wrong-citation",
          "review-decoder-coverage", "review-decoder-null-model"]
 
+# Closed acceptance preconditions, not a native-availability repair. Native
+# refusal/status cases never install readiness; accepted-prefix cases release
+# the same live callbacks at their explicit browser result boundary.
+CASE_SCHEDULES = {
+    'delivery': 'controlled',
+    'decoder': 'accepted-prefix',
+    'pair': 'controlled',
+    'refusal': 'native',
+    'manual-check': 'controlled',
+    'result-order': 'controlled',
+    'unavailable': 'native',
+    'stopped': 'native',
+    'unsettled': 'native',
+    'disabled': 'native',
+    'audit-pending': 'controlled',
+    'audit-failed': 'controlled',
+    'cancel': 'controlled',
+    'auth-retirement': 'accepted-prefix',
+    'decoder-fences': 'controlled',
+    'decoder-A': 'controlled',
+    'decoder-ko': 'controlled',
+    'delayed-create': 'controlled',
+    'delayed-create-navigation': 'controlled',
+    'provider-failed': 'controlled',
+    'source-exclusions': 'native',
+    'source-retirement-after-success': 'accepted-prefix',
+    'failed-rerun-retains-history': 'controlled',
+    'privacy-busy-rerun-retains-history': 'controlled',
+    'same-source-eviction-create-404': 'accepted-prefix',
+    'decoder-max-excerpt': 'controlled',
+    'review-manual-preview-save': 'accepted-prefix',
+    'review-delivery-missing': 'controlled',
+    'review-delivery-wrong-citation': 'controlled',
+    'review-decoder-coverage': 'controlled',
+    'review-decoder-null-model': 'controlled',
+}
+
 
 def source_manifest():
     paths = [ROOT / name for name in ("dns_frontend.html", "dns_frontend.js", "dns_frontend.css",
              "auth_frontend.js", "delivery_health.js", "ai_settings.js", "domain_verify_vt.js",
              "local_ai_frontend.js", "local_ai_frontend.css", "http_server.py",
              "http_api_handlers.py", "tests/local_ai_app_fixture.py", "tests/local_ai_app_browser.js",
-             "tests/test_local_ai_app_browser.py", "tests/test_local_ai_sources.py",
+             "tests/test_local_ai_app_browser.py", "tests/test_local_ai_browser_readiness.py",
+             "tests/local_ai_initial_admission_refusal.py", "tests/test_local_ai_initial_admission_refusal.py",
+             "tests/test_local_ai_initial_admission_refusal_browser.py",
+             "tests/test_local_ai_sources.py",
              "tests/test_local_ai_provider.py", "tests/test_stage3_core_runtime.py",
              "tests/local_ai_error_diagnostics.py", "tests/local_ai_privacy_diagnostics.py",
              "tests/local_ai_store_diagnostics.py")]
@@ -36,6 +76,8 @@ def source_manifest():
 
 @pytest.mark.parametrize("case", CASES)
 def test_application_browser(tmp_path, monkeypatch, case):
+    schedule = CASE_SCHEDULES[case]
+    assert schedule in ('controlled', 'accepted-prefix', 'native'), 'unknown browser schedule'
     if case == "same-source-eviction-create-404":
         from http_api import relationship_handlers as rh
         assert rh._IP_REL_JOB_MAX_TERMINAL == 32
@@ -45,17 +87,34 @@ def test_application_browser(tmp_path, monkeypatch, case):
     output.mkdir(parents=True, exist_ok=False)
     before = source_manifest()
     (output / "sources.json").write_text(json.dumps(before, indent=2))
-    history_schedule = case in ('failed-rerun-retains-history', 'privacy-busy-rerun-retains-history')
-    with application(tmp_path / "app", monkeypatch, enabled=case != 'disabled',
-                     history_schedule=history_schedule) as app:
-        command = ["node", str(ROOT / "tests/local_ai_app_browser.js"),
-                   app.origin, app.control, str(output), case]
-        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=100)
-        (output / "stdout.txt").write_text(result.stdout)
-        (output / "stderr.txt").write_text(result.stderr)
-        (output / "execution.json").write_text(json.dumps({"command": command, "returncode": result.returncode,
-            "scope": "Real authenticated HTTP/service/engine/producers; controlled native peer, no model"}, indent=2))
-        (output / "server.json").write_text(json.dumps(app.snapshot(), indent=2))
-    (output / "cleanup.json").write_text(json.dumps(app.cleanup, indent=2))
-    assert source_manifest() == before, "executed source must remain frozen"
-    assert result.returncode == 0, result.stdout + result.stderr
+    app = None
+    primary = None
+    try:
+        with application(tmp_path / "app", monkeypatch, enabled=case != 'disabled',
+                         history_schedule=schedule != 'native') as app:
+            command = ["node", str(ROOT / "tests/local_ai_app_browser.js"),
+                       app.origin, app.control, str(output), case, schedule]
+            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=100)
+            (output / "stdout.txt").write_text(result.stdout)
+            (output / "stderr.txt").write_text(result.stderr)
+            (output / "execution.json").write_text(json.dumps({"command": command, "returncode": result.returncode,
+                "schedule": schedule,
+                "scope": "Real authenticated HTTP/service/engine/producers; controlled native peer, no model"}, indent=2))
+            (output / "server.json").write_text(json.dumps(app.snapshot(), indent=2))
+            # Make a nonzero browser result the primary failure before fixture
+            # cleanup, just as a subprocess timeout already is.
+            assert result.returncode == 0, result.stdout + result.stderr
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        try:
+            if app is not None:
+                (output / "cleanup.json").write_text(json.dumps(app.cleanup, indent=2))
+            assert source_manifest() == before, "executed source must remain frozen"
+        except BaseException as error:
+            if primary is None:
+                raise
+            note = getattr(primary, 'add_note', None)
+            if note is not None:
+                note('secondary browser evidence failure: ' + type(error).__name__)

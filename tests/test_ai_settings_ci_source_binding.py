@@ -21,6 +21,10 @@ def test_settings_evidence_binds_ci_readiness_and_publication_helpers():
         'tests/test_ai_settings_failure_boundaries.py',
         'tests/local_ai_app_fixture.py',
         'tests/test_ai_settings_ci_source_binding.py',
+        'tests/test_local_ai_browser_readiness.py',
+        'tests/local_ai_initial_admission_refusal.py',
+        'tests/test_local_ai_initial_admission_refusal.py',
+        'tests/test_local_ai_initial_admission_refusal_browser.py',
     }
     manifest = settings_source_manifest()
     assert required <= set(manifest), sorted(required - set(manifest))

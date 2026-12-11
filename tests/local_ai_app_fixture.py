@@ -34,6 +34,7 @@ class HistoryReadiness:
         self.model, self.service = model, service
         self._conditions = (model._condition, service._condition)
         self._authority = model.publication_authority()
+        self._ready_bindings = None
         self._release = threading.Event()
         self._entered = {key: threading.Event() for key in ('model', 'maintenance')}
         self._resumed = {key: threading.Event() for key in self._entered}
@@ -90,6 +91,16 @@ class HistoryReadiness:
         state = self.snapshot()
         assert all(state[key] for key in state if key != 'failures'), state
         assert not state['failures'], state
+        # Service handles may be None at install. Pin the actual started
+        # owners/conditions/threads only after both real callbacks are parked.
+        bindings = (self.model, self.service, self.model._condition, self.service._condition,
+                    self.model._thread, self.service._worker, self.service._maintenance_worker)
+        assert all(actual is original for actual, original in zip(bindings[2:4], self._conditions))
+        if self._ready_bindings is None:
+            self._ready_bindings = bindings
+        else:
+            assert all(actual is original for actual, original in zip(bindings, self._ready_bindings)), (
+                'history readiness cannot repin replacement owners or workers')
 
     def release(self):
         self._release.set()
@@ -98,6 +109,42 @@ class HistoryReadiness:
         assert all(event.wait(5) for event in self._resumed.values()), 'history callbacks must resume natively'
         with self._lock:
             assert not self._failures, self._failures
+
+    def release_receipt(self):
+        assert self._ready_bindings is not None, 'history readiness must precede release receipt'
+        model, service, model_condition, service_condition, model_thread, worker, maintenance = self._ready_bindings
+
+        def identities():
+            return {'model_owner_unchanged': self.model is model,
+                    'service_owner_unchanged': self.service is service,
+                    'bindings_unchanged': (model._condition is model_condition
+                                           and service._condition is service_condition),
+                    'threads_unchanged': (model._thread is model_thread and service._worker is worker
+                                          and service._maintenance_worker is maintenance)}
+
+        state = identities()
+        assert all(state.values()), state
+        # Neither wait holds an owner condition or creates a source-check
+        # budget. Release-set alone is not completion of either native call.
+        self.release()
+        self.wait_resumed()
+        state = identities()
+        with model_condition:
+            model_live = not model._stopped and model_thread.is_alive()
+        with service_condition:
+            service_live = (service._accepting and not service._stopped and not service._closing
+                            and worker.is_alive() and maintenance.is_alive())
+        with self._lock:
+            failures = list(self._failures)
+        receipt = {**state, 'released': self._release.is_set(),
+                   'model_resumed': self._resumed['model'].is_set(),
+                   'maintenance_resumed': self._resumed['maintenance'].is_set(),
+                   'model_live': model_live, 'service_live': service_live, 'failures': failures}
+        # Deliberate config writes can revoke the original publication. Do not
+        # refresh its authority or require model_ready/authority equality here.
+        assert all(receipt[key] for key in receipt if key != 'failures'), receipt
+        assert not receipt['failures'], receipt
+        return receipt
 
 
 class HistoryPrivacyGate:
@@ -210,12 +257,14 @@ class HistoryPrivacyGate:
 
 
 @contextmanager
-def application(root, monkeypatch, *, enabled=True, history_schedule=False):
+def application(root, monkeypatch, *, enabled=True, history_schedule=False, initial_privacy_refusal=False):
     from http_api import relationship_handlers as rh
     from http_server import ThreadingHTTPServer, make_handler
     from security import http as security_http
     from security.store import SecurityStore
 
+    assert type(initial_privacy_refusal) is bool
+    assert not initial_privacy_refusal or (enabled and history_schedule)
     prior_threads = set(threading.enumerate())
     cleanup = {}
     native_gate = threading.Event()
@@ -272,11 +321,27 @@ def application(root, monkeypatch, *, enabled=True, history_schedule=False):
                          next_checks=[{"code": check, "evidence_ids": ["e1"]}])
         sock.sendall(http_response(envelope(json.dumps(value))))
 
-    history_gate = readiness = None
+    history_gate = readiness = readiness_release = initial_refusal = None
     history_ready = False
-    with (PrivacyDiagnostics() as privacy_diagnostics,
-          peer(chat=reply) as (origin, native_requests, _), ExitStack() as store_hooks,
-          ExitStack() as history_hooks):
+    resources = ExitStack()
+    cleanup_error = None
+    primary = None
+
+    def finish(operation, *args):
+        nonlocal cleanup_error
+        try:
+            operation(*args)
+            return True
+        except BaseException as error:
+            if cleanup_error is None:
+                cleanup_error = error
+            return False
+
+    try:
+        privacy_diagnostics = resources.enter_context(PrivacyDiagnostics())
+        origin, native_requests, _ = resources.enter_context(peer(chat=reply))
+        store_hooks = resources.enter_context(ExitStack())
+        history_hooks = resources.enter_context(ExitStack())
         config = {"domains": [], "servers": [], "interval": 60, "config_revision": 0,
                   "alerts": {}, "custom_decoders": [
                       {"name": f"fixture_{i}", "steps": [{"op": "base64"}, {"op": "ascii"}]}
@@ -310,17 +375,28 @@ def application(root, monkeypatch, *, enabled=True, history_schedule=False):
                         raise OSError("private fixture audit failure")
                 return original_audit(*args, **kwargs)
 
-            monkeypatch.setattr(store, "audit_llm_lifecycle", audit)
+            if not initial_privacy_refusal:
+                monkeypatch.setattr(store, "audit_llm_lifecycle", audit)
             store_diagnostics = StoreDiagnostics(store)
             # Own restoration before hooks can change any instance binding.
-            store_hooks.callback(store_diagnostics.__exit__, None, None, None)
-            store_diagnostics.__enter__()
+            if not initial_privacy_refusal:
+                store_hooks.callback(store_diagnostics.__exit__, None, None, None)
+                store_diagnostics.__enter__()
             handler = make_handler(config, core.cfg.lock, str(root / "ledger" / "config"),
                                    str(root / "history"), core.current, core.history,
                                    security_store=store, insecure_http=True,
                                    state_repository=core.repo, config_service=core.service,
                                    delivery_diagnostics=core.delivery.store.diagnostics_snapshot,
                                    delivery_health=core.delivery.health_snapshot)
+            if initial_privacy_refusal:
+                from local_ai_initial_admission_refusal import InitialAdmissionPrivacyRefusal
+                initial_refusal = InitialAdmissionPrivacyRefusal(
+                    config, core.cfg.lock, core.service.read_model, handler.local_ai, store)
+                initial_refusal.install(audit_lifecycle=audit)
+                # Nest store observation outside the owned refusal hooks. Its
+                # restoration must reveal, never overwrite, retained hooks.
+                store_hooks.callback(store_diagnostics.__exit__, None, None, None)
+                store_diagnostics.__enter__()
             if history_schedule:
                 assert enabled
                 readiness = HistoryReadiness(core.service.read_model, handler.local_ai)
@@ -376,6 +452,8 @@ def application(root, monkeypatch, *, enabled=True, history_schedule=False):
                             **readiness.snapshot(),
                             "model_owner_unchanged": core.service.read_model is readiness.model,
                             "service_owner_unchanged": handler.local_ai is readiness.service},
+                        "history_readiness_release": copy.deepcopy(readiness_release),
+                        "initial_privacy_refusal": None if initial_refusal is None else initial_refusal.snapshot(),
                         "privacy_diagnostics": privacy_diagnostics.snapshot(),
                         "store_diagnostics": store_diagnostics.snapshot(),
                         "native": [{"path": r["path"], "body": r["body"].decode()} for r in native_requests],
@@ -396,7 +474,7 @@ def application(root, monkeypatch, *, enabled=True, history_schedule=False):
                     self.wfile.write(body)
 
                 def do_POST(self):
-                    nonlocal history_gate
+                    nonlocal history_gate, readiness_release
                     value = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                     action = value["action"]
                     if action == 'privacy':
@@ -414,6 +492,13 @@ def application(root, monkeypatch, *, enabled=True, history_schedule=False):
 
                         hooks.setattr(engine, 'prepare', preparing)
                         gate.arm()
+                    elif action == 'readiness':
+                        if readiness is None or value['mode'] != 'release':
+                            self.send_error(400, 'unknown readiness control')
+                            return
+                        assert core.service.read_model is readiness.model
+                        assert handler.local_ai is readiness.service
+                        readiness_release = readiness.release_receipt()
                     elif action == "native":
                         state["native_mode"] = value["mode"]
                         (native_gate.clear if value["mode"] == "gate" else native_gate.set)()
@@ -444,33 +529,78 @@ def application(root, monkeypatch, *, enabled=True, history_schedule=False):
                 history_ready = True
             assert native_requests == []
             yield SimpleNamespace(origin=f"http://127.0.0.1:{server.server_port}",
-                                  control=f"http://127.0.0.1:{control.server_port}", snapshot=snapshot, cleanup=cleanup)
+                                  control=f"http://127.0.0.1:{control.server_port}", snapshot=snapshot, cleanup=cleanup,
+                                  initial_privacy_refusal=initial_refusal)
         finally:
             if readiness is not None:
-                readiness.release()  # Resume live callbacks before ordinary teardown.
-            native_gate.set()
-            audit_gate.set()
-            for listener in (control, server):
+                finish(readiness.release)  # Resume live callbacks before ordinary teardown.
+            finish(native_gate.set)
+            finish(audit_gate.set)
+            for listener, thread in ((control, control_thread), (server, server_thread)):
                 if listener is not None:
-                    listener.shutdown()
-                    listener.server_close()
+                    # shutdown requires a started serve_forever loop. A failed
+                    # setup may own a listener but not yet a started thread.
+                    if thread is not None and thread.is_alive():
+                        finish(listener.shutdown)
+                    finish(listener.server_close)
+
+            def joined(thread):
+                if thread.ident is not None:
+                    thread.join(5)
+                assert not thread.is_alive()
+
             for thread in (control_thread, server_thread):
                 if thread is not None:
-                    thread.join(5)
-                    assert not thread.is_alive()
-            core.delivery.stop()
+                    finish(joined, thread)
+            finish(core.delivery.stop)
             if readiness is not None and history_ready:
-                readiness.wait_resumed()
-                cleanup['history_callbacks_resumed'] = True
-            assert not state["forbidden"], state["forbidden"]
-            from local_ai import decoder
+                finish(readiness.wait_resumed)
+            if readiness is not None:
+                cleanup['history_callbacks_resumed'] = all(event.is_set() for event in readiness._resumed.values())
+
+            def checked_background():
+                assert not state["forbidden"], state["forbidden"]
+                from local_ai import decoder
+                assert decoder._active_child is None
+                if server is not None:
+                    cleanup['background_shutdown'] = server.background_shutdown
+                    assert all(row is None or not isinstance(row, dict) or row.get('complete', True)
+                               for row in server.background_shutdown)
+
+            finish(checked_background)
+            if initial_refusal is not None:
+                finish(store_hooks.close)
+                finish(initial_refusal.close)
+                cleanup['initial_privacy_refusal'] = initial_refusal.snapshot()
+
+                def checked_refusal_restoration():
+                    assert cleanup['initial_privacy_refusal']['cleanup'] == 'RESTORED'
+                    assert cleanup['initial_privacy_refusal']['failures'] == []
+
+                finish(checked_refusal_restoration)
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        # Preserve the old hook lifetime/order: retire the owned workers before
+        # restoring history/store bindings, the peer and privacy observations.
+        # ExitStack still attempts every registered exit if one of them fails.
+        restored = finish(resources.close)
+        cleanup['remaining_owned_threads'] = [thread.name for thread in threading.enumerate()
+                                               if thread not in prior_threads and thread.is_alive()]
+        from local_ai import decoder
+        cleanup['decoder_child'] = None if decoder._active_child is None else 'active'
+        cleanup['native_peer_retired'] = restored and not cleanup['remaining_owned_threads']
+
+        def checked_retirement():
             assert decoder._active_child is None
-            if server is not None:
-                cleanup['background_shutdown'] = server.background_shutdown
-                assert all(row is None or not isinstance(row, dict) or row.get('complete', True)
-                           for row in server.background_shutdown)
-    cleanup['remaining_owned_threads'] = [thread.name for thread in threading.enumerate()
-                                           if thread not in prior_threads and thread.is_alive()]
-    cleanup['decoder_child'] = None
-    cleanup['native_peer_retired'] = True  # peer's own join/assert completed above.
-    assert cleanup['remaining_owned_threads'] == []
+            assert cleanup['remaining_owned_threads'] == []
+
+        finish(checked_retirement)
+        if cleanup_error is not None:
+            cleanup['error'] = type(cleanup_error).__name__
+            if primary is None:
+                raise cleanup_error
+            note = getattr(primary, 'add_note', None)
+            if note is not None:
+                note('secondary application cleanup failure: ' + type(cleanup_error).__name__)
