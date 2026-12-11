@@ -568,38 +568,185 @@ def test_unknown_write_outcome_fences_reads_mutations_and_admission(app, monkeyp
         assert not thread.is_alive()
 
 
-def test_unknown_persistence_fences_last_publication_without_releasing_active_owner(app, monkeypatch):
+@contextmanager
+def publication_readiness(app, monkeypatch):
+    """Isolate the persistence purpose, not native availability or authority."""
+    from local_ai_app_fixture import HistoryReadiness
+
+    schedule = HistoryReadiness(app.core.service.read_model, app.handler.local_ai)
+    primary = False
+    with monkeypatch.context() as hooks:
+        try:
+            schedule.install(hooks)
+            schedule.wait_ready()
+            yield schedule
+        except BaseException:
+            primary = True
+            raise
+        finally:
+            # Even an assertion/observer failure must resume the actual callbacks
+            # before the app fixture starts shutdown. Never stop/replace an owner.
+            schedule.release()
+            try:
+                schedule.wait_resumed()
+            except BaseException:
+                if not primary:
+                    raise
+
+
+@pytest.fixture
+def publication_observer(app, request):
+    from local_ai_publication_diagnostics import PublicationDiagnostics
+
+    observer = PublicationDiagnostics(app.handler.local_ai)
+    observer.__enter__()
+
+    def finalized():
+        try:
+            observer.finalize(app.cleanup_complete)
+        finally:
+            observer.report(request, 'teardown')
+
+    # Retain hooks on incomplete cleanup; report only after the retirement
+    # disposition is known, without masking a primary body/shutdown failure.
+    app.evidence_finalizers.append(finalized)
+    try:
+        yield observer
+    finally:
+        observer.report(request, 'call')
+
+
+def test_unknown_persistence_fences_last_publication_without_releasing_active_owner(
+        app, monkeypatch, publication_observer):
     import config_manager
     owner = app.handler.local_ai
     assert app.client.call('POST', '/ai/settings', {'revision': 0, 'settings': app.native})[0] == 200
-    entered, release = threading.Event(), threading.Event()
-    original_check = owner._check
-    original_write = config_manager.write_config
+    # The intended success is reaching the post-native-check persistence window.
+    # Readiness is a controlled schedule, not attribution of the old CI failure.
+    with publication_readiness(app, monkeypatch), monkeypatch.context() as patch:
+        entered, release = threading.Event(), threading.Event()
+        original_check = owner._check
+        original_write = config_manager.write_config
 
-    def check(job):
-        original_check(job)
-        if job.finishing:
-            entered.set()
-            assert release.wait(4)
+        def check(job):
+            original_check(job)
+            if job.finishing:
+                entered.set()
+                assert release.wait(4)
 
-    def write(path, candidate):
-        original_write(path, candidate)
-        Path(path).write_bytes(b'{')
-        raise OSError('PRIVATE unknown visibility')
+        def write(path, candidate):
+            original_write(path, candidate)
+            Path(path).write_bytes(b'{')
+            raise OSError('PRIVATE unknown visibility')
 
-    monkeypatch.setattr(owner, '_check', check)
-    try:
-        code, job = app.client.call('POST', '/ai/jobs', {'kind': 'delivery', 'language': 'en'})
-        assert code == 202 and entered.wait(2)
-        active = owner._active
-        provider = active.provider
-        monkeypatch.setattr(config_manager, 'write_config', write)
-        result = app.client.call('POST', '/ai/settings', {'revision': 1, 'settings': {'enabled': False}})
-        assert result[0] == 503
-        assert owner._active is active and active.provider is provider
-        release.set()
-        wait_for(lambda: owner._active is None)
-        assert active.result is None and active.status == 'failed'
-        assert app.client.call('GET', '/ai/jobs/' + job['job_id'])[0] != 200
-    finally:
-        release.set()
+        patch.setattr(owner, '_check', check)
+        try:
+            code, job = app.client.call('POST', '/ai/jobs', {'kind': 'delivery', 'language': 'en'})
+            assert code == 202 and entered.wait(2)
+            active = owner._active
+            provider = active.provider
+            patch.setattr(config_manager, 'write_config', write)
+            result = app.client.call('POST', '/ai/settings', {'revision': 1, 'settings': {'enabled': False}})
+            assert result[0] == 503
+            assert owner._active is active and active.provider is provider
+            release.set()
+            wait_for(lambda: owner._active is None)
+            assert active.result is None and active.status == 'failed'
+            assert app.client.call('GET', '/ai/jobs/' + job['job_id'])[0] != 200
+        finally:
+            release.set()
+
+
+def test_real_busy_final_publication_refuses_without_persistence_mutation(
+        app, monkeypatch, publication_observer):
+    """A legal refusal control, not a reproduction of the historical CI miss."""
+    from http_api.read_model import BackgroundReadModel
+    from local_ai.engine import AssistantEngine
+
+    owner, model = app.handler.local_ai, app.core.service.read_model
+    assert type(model) is BackgroundReadModel and type(owner._engine) is AssistantEngine
+    assert app.client.call('POST', '/ai/settings', {'revision': 0, 'settings': app.native})[0] == 200
+    image = Path(app.core.service.config_path).read_bytes()
+    generation = owner._generation
+    with publication_readiness(app, monkeypatch), monkeypatch.context() as patch:
+        authority = model.publication_authority()
+        entered, finished = threading.Event(), threading.Event()
+        need_lock, held, release = threading.Event(), threading.Event(), threading.Event()
+        failures, holder_steps, deadlines = [], [], []
+        original_check, original_finish = owner._check, owner._finish
+
+        def hold():
+            if not need_lock.wait(4):
+                failures.append('holder_start_timeout')
+                return
+            if release.is_set():
+                return
+            acquired = model._condition.acquire(timeout=1)
+            if not acquired:
+                failures.append('holder_acquire_timeout')
+                return
+            try:
+                holder_steps.append('acquired')
+                held.set()
+                if not release.wait(4):
+                    failures.append('holder_release_timeout')
+            finally:
+                model._condition.release()
+                holder_steps.append('released')
+
+        def check(job):
+            final = job.finishing
+            if final:
+                deadlines.append(job.deadline)
+                need_lock.set()
+                assert held.wait(2)
+            try:
+                original_check(job)
+                if final:
+                    # Same post-native-check marker as the persistence test.
+                    entered.set()
+            finally:
+                if final:
+                    deadlines.append(job.deadline)
+                    release.set()
+
+        def finish(job, *args, **kwargs):
+            try:
+                return original_finish(job, *args, **kwargs)
+            finally:
+                finished.set()
+
+        patch.setattr(owner, '_check', check)
+        patch.setattr(owner, '_finish', finish)
+        holder = threading.Thread(target=hold, name='publication-model-condition-holder')
+        try:
+            holder.start()
+            code, body = app.client.call('POST', '/ai/jobs', {'kind': 'delivery', 'language': 'en'})
+            assert code == 202 and finished.wait(2)
+            assert not entered.is_set()
+            job = owner._jobs[body['job_id']]
+            wait_for(lambda: owner._active is None)
+            assert job.status == 'failed' and job.error == 'source_unavailable'
+            assert job.audit_status == 'success' and job.retired_error is None
+            assert job.result is None and job.task is None and job.provider is None
+            assert not owner._users and not owner._retirements
+            assert app.store.llm_provider_state()['outcome'] == 'settled'
+            assert phases(app, [job]) == [['started', 'completed']]
+            assert [request['path'] for request in app.native_requests] == ['/api/tags', '/api/chat']
+            observed = publication_observer.snapshot()
+            assert observed['counts']['generate_return'] == observed['counts']['finish_completed'] == 1
+            assert observed['counts']['final_check_enter'] == observed['counts']['final_check_error'] == 1
+            assert observed['counts']['final_check_return'] == 0
+            assert observed['errors']['source_unavailable'] == sum(observed['errors'].values()) == 1
+            assert observed['outcome']['status'] == 'failed' and observed['outcome']['audit'] == 'success'
+            assert not observed['outcome']['result_present']
+            assert not observed['capture_failed'] and not observed['contended']
+            assert len(deadlines) == 2 and deadlines[0] == deadlines[1] == job.deadline
+        finally:
+            release.set()
+            need_lock.set()
+            holder.join(2)
+        assert not holder.is_alive() and not failures
+        assert holder_steps == ['acquired', 'released']
+        assert model.publication_authority() == authority and owner._generation == generation
+        assert Path(app.core.service.config_path).read_bytes() == image
