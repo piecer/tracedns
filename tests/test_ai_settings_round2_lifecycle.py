@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from local_ai_request_diagnostics import request_failure_evidence
 from test_ai_settings_api import app as app_fixture
 from test_ai_settings_failure_boundaries import assert_owner_locks_available, phases, retaining_app as retaining_app
 from test_ai_settings_failure_recovery import new_operator
@@ -398,6 +399,7 @@ def rejected_preparation(app, monkeypatch, boundary, *, after=False, persistent=
 
 @pytest.mark.parametrize('boundary', ['task', 'lease', 'finish', 'drain'])
 @pytest.mark.parametrize('after', [False, True])
+@request_failure_evidence
 def test_rejected_started_fault_recovers_same_user_and_original_error(app, monkeypatch, tmp_path, boundary, after):
     with rejected_preparation(app, monkeypatch, boundary, after=after) as case:
         owner, job = case.owner, case.job
