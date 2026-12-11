@@ -75,3 +75,58 @@ def test_canonical_settings_collection_excludes_unarranged_native_control(tmp_pa
     assert result.returncode == 0, result.stdout + result.stderr
     assert [line.strip() for line in result.stdout.splitlines()
             if line.startswith(module + '::')] == [diagnostic]
+
+
+def test_request_failure_evidence_binds_lifecycle_and_actual_helper_sources():
+    # Explicit names only: no caller files, repository-wide scan, or generated
+    # artifact discovery. Include the target's real fixture/import chain.
+    required = {
+        'tests/local_ai_request_diagnostics.py',
+        'tests/test_local_ai_request_diagnostics.py',
+        'tests/test_ai_settings_round2_lifecycle.py',
+        'tests/test_ai_settings_ci_source_binding.py',
+        'tests/test_ai_settings_api.py',
+        'tests/test_ai_settings_failure_boundaries.py',
+        'tests/test_ai_settings_failure_recovery.py',
+        'tests/test_http_auth_integration.py',
+        'tests/test_local_ai_application.py',
+        'tests/test_local_ai_live_settings.py',
+        'tests/test_local_ai_service.py',
+        'tests/test_local_ai_provider.py',
+        'tests/test_stage3_core_runtime.py',
+        'tests/local_ai_error_diagnostics.py',
+        'tests/local_ai_store_diagnostics.py',
+        'tests/local_ai_privacy_diagnostics.py',
+        'security/http.py',
+        'security/store.py',
+    }
+    manifest = settings_source_manifest()
+    assert required <= set(manifest), sorted(required - set(manifest))
+    for name in required:
+        path = ROOT / name
+        data = path.read_bytes()
+        assert manifest[name] == {
+            'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data),
+            'mode': oct(path.stat().st_mode & 0o777),
+        }
+
+
+def test_passive_lifecycle_collection_preserves_every_original_parameter_id(tmp_path):
+    module = 'tests/test_ai_settings_round2_lifecycle.py'
+    target = module + '::test_rejected_started_fault_recovers_same_user_and_original_error'
+    expected = [target + f'[{after}-{boundary}]'
+                for after in ('False', 'True')
+                for boundary in ('task', 'lease', 'finish', 'drain')]
+    env = os.environ.copy()
+    env.pop('PYTEST_ADDOPTS', None)
+    env['PYTEST_DISABLE_PLUGIN_AUTOLOAD'] = '1'
+    command = [sys.executable, '-m', 'pytest', '--collect-only', '-q',
+               '--color=no', '-p', 'no:cacheprovider', target]
+    result = subprocess.run(command, cwd=ROOT, env=env,
+                            capture_output=True, text=True, timeout=30)
+    (tmp_path / 'passive-lifecycle-collection.log').write_text(result.stdout + result.stderr)
+    assert result.returncode == 0, result.stdout + result.stderr
+    collected = [line.strip() for line in result.stdout.splitlines()
+                 if line.startswith(module + '::')]
+    assert collected == expected, 'decorating must not alter fixture binding, parameter order or IDs'
+    assert len(collected) == len(set(collected))
