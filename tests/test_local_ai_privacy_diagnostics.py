@@ -628,3 +628,73 @@ def test_failed_second_acquisition_does_not_report_previous_slice_deadline(monke
         row = evidence.snapshot()['records'][0]
         assert row['model_acquired'] is False
         assert row['slice_remaining_s'] is None, 'no slice was started by this failed acquisition'
+
+
+@pytest.mark.parametrize('kind', ['Encoding', 'Projector'])
+def test_native_code_whitelist_includes_inherited_slice(kind):
+    import inspect
+    import local_ai_privacy_diagnostics as diagnostics
+
+    operation = getattr(diagnostics.native, kind)
+    code = inspect.unwrap(operation.slice).__code__
+    assert diagnostics._NATIVE_CODES.get(code) == '_Operation.slice'
+
+
+@pytest.mark.parametrize('phase', ['encoding_before', 'projector', 'encoding_after'])
+def test_inherited_native_slice_refusal_retains_site_without_changing_decision(monkeypatch, phase):
+    import inspect
+    from http_api.read_model import BackgroundReadModel
+    from local_ai import privacy
+    from local_ai_privacy_diagnostics import PrivacyDiagnostics
+    from security import derived_redaction as native
+
+    before = (privacy._check, native.Reject.__init__, native.Builder.slice,
+              native._Operation.slice, native._Operation._check_dependencies)
+    dependencies = native._Operation._check_dependencies
+    kind = native.Projector if phase == 'projector' else native.Encoding
+    ordinal = 2 if phase == 'encoding_after' else 1
+    entered, fired = [], []
+    deadline = time.monotonic() + 5
+
+    def delayed(owner):
+        result = dependencies(owner)
+        if type(owner) is kind and owner.slices == 0:
+            entered.append(owner)
+            if len(entered) == ordinal:
+                fired.append(owner)
+                # The actual inherited slice has sampled its start already.
+                # Consume its real slice; do not replace clocks or raise Reject.
+                threading.Event().wait(native.SLICE * 2)
+        return result
+
+    with PrivacyDiagnostics() as evidence:
+        with monkeypatch.context() as patch:
+            patch.setattr(native._Operation, '_check_dependencies', delayed)
+            with pytest.raises(privacy.PrivacyError) as caught:
+                privacy.require_secret_free({'safe': 'PRIVATE_SENTINEL'}, {}, threading.RLock(),
+                                            BackgroundReadModel(lambda _: None, lambda _: {}), deadline)
+            assert caught.value.code == 'privacy_failed'
+        snapshot = evidence.snapshot()
+    assert before == (privacy._check, native.Reject.__init__, native.Builder.slice,
+                      native._Operation.slice, native._Operation._check_dependencies)
+    assert native.SLICE == .002 and len(entered) == ordinal and len(fired) == 1
+    owner = fired[0]
+    assert owner.steps == 0 and owner.status == 'deadline' and owner.budget.deadline == deadline
+    counters = owner.budget.counters()
+    assert counters['closed'] and not counters['active']
+    assert all(counters[key] == 0 for key in ('worker_bytes', 'metadata_bytes',
+                                             'hold_worker_bytes', 'hold_metadata_bytes'))
+    assert not snapshot['capture_failed'] and not snapshot['truncated']
+    assert 'PRIVATE_SENTINEL' not in json.dumps(snapshot)
+    rejects = [row for row in snapshot['records'] if row['event'] == 'reject']
+    assert len(rejects) == 1
+    row = rejects[0]
+    assert row['code'] == 'deadline' and 0 < row['remaining_s'] <= 5
+    assert row['function'] == '_Operation.slice'
+    source, first = inspect.getsourcelines(inspect.unwrap(native._Operation.slice))
+    assert row['line'] == first + next(i for i, text in enumerate(source) if "raise Reject('deadline')" in text)
+    assert row['capture_missing'] is False
+    # Do not pretend that a shared inherited method identifies which operation
+    # failed, or invent Builder-only acquisition/slice measurements.
+    assert row['phase'] == 'check'
+    assert row['config_acquired'] is row['model_acquired'] is row['slice_remaining_s'] is None

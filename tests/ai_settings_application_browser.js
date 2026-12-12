@@ -5,6 +5,7 @@ const {chromium,expect}=require('@playwright/test');
 const [origin,observer,endpoint,scenario,output]=process.argv.slice(2);
 const KEY='SYNTHETIC-opaque!+/=:TOKEN', native=JSON.parse(process.env.AI_TEST_NATIVE_SETTINGS);
 const requests=[], responses=[], pageErrors=[], messages=[], pendingBodies=[];
+let readScopes=0;
 const panel=page=>page.locator('.local-ai');
 const observe=async()=>{const r=await fetch(observer);assert.equal(r.status,200);return r.json();};
 async function readiness(action){
@@ -12,6 +13,14 @@ async function readiness(action){
   const response=await fetch(observer+'/settings/'+action,{method:'POST'});
   assert.equal(response.status,200,'actual unlocked settings callback readiness: '+action);
   const state=await response.json();assert.equal(state.action,action);assert.deepEqual(state.failures,[]);
+}
+async function loaded(action){
+  if(process.env.AI_SETTINGS_NATIVE_SCHEDULE==='1')return action();
+  await readiness('begin');readScopes++;
+  let bodyFailed=false;
+  try{await action();}
+  catch(error){bodyFailed=true;throw error;}
+  finally{try{await readiness('end');}catch(error){if(!bodyFailed)throw error;}}
 }
 async function saved(page){
   await readiness('begin');
@@ -73,16 +82,22 @@ async function provenance(page,result){
     await expect(page.locator('#login-submit')).toBeEnabled();
     await page.locator('#username').fill('fixture');await page.locator('#password').fill('fixture-only-password');
     await page.locator('#login-submit').click();await page.waitForURL('**/dns_frontend.html');await page.waitForLoadState('load');
-    await page.goto(origin+'/dns_frontend.html#settings-ai');await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
+    await loaded(async()=>{
+      await page.goto(origin+'/dns_frontend.html#settings-ai');await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
+    });
     await page.locator('#aiProvider').selectOption('openai_compatible');await page.locator('#aiEnabled').check();
     await page.locator('#aiEndpointPolicy').selectOption('loopback');await page.locator('#aiTokenLimitField').selectOption('max_tokens');
     await page.locator('#aiBaseURL').fill(endpoint);await page.locator('#aiModel').fill('requested/alias');await page.locator('#aiApiKey').fill(KEY);
     await saved(page);
     let observed=await observe();assert.equal(observed.compatible_calls,0);assert.equal(observed.native_calls,0);
     assert.equal(requests.filter(r=>r.path==='/ai/jobs'&&r.method==='POST').length,0);
-    await page.locator('#loadAISettings').click();await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
+    await loaded(async()=>{
+      await page.locator('#loadAISettings').click();await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
+    });
     await expect(page.locator('#aiKeyConfigured')).toContainText('Key configured');
-    await page.reload();await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
+    await loaded(async()=>{
+      await page.reload();await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
+    });
     await expect(page.locator('#aiBaseURL')).toHaveValue(endpoint);await expect(page.locator('#aiApiKey')).toHaveValue('');
     if(scenario==='decoder'){
       await page.locator('#settingsTabCustom').click();
@@ -164,6 +179,7 @@ async function provenance(page,result){
     await page.screenshot({path:path.join(output,'result.png'),fullPage:true});
     fs.writeFileSync(path.join(output,'acceptance.json'),JSON.stringify({scope:'authenticated-real-api-controlled-provider',scenario,page_errors:pageErrors,
       settings_schedule:process.env.AI_SETTINGS_NATIVE_SCHEDULE==='1'?'native-unarranged':'controlled-success-precondition',
+      settings_gets:requests.filter(r=>r.path==='/ai/settings'&&r.method==='GET').length,read_scopes:readScopes,
       settings_posts:requests.filter(r=>r.path==='/ai/settings'&&r.method==='POST').length,
       job_posts:requests.filter(r=>r.path==='/ai/jobs'&&r.method==='POST').length,observed:await observe()},null,2));
   }catch(error){remember(error);}

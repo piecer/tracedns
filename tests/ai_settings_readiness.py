@@ -30,10 +30,45 @@ class SettingsReadiness:
         self._lock = threading.Lock()
         self._window = None
         self._history = []
+        self._requests = []
+        self._request_count = 0
+        self._request_capture_failed = False
         self._patch = pytest.MonkeyPatch()
 
     def __enter__(self):
+        from http_api import ai_settings
         capture = self.model._capture
+        encode = ai_settings.encode_receipt
+
+        def encode_observed(ctx, payload, *, post):
+            # Observe before the real encoder creates its budget. Never copy
+            # payloads, replace its result, or make observation a native gate.
+            try:
+                if (ctx.shared_config is self.app.config and ctx.config_lock is self.app.core.cfg.lock
+                        and ctx.read_model is self.model):
+                    if not self._lock.acquire(False):
+                        self._request_capture_failed = True
+                    else:
+                        try:
+                            window = self._window
+                            self._request_count = min(self._request_count + 1, 1000000)
+                            if type(post) is not bool or len(self._requests) >= 32:
+                                self._request_capture_failed = True
+                            else:
+                                self._requests.append({
+                                    'scope': next((i + 1 for i, value in enumerate(self._history)
+                                                   if value is window), None),
+                                    'operation': ('save_commit' if ctx is self.app.core.service
+                                                  else 'save_response') if post else 'load',
+                                    'model_parked': (window is not None and window.entered.is_set()
+                                                     and not window.release.is_set()),
+                                    'bindings_unchanged': self._bindings_unchanged(),
+                                })
+                        finally:
+                            self._lock.release()
+            except BaseException:
+                self._request_capture_failed = True
+            return encode(ctx, payload, post=post)
 
         def capture_ready(previous):
             window = None
@@ -55,25 +90,34 @@ class SettingsReadiness:
 
         try:
             self._patch.setattr(self.model, '_capture', capture_ready)
+            self._patch.setattr(ai_settings, 'encode_receipt', encode_observed)
         except BaseException:
             self._patch.undo()
             raise
         return self
 
+    def _bindings_unchanged(self):
+        return (self.app.core.service.read_model is self.model
+                and self.app.handler.local_ai is self.service
+                and self.app.core.service.local_ai is self.service
+                and self._owners == (self.model._thread, self.model._condition,
+                                     self.service._condition))
+
     def snapshot(self):
         with self._lock:
             window = self._window
             history = tuple(self._history)
+            requests = [dict(row) for row in self._requests]
+            request_count = self._request_count
         return {
             'model_parked': window is not None and window.entered.is_set() and not window.release.is_set(),
-            'bindings_unchanged': (self.app.core.service.read_model is self.model
-                                   and self.app.handler.local_ai is self.service
-                                   and self.app.core.service.local_ai is self.service
-                                   and self._owners == (self.model._thread, self.model._condition,
-                                                        self.service._condition)),
+            'bindings_unchanged': self._bindings_unchanged(),
             'begun': len(history),
             'resumed': sum(window.resumed.is_set() for window in history),
-            'failures': ['capture_release_timeout'] if any(window.failed for window in history) else [],
+            'requests': requests,
+            'request_count': request_count,
+            'failures': (['capture_release_timeout'] if any(window.failed for window in history) else [])
+                        + (['request_observation_incomplete'] if self._request_capture_failed else []),
         }
 
     def begin(self):

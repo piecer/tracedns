@@ -4,9 +4,10 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const {chromium,expect}=require('@playwright/test');
 const [origin,observer,endpoint,phase,output]=process.argv.slice(2);
 const KEY='SYNTHETIC-opaque!+/=:TOKEN',requests=[],responses=[],pending=[],errors=[],messages=[];
+let readScopes=0;
 (async()=>{
-  const browser=await chromium.launch({headless:true});let context,deadline,failure,observing=true,contextClosed=false,browserClosed=false;
-  const remember=error=>{if(!failure)failure=error;};
+  const browser=await chromium.launch({headless:true});let context,deadline,failed=false,failure,observing=true,contextClosed=false,browserClosed=false;
+  const remember=error=>{if(!failed){failed=true;failure=error;}};
   const collect=r=>{
     if(!observing||new URL(r.url()).pathname!=='/ai/settings')return;
     // The app's auth boundary rejects non-2xx without decoding it. Do not
@@ -26,6 +27,13 @@ const KEY='SYNTHETIC-opaque!+/=:TOKEN',requests=[],responses=[],pending=[],error
     assert.equal(response.status,200);const state=await response.json();
     assert.equal(state.action,action);assert.deepEqual(state.failures,[]);return state;
   };
+  const loaded=async(action)=>{
+    await control('begin');readScopes++;
+    let bodyFailed=false;
+    try{await action();}
+    catch(error){bodyFailed=true;throw error;}
+    finally{try{await control('end');}catch(error){if(!bodyFailed)throw error;}}
+  };
   try{
     context=await browser.newContext();deadline=setTimeout(()=>void browser.close().catch(remember),80000);
     context.on('request',r=>requests.push({path:new URL(r.url()).pathname,method:r.method(),url:r.url()}));
@@ -35,7 +43,9 @@ const KEY='SYNTHETIC-opaque!+/=:TOKEN',requests=[],responses=[],pending=[],error
     await expect(page.locator('#login-submit')).toBeEnabled();
     await page.locator('#username').fill('fixture');await page.locator('#password').fill('fixture-only-password');
     await page.locator('#login-submit').click();await page.waitForURL('**/dns_frontend.html');await page.waitForLoadState('load');
-    await page.goto(origin+'/dns_frontend.html#settings-ai');await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
+    await loaded(async()=>{
+      await page.goto(origin+'/dns_frontend.html#settings-ai');await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
+    });
     await page.locator('#aiProvider').selectOption('openai_compatible');await page.locator('#aiEnabled').check();
     await page.locator('#aiEndpointPolicy').selectOption('loopback');await page.locator('#aiTokenLimitField').selectOption('max_tokens');
     await page.locator('#aiBaseURL').fill(endpoint);await page.locator('#aiModel').fill('requested/alias');await page.locator('#aiApiKey').fill(KEY);
@@ -69,9 +79,10 @@ const KEY='SYNTHETIC-opaque!+/=:TOKEN',requests=[],responses=[],pending=[],error
     try{if(context){await context.close();contextClosed=true;}}catch(error){remember(error);}
     try{await browser.close();browserClosed=true;}catch(error){remember(error);}
   }
-  if(failure)throw failure;
+  if(failed)throw failure;
   assert(contextClosed&&browserClosed);
   fs.writeFileSync(path.join(output,'refusal.json'),JSON.stringify({scope:'native-strict-refusal-controlled-clock-pause',phase,
+    settings_gets:requests.filter(r=>r.path==='/ai/settings'&&r.method==='GET').length,read_scopes:readScopes,
     settings_posts:requests.filter(r=>r.path==='/ai/settings'&&r.method==='POST').length,
     page_errors:errors,context_closed:contextClosed,browser_closed:browserClosed},null,2));
 })().catch(error=>{console.error(error);process.exitCode=1;});
