@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
-const [mode, root, origin, out] = process.argv.slice(2);
+const [mode, root, origin, out, observer] = process.argv.slice(2);
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const drain = async () => { for(let i=0;i<50;i++) await Promise.resolve(); };
 
@@ -66,6 +66,22 @@ async function browserRegression() {
   let context, page;
   const requests = [], errors = [], sources = [], pendingSources = [];
   const report = {scope:'real-server-auth-settings', passed:false};
+  const control = async action => {
+    const response = await fetch(observer + '/settings/' + action, {method:'POST'});
+    assert.equal(response.status, 200);
+    const state = await response.json();
+    assert.equal(state.action, action); assert.deepEqual(state.failures, []);
+  };
+  const withLoadReadiness = async body => {
+    await control('begin');
+    let failed = false;
+    try { await body(); }
+    catch(error) { failed = true; throw error; }
+    finally {
+      try { await control('end'); }
+      catch(error) { if(!failed) throw error; }
+    }
+  };
   try {
     context = await browser.newContext();
     page = await context.newPage();
@@ -100,9 +116,11 @@ async function browserRegression() {
     });
     let faults = 0;
     await context.route('**/auth/me', route => !faults++ ? route.abort('failed') : route.continue());
-    await page.goto(origin + '/dns_frontend.html#settings-ai');
-    // Finish the previous document's hash-triggered read before the new lifetime.
-    await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
+    await withLoadReadiness(async () => {
+      await page.goto(origin + '/dns_frontend.html#settings-ai');
+      // Finish the previous document's hash-triggered read before the new lifetime.
+      await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
+    });
     requests.length = 0;
     await page.reload(); // Same hash alone does not create a new auth lifetime.
     await expect(page.locator('#current-user')).toContainText('fixture (admin)', {timeout:12000});
@@ -118,15 +136,17 @@ async function browserRegression() {
     await expect(page.locator('#saveAISettings')).toBeDisabled();
     assert.equal(requests.filter(r => r.path === '/ai/settings').length, 0, 'recovery cannot auto-load or save');
     await expect(page.locator('#security-nav')).toHaveCount(1);
-    const receipt = page.waitForResponse(r => new URL(r.url()).pathname === '/ai/settings');
-    await page.locator('#loadAISettings').click();
-    const response = await receipt;
-    assert.equal(response.status(), 200);
-    const wire = await response.json();
-    assert.equal(wire.revision, 0);
-    await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
-    await expect(page.locator('#aiSettingsFields')).toHaveJSProperty('disabled', false);
-    await expect(page.locator('#saveAISettings')).toBeEnabled();
+    await withLoadReadiness(async () => {
+      const receipt = page.waitForResponse(r => new URL(r.url()).pathname === '/ai/settings');
+      await page.locator('#loadAISettings').click();
+      const response = await receipt;
+      assert.equal(response.status(), 200);
+      const wire = await response.json();
+      assert.equal(wire.revision, 0);
+      await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
+      await expect(page.locator('#aiSettingsFields')).toHaveJSProperty('disabled', false);
+      await expect(page.locator('#saveAISettings')).toBeEnabled();
+    });
     assert.equal(requests.filter(r => r.path === '/ai/settings' && r.method === 'GET').length, 1);
     assert(!requests.some(r => r.path === '/ai/settings' && r.method === 'POST'));
     assert(!requests.some(r => r.path.startsWith('/ai/jobs')));

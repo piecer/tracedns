@@ -28,7 +28,8 @@ _HTTP_CODES = frozenset(ERROR_STATUS) | frozenset(('config_revision_conflict', '
 _LIMIT = 16
 _MAX_COUNT = 1000000000
 _NATIVE_CODES = {}
-for _cls in (native.RedactionBudget, native.Builder, native.Encoding, native.Projector):
+# Encoding and Projector inherit their refusing slice from _Operation.
+for _cls in (native.RedactionBudget, native.Builder, native._Operation, native.Encoding, native.Projector):
     for _name, _method in vars(_cls).items():
         if inspect.isfunction(_method):
             _NATIVE_CODES[inspect.unwrap(_method).__code__] = _cls.__name__ + '.' + _name
@@ -334,6 +335,12 @@ def settings_source_manifest():
         'tests/test_ai_settings_round2_lifecycle.py', 'tests/test_ai_settings_failure_recovery.py',
         'tests/test_local_ai_live_settings.py', 'tests/test_local_ai_service.py',
         'tests/ai_settings_readiness.py', 'tests/test_ai_settings_readiness.py',
+        'tests/test_ai_settings_load_readiness.py', 'tests/test_ai_settings_readiness_requests.py',
+        'tests/ai_settings_auth_recovery_browser.js', 'tests/test_ai_settings_auth_recovery.py',
+        'tests/test_ai_settings_auth_recovery_readiness.py', 'tests/ai_settings_ui_fixture.py',
+        'tests/test_ai_settings_body_retirement.py',
+        'tests/ai_settings_load_refusal.py', 'tests/test_ai_settings_load_refusal.py',
+        'tests/ai_settings_load_refusal_browser.js', 'tests/test_ai_settings_load_refusal_browser.py',
         'tests/ai_settings_privacy_refusal_browser.js',
         'tests/local_ai_publication_diagnostics.py', 'tests/test_local_ai_publication_diagnostics.py',
         'tests/test_ai_settings_failure_boundaries.py', 'tests/local_ai_app_fixture.py',

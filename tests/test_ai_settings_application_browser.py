@@ -102,12 +102,25 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
             assert receipt['page_errors'] == []
             assert not observer_failures
             assert receipt['settings_schedule'] == ('controlled-success-precondition' if controlled else 'native-unarranged')
+            assert receipt['settings_gets'] == 3
+            assert receipt['read_scopes'] == (3 if controlled else 0)
             assert receipt['settings_posts'] == (3 if scenario == 'reconfigure' else
                                                  2 if scenario in ('auth-error', 'request-error', 'rate-error', 'uncertain') else 1)
             if readiness is not None:
                 state = readiness.snapshot()
-                assert state['begun'] == state['resumed'] == receipt['settings_posts']
+                assert state['begun'] == state['resumed'] == receipt['read_scopes'] + receipt['settings_posts']
                 assert state['bindings_unchanged'] and not state['model_parked'] and not state['failures']
+                expected = [(1, 'load'), (2, 'save_commit'), (2, 'save_response'),
+                            (3, 'load'), (4, 'load')]
+                for scope in range(5, 4 + receipt['settings_posts']):
+                    expected.extend([(scope, 'save_commit'), (scope, 'save_response')])
+                assert state['request_count'] == len(expected)
+                assert state['requests'] == [
+                    {'scope': scope, 'operation': operation,
+                     'model_parked': True, 'bindings_unchanged': True}
+                    for scope, operation in expected
+                ]
+                (tmp_path / 'readiness.json').write_text(json.dumps(state, indent=2))
             assert requests and requests[0]['headers']['Authorization'] == 'Bearer ' + KEY
             assert all(KEY not in row['body'].decode() for row in requests)
             if scenario == 'reconfigure':
@@ -197,6 +210,7 @@ def test_actual_ai_settings_privacy_refusal_browser(app, tmp_path, scenario):
             assert not failures
             receipt = json.loads((tmp_path / 'refusal.json').read_text())
             assert receipt == {'scope': 'native-strict-refusal-controlled-clock-pause', 'phase': scenario,
+                               'settings_gets': 1, 'read_scopes': 1,
                                'settings_posts': 1, 'page_errors': [], 'context_closed': True, 'browser_closed': True}
             assert app.config['config_revision'] == 1
             persisted = json.loads(Path(app.core.service.config_path).read_text())
@@ -204,7 +218,16 @@ def test_actual_ai_settings_privacy_refusal_browser(app, tmp_path, scenario):
             assert app.handler.local_ai is app.core.service.local_ai
             assert not requests and not app.native_requests and not app.handler.local_ai._jobs
             refusal.assert_refused()
-            assert readiness.snapshot()['begun'] == readiness.snapshot()['resumed'] == 1
+            state = readiness.snapshot()
+            assert state['begun'] == state['resumed'] == receipt['read_scopes'] + receipt['settings_posts']
+            assert state['bindings_unchanged'] and not state['model_parked'] and not state['failures']
+            assert state['request_count'] == 3
+            assert state['requests'] == [
+                {'scope': scope, 'operation': operation,
+                 'model_parked': True, 'bindings_unchanged': True}
+                for scope, operation in ((1, 'load'), (2, 'save_commit'), (2, 'save_response'))
+            ]
+            (tmp_path / 'readiness.json').write_text(json.dumps(state, indent=2))
             (tmp_path / 'refusal-server.json').write_text(json.dumps(refusal.record, indent=2))
         finally:
             try:

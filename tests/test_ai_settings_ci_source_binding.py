@@ -25,6 +25,17 @@ def test_settings_evidence_binds_ci_readiness_and_publication_helpers():
         'tests/local_ai_initial_admission_refusal.py',
         'tests/test_local_ai_initial_admission_refusal.py',
         'tests/test_local_ai_initial_admission_refusal_browser.py',
+        'tests/test_ai_settings_load_readiness.py',
+        'tests/test_ai_settings_readiness_requests.py',
+        'tests/ai_settings_auth_recovery_browser.js',
+        'tests/test_ai_settings_auth_recovery.py',
+        'tests/test_ai_settings_auth_recovery_readiness.py',
+        'tests/ai_settings_ui_fixture.py',
+        'tests/test_ai_settings_body_retirement.py',
+        'tests/ai_settings_load_refusal.py',
+        'tests/ai_settings_load_refusal_browser.js',
+        'tests/test_ai_settings_load_refusal.py',
+        'tests/test_ai_settings_load_refusal_browser.py',
     }
     manifest = settings_source_manifest()
     assert required <= set(manifest), sorted(required - set(manifest))
