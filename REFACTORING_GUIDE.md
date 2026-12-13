@@ -26,11 +26,13 @@ TraceDNS는 초기에 단일 `dns_monitor.py` 중심으로 구현되었고, 현�
 - `http_api_handlers.py`: 기존 handler 메서드와 provider 주입 지점을 보존하는 조립/라우팅 계층입니다.
 - `tracedns/ip_list.py`: IP-list 입력 검증, 조회 예산, 결과 집계와 분석 힌트를 소유합니다. HTTP adapter는 제공자 함수를 사용 시점에 연결합니다.
 - `http_api/domain_precheck.py`: 대상 추가 전 입력 검증, provider 조회, decode 분석 및 응답 조립을 분리합니다. 서버나 AI 서비스를 새로 생성하지 않습니다.
+- `http_api/domain_analysis.py`: `/domain-analysis`의 도메인별 IP 목록과 AS 요약을 조립합니다. 스냅샷과 조회 함수는 HTTP 어댑터가 주입합니다.
 - `http_api/ip_projection.py`: 이미 확보한 current/history snapshot을 IP row로 바꾸는 순수 계산입니다. snapshot 획득·lock·cache publication은 기존 HTTP 어댑터가 소유합니다.
 - `http_api/basic_handlers.py`: `/config`, `/results`, `/decoders` 같은 기본 조회 핸들러를 분리했습니다.
 - `http_api/settings_handlers.py`: `/settings` 읽기/저장을 담당합니다.
 - `http_api/relationship_handlers.py`: Botnet IP relationship 분석 API를 담당합니다.
 - `http_api/relationship_topology.py`: 후보 생성·작업량 제한, 연결 성분, 표시용 순위와 이웃 상한을 담당합니다.
+- `tracedns/relationship_presentation.py`: 기존 분석 결과에서 클러스터 설명과 표시용 그래프를 생성합니다. 점수를 다시 계산하거나 외부에 조회하지 않습니다.
 - `http_api/relationship_scoring.py`: 순수 점수·gate·evidence assessment를 소유합니다. AI facts/evidence도 이 leaf에서 직접 가져오며 HTTP/job/VT 모듈을 우회합니다.
 - `http_api/decoder_crud.py`: custom decoder 조회·preview·수정 API를 담당합니다.
 - `http_api/context.py`, `http_api/utils.py`: 핸들러 공용 context와 JSON 응답 유틸리티입니다.
@@ -47,6 +49,7 @@ TraceDNS는 초기에 단일 `dns_monitor.py` 중심으로 구현되었고, 현�
 
 - `dns_frontend.html`, `dns_frontend.css`, `dns_frontend.js`: 웹 UI입니다.
 - `static/history_view.js`: 선택 대상, 요청 취소, 최근 이력의 누락 경고와 지연 렌더링을 소유합니다.
+- `static/domain_verify_view.js`: 검증 요약과 근거 표의 페이지 이동을 담당합니다. 요청 취소와 결과 보관은 `dns_frontend.js`에 남습니다.
 - `delivery_health.js`, `ai_settings.js`: 독립적인 health/AI settings lifecycle을 소유하는 factory입니다. HTML에서 main 전에 정의를 읽고, main의 기존 초기화 위치에서 명시적으로 설치합니다.
 - `dns_frontend.js`에는 공통 화면 상태와 아직 분리하지 않은 Settings/relationship 기능이 남아 있습니다. 전체 화면을 옮기기 전에 draft/revision·auth invalidation·request owner 경계를 먼저 고정합니다.
 - Botnet Graph/Map 렌더링은 브라우저 안정성을 위해 표시 개수 cap과 렌더 캐시를 사용합니다. 서버 API 응답 스키마는 그대로 유지하고, UI에서만 표시량을 제한합니다.
@@ -83,7 +86,7 @@ python3 -m pytest -q tests
 
 `quality` 응답은 전체 완전성(`analysis_complete`)과 후보 분석/VT enrichment 완전성(`candidate_analysis_complete`, `enrichment_complete`), 후보/bucket/pair heap 제한, VT eligible/attempted/report coverage와 `warning_codes`를 제공합니다. 기본 VT 정책은 global-unicast IP만 외부 조회 대상으로 삼고, 각 `ip_features` 항목의 `scope`, `vt_eligible`, `vt_source`, `country_source`로 enrichment 출처를 설명합니다. 비동기 job은 아직 취소 가능한 executor future일 때만 `cancelled: true`를 반환하며, 이미 실행 중인 작업은 HTTP 409와 `reason: already_running`을 반환합니다. 완료 결과 보존은 `TRACEDNS_IP_REL_JOB_MAX_TERMINAL` 개수와 `TRACEDNS_IP_REL_JOB_MAX_RESULT_BYTES` 총 byte 상한으로 제한됩니다.
 
-핵심 relationship handler와 추출된 scoring·topology 모듈를 함께 측정하는 branch coverage gate는 전체 `tests` suite를 실행하고 80% 미만이면 실패합니다. 파일 이동으로 측정 대상이 빠지지 않게 하며, coverage data 파일은 성공과 실패 모두 자동 정리됩니다.
+`make botnet-coverage`는 전체 `tests`를 한 번 실행하고 관계 분석(handler·scoring·topology·presentation)과 이력·인증을 두 그룹으로 나눠 분기를 포함한 커버리지를 측정합니다. 어느 한 그룹이라도 80% 미만이면 실패합니다. 측정용 임시 파일은 성공과 실패 모두 자동 정리됩니다.
 
 ```bash
 make botnet-coverage

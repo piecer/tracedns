@@ -44,6 +44,7 @@ function environment(transport){
   vm.runInContext(fs.readFileSync('auth_frontend.js','utf8'),context);
   vm.runInContext(fs.readFileSync('delivery_health.js','utf8'),context);
   vm.runInContext(fs.readFileSync('static/history_view.js','utf8'),context);
+  vm.runInContext(fs.readFileSync('static/domain_verify_view.js','utf8'),context);
   vm.runInContext(fs.readFileSync('ai_settings.js','utf8'),context);
   return {context,timers,elements,node,listeners,redirects, async tick(ms){
     now+=ms;
@@ -51,6 +52,38 @@ function environment(transport){
     await drain();
   }};
 }
+
+test('main creates one Verify view and delegates to its live browser renderers', async()=>{
+  const env=environment(async()=>response(identity));
+  const {context,node}=env;
+  await context.TraceAuth.ready;
+  const factory=context.TraceDomainVerifyView, create=factory.create;
+  const views=[];
+  factory.create=options=>{
+    const view=create(options);
+    views.push(view);
+    return view;
+  };
+  vm.runInContext(fs.readFileSync('dns_frontend.js','utf8'),context);
+  assert.equal(views.length,1);
+  for(const name of ['renderDomainVerifySummary','renderDomainVerifyEvidence','domainVerifyPage',
+      'toVerifyStatusClass','renderDomainVerifyServerTable','renderDomainVerifyIpTable','renderDomainVerifyDecoderTable']){
+    assert.equal(typeof context[name],'function',name);
+    assert.equal(context[name],views[0][name],name);
+  }
+  const calls=[];
+  context.domainVerifyPage=(result,field,panel,render)=>{
+    calls.push([field,panel,render===context.renderDomainVerifyServerTable]);
+    return [{server:'fixture',status:'ok',managed_ips:['192.0.2.10']}];
+  };
+  context.toVerifyStatusClass=()=> 'late-status';
+  context.formatListPreview=(values,limit)=>`${limit}: ${values.join()}`;
+  context.renderCellWithClickableIps=(cell,values,preview,limit)=>calls.push([preview,limit]);
+  context.renderDomainVerifyServerTable({});
+  assert.deepEqual(calls,[['by_server','verifyServers',true],['4: 192.0.2.10',6]]);
+  const row=node('#domainVerifyServerTable tbody').children[0];
+  assert.equal(row.children[2].children[0].className,'verify-status-badge late-status');
+});
 
 test('transient auth failure recovers single-flight on future reads', async()=>{
   let authCalls=0, reads=0;

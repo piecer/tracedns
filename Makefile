@@ -77,7 +77,7 @@ security-regression:
 
 # One instrumented pass, two separate floors: neither group can mask a
 # regression in the other. Keep the original target for CI and local callers.
-COVERAGE_SOURCES := http_api.relationship_handlers,http_api.relationship_scoring,http_api.relationship_topology,history_manager,monitor.ip_history,security.store,security.http
+COVERAGE_SOURCES := http_api.relationship_handlers,http_api.relationship_scoring,http_api.relationship_topology,tracedns.relationship_presentation,history_manager,monitor.ip_history,security.store,security.http
 .PHONY: botnet-coverage-pr
 botnet-coverage: COVERAGE_TESTS := tests
 botnet-coverage-pr: COVERAGE_TESTS := tests $(EXCLUDE_BROWSER)
@@ -87,7 +87,7 @@ botnet-coverage botnet-coverage-pr:
 	export COVERAGE_FILE; \
 	trap '$(PYTHON) -c '"'"'import os; p = os.environ.get("COVERAGE_FILE"); p and os.path.exists(p) and os.unlink(p)'"'"'' EXIT; \
 	$(PYTHON) -m coverage run --branch --source=$(COVERAGE_SOURCES) -m pytest -q $(COVERAGE_TESTS); \
-	$(PYTHON) -m coverage report --fail-under=80 http_api/relationship_handlers.py http_api/relationship_scoring.py http_api/relationship_topology.py; \
+	$(PYTHON) -m coverage report --fail-under=80 http_api/relationship_handlers.py http_api/relationship_scoring.py http_api/relationship_topology.py tracedns/relationship_presentation.py; \
 	$(PYTHON) -m coverage report --fail-under=80 history_manager.py monitor/ip_history.py security/store.py security/http.py
 
 run:

@@ -16,6 +16,7 @@ app = auth_app
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'check_maintainability.py'
+FEATURE_ASSETS = ('delivery_health.js', 'ai_settings.js', 'static/history_view.js', 'static/domain_verify_view.js')
 
 
 def checker():
@@ -93,10 +94,32 @@ def test_script_dependencies_are_unique_and_precede_main(tmp_path):
         return checker().check_script_order(tmp_path / 'page.html', ['health.js', 'settings.js'], 'main.js')
 
     assert check('<script src="health.js"></script><script src="settings.js"></script><script src="main.js"></script>') == []
+    for kind in ('application/javascript', 'TEXT/JAVASCRIPT', ' text/javascript ', '', 'text/ecmascript'):
+        assert check(''.join(f'<script type="{kind}" src="{name}"></script>'
+                             for name in ('health.js', 'settings.js', 'main.js'))) == [], kind
+    for kind in (' ', 'data/javascript', 'text/javascript; charset=utf-8'):
+        assert check(f'<script type="{kind}" src="health.js"></script>'
+                     '<script src="settings.js"></script><script src="main.js"></script>'), kind
+    assert check('<script language="other" src="health.js"></script>'
+                 '<script src="settings.js"></script><script src="main.js"></script>')
+    assert check('<script type language="other" src="health.js"></script>'
+                 '<script language="JavaScript" src="settings.js"></script><script src="main.js"></script>') == []
     assert check('<script src="main.js"></script><script src="health.js"></script><script src="settings.js"></script>')
     assert check('<script src="health.js"></script><script src="main.js"></script>')
     assert check('<script src="health.js"></script><script src="health.js"></script><script src="settings.js"></script><script src="main.js"></script>')
     assert check('<script async src="health.js"></script><script src="settings.js"></script><script src="main.js"></script>')
+
+
+@pytest.mark.parametrize('attribute', ['nomodule', 'type="application/json"', 'type="module"', 'defer'])
+def test_script_guard_requires_executable_classic_scripts(tmp_path, attribute):
+    page = tmp_path / 'page.html'
+    for target in ('view.js', 'main.js'):
+        page.write_text(''.join(
+            f'<script src="{name}" {attribute if name == target else ""}></script>'
+            for name in ('view.js', 'main.js')
+        ))
+        errors = checker().check_script_order(page, ['view.js'], 'main.js')
+        assert any(target in error and 'synchronous classic' in error for error in errors)
 
 
 def test_cli_fails_on_incomplete_source_root(tmp_path):
@@ -155,19 +178,34 @@ def test_repository_satisfies_maintainability_contract():
     report = json.loads(result.stdout)
     assert report['violations'] == []
     measurements = report['measurements']
-    assert measurements['http_api_handlers.py']['lines'] <= 1250
+    assert measurements['http_api_handlers.py']['lines'] <= 1080
+    assert measurements['http_api_handlers.py']['functions']['attach_api_handlers'] <= 950
+    assert measurements['http_api_handlers.py']['functions']['_handle_domain_analysis'] <= 25
+    assert measurements['http_api/domain_analysis.py']['lines'] <= 220
+    assert max(measurements['http_api/domain_analysis.py']['functions'].values()) <= 55
     assert measurements['tracedns/ip_list.py']['lines'] <= 800
     assert measurements['http_api/relationship_handlers.py']['functions']['handle_ip_relationship_analysis'] <= 550
+    assert measurements['http_api/relationship_handlers.py']['lines'] <= 1730
+    assert measurements['tracedns/relationship_presentation.py']['lines'] <= 240
     assert measurements['http_api/relationship_topology.py']['lines'] <= 330
-    assert measurements['dns_frontend.js']['lines'] <= 7020
+    assert measurements['dns_frontend.js']['lines'] <= 6850
     assert measurements['static/history_view.js']['lines'] <= 150
+    assert measurements['static/domain_verify_view.js']['lines'] <= 340
+    assert checker().check_script_order(ROOT / 'dns_frontend.html', FEATURE_ASSETS, 'dns_frontend.js') == []
+
+
+@pytest.mark.parametrize('dependency', ['http_api_handlers', 'http_server', 'vt_lookup'])
+def test_domain_analysis_uses_injected_providers_not_facade_imports(tmp_path, dependency):
+    rule = checker().RULES['http_api/domain_analysis.py']
+    errors, _ = inspect(tmp_path, f'def lookup():\n    import {dependency}\n', rule)
+    assert any(f'forbidden dependency {dependency}' in error for error in errors)
 
 
 @pytest.mark.parametrize('role', ['admin', 'operator', 'viewer'])
 def test_feature_assets_have_exact_authenticated_get_permissions(role):
     from security.policy import allowed
 
-    for name in ('delivery_health.js', 'ai_settings.js', 'static/history_view.js'):
+    for name in FEATURE_ASSETS:
         assert allowed(role, 'GET', '/' + name)
         assert not allowed(None, 'GET', '/' + name)
         assert not allowed(role, 'POST', '/' + name)
@@ -190,9 +228,8 @@ def raw_get(client, path):
 @pytest.mark.parametrize('role', ['admin', 'operator', 'viewer'])
 def test_feature_assets_are_served_by_real_authenticated_handler(app, role):
     _, administrator, _ = app
-    assert raw_get(administrator, '/delivery_health.js')[0] == 401
-    assert raw_get(administrator, '/static/history_view.js')[0] == 401
-    assert raw_get(administrator, '/ai_settings.js')[0] == 401
+    for name in FEATURE_ASSETS:
+        assert raw_get(administrator, '/' + name)[0] == 401
     assert administrator.login()[0] == 200
     client = administrator
     if role != 'admin':
@@ -203,13 +240,14 @@ def test_feature_assets_are_served_by_real_authenticated_handler(app, role):
         })[0] == 201
         client = Client(administrator.port)
         assert client.login(username, password)[0] == 200
-        assert raw_get(client, '/delivery_health.js')[0] == 403
+        for name in FEATURE_ASSETS:
+            assert raw_get(client, '/' + name)[0] == 403
         replacement = 'rotated-fixture-asset-123'
         assert client.call('POST', '/auth/password', {
             'current_password': password, 'new_password': replacement,
         })[0] == 200
         assert client.login(username, replacement)[0] == 200
-    for name in ('delivery_health.js', 'ai_settings.js', 'static/history_view.js'):
+    for name in FEATURE_ASSETS:
         status, content_type, body = raw_get(client, '/' + name)
         assert status == 200
         assert content_type.split(';')[0] in ('application/javascript', 'text/javascript')

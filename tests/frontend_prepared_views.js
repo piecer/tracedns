@@ -19,12 +19,66 @@ async function environment(){
  await page.addScriptTag({content:fs.readFileSync('auth_frontend.js','utf8')});
  await page.addScriptTag({content:fs.readFileSync('delivery_health.js','utf8')});
  await page.addScriptTag({content:fs.readFileSync('static/history_view.js','utf8')});
+ await page.addScriptTag({content:fs.readFileSync('static/domain_verify_view.js','utf8')});
  await page.addScriptTag({content:fs.readFileSync('ai_settings.js','utf8')});
  await page.addScriptTag({content:fs.readFileSync('dns_frontend.js','utf8')});
  await page.evaluate(()=>TraceAuth.ready);
  return page;
 }
 async function refresh(page,fn,data=payload(),status=200){await page.evaluate(({fn,data,status})=>{window.__payload=data;window.__status=status;return window[fn]();},{fn,data,status});}
+test('Verify retains browser hooks, page position and the original response during enrichment',async()=>{
+ const page=await environment();
+ try{
+  const observed=await page.evaluate(async()=>{
+   const result={domain:'example.test',selected_type:'DHT',domain_obj:{name:'label'},
+    dht_observation:{seq:'9223372036854775807'},include_vt:true,
+    ip_rows:Array.from({length:9},(_,i)=>({ip:`192.0.2.${i+1}`,vt_status:'pending'})),
+    decoder_candidates:[{decoder_type:'A',name:'custom-A',vt_status:'partial',
+     vt_summary:{malicious_total:0,suspicious_total:2,top_asn:[[123,2]],top_country:[['KR',1]]}}]};
+   window.DOMAIN_VERIFY_LAST=result;
+   window.dhtEvidenceText=(info,observation)=>`${info.name}: ${observation.seq}`;
+   renderDomainVerifySummary(result);
+   const summary=document.getElementById('domainVerifySummary').textContent;
+   const calls=[];
+   const renderIps=window.renderDomainVerifyIpTable;
+   window.renderDomainVerifyIpTable=value=>{calls.push(value===result);renderIps(value);};
+   const ips=document.getElementById('verifyIps');
+   ips.open=true;
+   renderDomainVerifyEvidence(result);
+   ips.querySelector('.verify-pager button:last-child').click();
+   result.ip_rows[8].vt={malicious:0,suspicious:0};
+   renderDomainVerifyEvidence(result);
+   const row=ips.querySelector('tbody tr');
+   const range=ips.querySelector('[role=status]').textContent;
+   const badge=row.querySelector('.vt-badge').textContent;
+   const actions=[];
+   window.openQueryForValue=value=>actions.push(value);
+   row.cells[0].click();
+   const renders=calls.slice();
+   ips.open=false;
+   document.getElementById('verifyCandidates').open=true;
+   document.getElementById('verifyDomainType').value='AUTO';
+   renderDomainVerifyEvidence(result);
+   const candidate=document.querySelector('#domainVerifyDecoderTable tbody tr');
+   const partial=candidate.querySelector('.vt-badge.mid').textContent;
+   window.runDomainVerify=async()=>actions.push([document.getElementById('verifyDomainType').value,
+    document.getElementById('verifyADecode').value]);
+   await candidate.querySelector('button').onclick();
+   return {summary,renders,range,badge,partial,actions,requests:window.__requests.length,
+    groups:[candidate.cells[6].textContent,candidate.cells[7].textContent],
+    intact:window.DOMAIN_VERIFY_LAST===result && result.ip_rows.length===9};
+  });
+  assert.match(observed.summary,/label: 9223372036854775807/);
+  assert.deepEqual(observed.renders,[true,true,true]);
+  assert.equal(observed.range,'9–9 of 9');
+  assert.equal(observed.badge,'0/0');
+  assert.equal(observed.partial,'0/2 (partial)');
+  assert.deepEqual(observed.groups,['123(2)','KR(1)']);
+  assert.deepEqual(observed.actions,['192.0.2.9',['A','custom-A']]);
+  assert.equal(observed.requests,0);
+  assert.equal(observed.intact,true);
+ }finally{await page.close();}
+});
 test('all four pollers negotiate bounded prepared pages',async()=>{
  const page=await environment();
  try{for(const [fn] of views){await refresh(page,fn);}
