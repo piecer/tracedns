@@ -344,14 +344,14 @@ def test_real_store_sql_attempts_permissions_and_budgets_match_unobserved_contro
             snapshot = evidence.snapshot()
         assert snapshot['records'] == [] and snapshot['count'] == 0
         assert len(connections) == 1
+        assert connections[0][1] == {'uri': True, 'timeout': storage._AI_BUSY_SECONDS}
+        assert progress == [(True, 1000)]
+        mode = 'ro' if method in ('authorize_session', 'authenticate', 'llm_provider_state') else 'rw'
+        assert connections[0][0] == (real_store.path.as_uri() + '?mode=' + mode,)
         if operation == 'authenticate_touch':
-            assert connections[0][1] == {'timeout': 10}
-            assert progress == []
-        else:
-            assert connections[0][1] == {'uri': True, 'timeout': storage._AI_BUSY_SECONDS}
-            assert progress == [(True, 1000)]
-            mode = 'ro' if operation in ('authorize_session', 'authenticate', 'llm_provider_state') else 'rw'
-            assert connections[0][0] == (real_store.path.as_uri() + '?mode=' + mode,)
+            # The fixture's session is fresh. Even a requested touch must not
+            # acquire a writer until the renewal interval has elapsed.
+            assert result is not None and statements and all(sql.startswith('SELECT') for sql in statements)
         cohorts.append((result, list(connections), list(statements), list(progress)))
     assert cohorts[0] == cohorts[1]
     assert storage._AI_BUSY_SECONDS == 0.25 and storage._AI_SQL_SECONDS == 1.0

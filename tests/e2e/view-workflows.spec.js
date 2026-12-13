@@ -157,7 +157,7 @@ test('History pages at most 50 events, lazily exposes raw evidence and reaches e
     let reads = 0;
     await page.route('**/history?**', route => {
       reads++;
-      return route.fulfill({json:{history:{meta:{},events:Array.from({length:123},(_,i)=>({
+      return route.fulfill({json:{history:{meta:{events_discarded:27},events:Array.from({length:123},(_,i)=>({
         ts:i+1,server:'fixture',type:'TXT',old:{values:['old-'+i]},new:{values:['event-'+i]}
       }))}}});
     });
@@ -167,6 +167,7 @@ test('History pages at most 50 events, lazily exposes raw evidence and reaches e
     await expect(page.locator('.history-event')).toHaveCount(50);
     await expect(page.locator('.history-event pre')).toHaveCount(0);
     await expect(page.locator('#historyBox')).toContainText('Entire history response');
+    await expect(page.locator('#historyBox')).toContainText('27 older events');
     const seen = [];
     while(true){
       seen.push(...await page.locator('.history-event').evaluateAll(nodes=>nodes.map(n=>Number(n.dataset.index))));

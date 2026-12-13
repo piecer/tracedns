@@ -55,10 +55,14 @@ class RelationshipHttpLifecycleTests(unittest.TestCase):
 
     def test_late_prepared_http_request_cannot_recreate_pool_after_close(self):
         from http_server import make_handler, ThreadingHTTPServer
+        import secrets
+
+        session = secrets.token_urlsafe(32)
 
         class Store:
-            def authenticate(self, token):
-                return {'id': 'operator', 'role': 'operator'}
+            def authenticate(self, token, *, touch=True):
+                if token == session:
+                    return {'id': 'operator', 'role': 'operator'}
 
             def audit(self, *args, **kwargs):
                 pass
@@ -82,13 +86,14 @@ class RelationshipHttpLifecycleTests(unittest.TestCase):
         def call():
             try:
                 conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
-                conn.request('GET', '/auth/csrf')
+                cookie = {'Cookie': 'td_session=' + session}
+                conn.request('GET', '/auth/csrf', headers=cookie)
                 csrf = json.loads(conn.getresponse().read())['csrf_token']
                 conn.close()
                 conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
                 conn.request('POST', '/api/v1/ip-relationship-jobs',
                              body=json.dumps({'ips': ['192.0.2.1'], 'include_vt': False}),
-                             headers={'Origin': f'http://127.0.0.1:{server.server_port}',
+                             headers={**cookie, 'Origin': f'http://127.0.0.1:{server.server_port}',
                                       'X-CSRF-Token': csrf})
                 result = conn.getresponse()
                 response.update(status=result.status, body=json.loads(result.read()))

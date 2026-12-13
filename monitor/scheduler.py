@@ -101,7 +101,7 @@ class MonitorScheduler:
         finish_force(job, 'failure')
         return None
 
-    def stop(self):
+    def stop(self, *, config_deadline=None):
         # Publish before a possibly blocked source admission's config lock.
         self.store.raw['_monitor_stopped'] = True
         repo = self.store.state_repository
@@ -112,7 +112,13 @@ class MonitorScheduler:
         if owner is not None:
             owner.backlog = True
             owner.fence()
-        if not self.store.condition.acquire(blocking=lookup is None):
+        # Signal, pump and audit callbacks must not wait for a config writer.
+        # Only the joining shutdown owner may spend its remaining drain budget.
+        if config_deadline is None:
+            acquired = self.store.condition.acquire(blocking=lookup is None)
+        else:
+            acquired = self.store.condition.acquire(timeout=max(0, config_deadline - time.monotonic()))
+        if not acquired:
             # Queue remains with its original owner. A later stop retries audit
             # retirement; no dequeue, duplicate audit, or ledger close is implied.
             return False

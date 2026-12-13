@@ -29,9 +29,10 @@ def _main_child(mode, scratch):
     real_next = MonitorScheduler.next_scan
     previous = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
 
-    def observed_stop(scheduler):
-        result = real_stop(scheduler)
+    def observed_stop(scheduler, *, config_deadline=None):
+        result = real_stop(scheduler, config_deadline=config_deadline)
         if threading.current_thread() is captured['config']['_signal_stop']._thread:
+            assert config_deadline is None
             results.append(result)
             print(f'COORDINATOR_STOP_RETURNED={result}', flush=True)
             stop_returned.set()

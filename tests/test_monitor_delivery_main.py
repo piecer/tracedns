@@ -73,3 +73,61 @@ def test_main_owns_delivery_startup_health_and_cleanup(tmp_path, monkeypatch, fa
     assert owner.stopping
     assert owner.store._closed
     assert owner.worker._thread is None or not owner.worker._thread.is_alive()
+
+
+@pytest.mark.parametrize('queued', [False, True])
+def test_shutdown_can_retire_after_transient_config_reader(tmp_path, monkeypatch, queued):
+    """Before the first audit thread exists, only the shutdown owner can drain."""
+    from monitor.scheduler import MonitorScheduler
+    from test_lookup_force import enqueue
+    from test_lookup_liveness import owned_app
+
+    app = owned_app(tmp_path)
+    scheduler = MonitorScheduler(app.cfg)
+    app.lookup.scheduler = scheduler
+    job = enqueue(app, ['test.example']) if queued else None
+    drain = threading.Event()
+    held = threading.Event()
+    acquire = app.cfg.condition.acquire
+
+    def reader():
+        with app.cfg.lock:
+            held.set()
+            drain.wait(5)
+
+    def during_drain(*args, **kwargs):
+        # Release before a timed wait, after an immediate miss. Neither path
+        # supplies a rescue notification or calls stop on the caller's behalf.
+        if kwargs.get('blocking') is False:
+            result = acquire(*args, **kwargs)
+            drain.set()
+            return result
+        drain.set()
+        return acquire(*args, **kwargs)
+
+    thread = threading.Thread(target=reader)
+    thread.start()
+    try:
+        assert held.wait(1)
+        assert scheduler.stop() is False
+        assert app.lookup.stopping and app.lookup.audit.thread is None
+        assert not app.lookup.stop(join_seconds=0)['stopped']
+        assert not app.delivery.store._closed
+        if job is not None:
+            assert app.cfg.raw['_force_resolve_queue'] == [job]
+            job['_security_store'].audit.assert_not_called()
+        monkeypatch.setattr(app.cfg.condition, 'acquire', during_drain)
+        status = app.lookup.stop(join_seconds=2)
+        assert drain.is_set()
+        assert status['stopped'], status
+        assert app.delivery.stop(producers_stopped=status['stopped'])['closed']
+        if job is not None:
+            assert job['_terminal_outcome'] == 'failure'
+            job['_security_store'].audit.assert_called_once()
+    finally:
+        drain.set()
+        thread.join(2)
+        if not app.delivery.store._closed:
+            scheduler.stop()
+            app.lookup.stop()
+            app.delivery.stop()

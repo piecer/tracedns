@@ -5,8 +5,10 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from local_ai.provider_outcomes import HTTP_REJECTION_CODES
 
@@ -15,6 +17,26 @@ from local_ai.provider_outcomes import HTTP_REJECTION_CODES
 # These do not promise a hard deadline for filesystem syscalls or fsync.
 _AI_BUSY_SECONDS = 0.25
 _AI_SQL_SECONDS = 1.0
+
+_LOGIN_WINDOW_SECONDS = 900
+_LOGIN_ATTEMPT_LIMIT = 10_000
+_LOGIN_IP_LIMIT = 10
+_LOGIN_PAIR_LIMIT = 5
+_LOGIN_DELAYS = (0, 0, 0.05, 0.1, 0.2, 0.4, 0.5)
+# Bound admission (including sleepers) across stores. The separate Argon2
+# semaphore also covers account creation, reset and password changes.
+_LOGIN_SLOTS = threading.BoundedSemaphore(2)
+
+_DENIAL_WINDOW_SECONDS = 60
+_DENIAL_PER_SOURCE = 3
+_DENIAL_PER_ACTION = 8
+
+
+@dataclass(frozen=True)
+class _LoginReservation:
+    id: int
+    started: float
+    delay: float
 
 
 class SecurityError(Exception):
@@ -31,6 +53,8 @@ class SecurityStore:
         self.idle_seconds = idle_seconds
         self.absolute_seconds = absolute_seconds
         self.retention_days = retention_days
+        self._denial_lock = threading.Lock()
+        self._denials = {'access.denied': [], 'auth.login': [], 'auth.login_limited': []}
         if not self.path.exists():
             if not create:
                 raise SecurityError('Security database is not initialized', 503)
@@ -71,6 +95,20 @@ class SecurityStore:
             except sqlite3.DatabaseError as exc:
                 raise SecurityError('Invalid security schema', 503) from exc
 
+    def open_wal_anchor(self):
+        """Keep last-close checkpointing out of short HTTP transactions.
+
+        The listening server only closes this connection (possibly from its
+        shutdown thread). No request uses it and no read transaction stays open.
+        """
+        db = sqlite3.connect(self.path.as_uri() + '?mode=rw', uri=True, check_same_thread=False)
+        try:
+            db.execute('SELECT version FROM schema_version').fetchall()
+            return db
+        except BaseException:
+            db.close()
+            raise
+
     @contextmanager
     def _db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -89,7 +127,7 @@ class SecurityStore:
 
     @contextmanager
     def _read_db(self):
-        """AI reads never acquire a writer lock or reconfigure the journal."""
+        """Session and AI reads never take a writer or reconfigure the journal."""
         db = sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, timeout=_AI_BUSY_SECONDS)
         db.row_factory = sqlite3.Row
         try:
@@ -300,10 +338,12 @@ class SecurityStore:
                 all(ch in '0123456789abcdef' for ch in resend_id)):
             clean['resend_id'] = resend_id
         event_id = secrets.token_hex(16)
-        db.execute('INSERT INTO audit_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                   (event_id, self.clock(), actor.get('id'), actor.get('username'),
-                    actor.get('role'), action, str(target), outcome, request_id,
-                    source_ip, json.dumps(clean), status, job_id))
+        inserted = db.execute('INSERT INTO audit_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                              (event_id, self.clock(), actor.get('id'), actor.get('username'),
+                               actor.get('role'), action, str(target), outcome, request_id,
+                               source_ip, json.dumps(clean), status, job_id))
+        if inserted.rowcount != 1:
+            raise sqlite3.DatabaseError('Audit event not recorded')
         return event_id
 
     def get_user(self, user_id):
@@ -353,61 +393,120 @@ class SecurityStore:
             return ''
         return hashlib.sha256(token.encode()).hexdigest()
 
+    def _reserve_login(self, username, source_ip):
+        # Pending work counts as a failure until the session and audit commit.
+        with self._db() as db:
+            now = self.clock()
+            db.execute('DELETE FROM login_attempts WHERE timestamp<=?', (now - _LOGIN_WINDOW_SECONDS,))
+            ip_count, pair_count = db.execute(
+                'SELECT COUNT(*),COUNT(CASE WHEN username=? THEN 1 END) FROM login_attempts WHERE source_ip IS ?',
+                (username, source_ip)).fetchone()
+            user = db.execute('SELECT * FROM users WHERE username=?', (username,)).fetchone()
+            if ip_count >= _LOGIN_IP_LIMIT:
+                return user, None
+            if db.execute('SELECT COUNT(*) FROM login_attempts').fetchone()[0] >= _LOGIN_ATTEMPT_LIMIT:
+                return user, None
+            # Even pair-limited requests consume the shared source budget, but
+            # must not extend a pair's lockout or penalize that name elsewhere.
+            limited = pair_count >= _LOGIN_PAIR_LIMIT
+            inserted = db.execute('INSERT INTO login_attempts(timestamp,username,source_ip) VALUES(?,?,?)',
+                                  (now, '' if limited else username, source_ip))
+            attempt = inserted.lastrowid
+            if inserted.rowcount != 1 or attempt is None:
+                raise sqlite3.DatabaseError('Login reservation not recorded')
+            if limited:
+                return user, None
+            # Include pending attempts from all IPs, but never ban a name.
+            count = db.execute('SELECT COUNT(*) FROM login_attempts WHERE username=?', (username,)).fetchone()[0]
+            delay = _LOGIN_DELAYS[min(count - 1, len(_LOGIN_DELAYS) - 1)]
+            return user, _LoginReservation(attempt, now, delay)
+
+    def _verify_login(self, username, password, source_ip):
+        if not _LOGIN_SLOTS.acquire(blocking=False):
+            return None, None, False
+        try:
+            user, reservation = self._reserve_login(username, source_ip)
+            if reservation is None:
+                return user, None, False
+            if reservation.delay:
+                time.sleep(reservation.delay)
+            from .passwords import verify_password
+            valid = verify_password(user['password_hash'] if user else None, password)
+            return user, reservation, valid
+        finally:
+            _LOGIN_SLOTS.release()
+
     def login(self, username, password, source_ip, request_id=''):
-        from .passwords import verify_password
         try:
             username = self._username(username)
         except SecurityError:
             username = '<invalid>'
-        now = self.clock()
-        token = None
+        user, reservation, valid = self._verify_login(username, password, source_ip)
+        principal = self._safe(user)
+        if reservation is None:
+            self._public_denial(principal, 'auth.login_limited', 'failure', request_id, source_ip, 429)
+            raise SecurityError('Invalid credentials', 429)
+
+        if valid and user and user['active'] == 1:
+            token = self._commit_login(user, reservation, source_ip, request_id)
+            if token:
+                return token, principal
+        self._public_denial(principal, 'auth.login', 'failure', request_id, source_ip, 401)
+        raise SecurityError('Invalid credentials', 401)
+
+    def _commit_login(self, user, reservation, source_ip, request_id):
         with self._db() as db:
-            db.execute('DELETE FROM login_attempts WHERE timestamp<=?', (now - 900,))
-            attempts = db.execute('SELECT COUNT(*) FROM login_attempts WHERE username=? OR source_ip=?',
-                                  (username, source_ip)).fetchone()[0]
-            user = db.execute('SELECT * FROM users WHERE username=?', (username,)).fetchone()
-            principal = self._safe(user)
-            if attempts >= 10:
-                status, action = 429, 'auth.login_limited'
-            elif verify_password(user['password_hash'] if user else None, password) and user['active']:
-                status, action = 200, 'auth.login'
-                token = secrets.token_urlsafe(32)
-                db.execute('DELETE FROM sessions WHERE expires<=? OR last_seen<=?',
-                           (now, now - self.idle_seconds))
-                db.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)',
-                           (secrets.token_hex(16), self._digest(token), user['id'],
-                            now, now, now + self.absolute_seconds))
-            else:
-                status, action = 401, 'auth.login'
-            if status != 200 and attempts < 10:
-                db.execute('INSERT INTO login_attempts(timestamp,username,source_ip) VALUES(?,?,?)',
-                           (now, username, source_ip))
-                db.execute('DELETE FROM login_attempts WHERE id NOT IN '
-                           '(SELECT id FROM login_attempts ORDER BY id DESC LIMIT 10000)')
-            self._audit(db, principal, action, outcome='success' if token else 'failure',
-                        request_id=request_id, source_ip=source_ip, status=status)
-        if token is None:
-            raise SecurityError('Invalid credentials', status)
-        return token, principal
+            # Compare the complete verified row, not just the login name or hash.
+            if db.execute('SELECT * FROM users WHERE id=?', (user['id'],)).fetchone() != user:
+                return None
+            # Expiry can retire a pending attempt. A recycled integer key
+            # alone is not proof that we still own it.
+            spent = db.execute('DELETE FROM login_attempts WHERE id=? AND timestamp=? AND username=? AND source_ip IS ?',
+                               (reservation.id, reservation.started, user['username'], source_ip))
+            if spent.rowcount != 1:
+                return None
+            now = self.clock()
+            token = secrets.token_urlsafe(32)
+            db.execute('DELETE FROM sessions WHERE expires<=? OR last_seen<=?',
+                       (now, now - self.idle_seconds))
+            inserted = db.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)',
+                                  (secrets.token_hex(16), self._digest(token), user['id'],
+                                   now, now, now + self.absolute_seconds))
+            if inserted.rowcount != 1:
+                raise sqlite3.DatabaseError('Session not recorded')
+            self._audit(db, self._safe(user), 'auth.login', request_id=request_id, source_ip=source_ip, status=200)
+            return token
+
+    def _session_state(self, db, digest):
+        row = db.execute('SELECT users.*, sessions.id AS session_id, last_seen, expires '
+                         'FROM sessions JOIN users ON users.id=sessions.user_id WHERE digest=?',
+                         (digest,)).fetchone()
+        now = self.clock()
+        if not row or not row['active'] or row['expires'] <= now or row['last_seen'] + self.idle_seconds <= now:
+            return row, now, None
+        principal = self._safe(row)
+        if principal is not None:
+            principal['session_id'] = row['session_id']
+        return row, now, principal
 
     def authenticate(self, token, *, touch=True):
-        now = self.clock()
-        with (self._db() if touch else self._read_db()) as db:
-            row = db.execute('SELECT users.*, sessions.id AS session_id, last_seen, expires '
-                             'FROM sessions JOIN users ON users.id=sessions.user_id WHERE digest=?',
-                             (self._digest(token),)).fetchone()
-            if not row:
+        digest = self._digest(token)
+        interval = min(60, self.idle_seconds / 2)
+        with self._read_db() as db:
+            row, now, principal = self._session_state(db, digest)
+        if not touch or not row or (principal and now < row['last_seen'] + interval):
+            return principal
+
+        # Do not promote a stale read transaction. A waiting writer must
+        # recheck the same session, current authority, expiry and touch age.
+        with self._db() as db:
+            current, now, principal = self._session_state(db, digest)
+            if not current or current['session_id'] != row['session_id'] or current['id'] != row['id']:
                 return None
-            if not touch:
-                now = self.clock()
-            if not row['active'] or row['expires'] <= now or row['last_seen'] + self.idle_seconds <= now:
-                if touch:
-                    db.execute('DELETE FROM sessions WHERE id=?', (row['session_id'],))
-                return None
-            if touch:
-                db.execute('UPDATE sessions SET last_seen=? WHERE id=?', (now, row['session_id']))
-            principal = self._safe(row)
-            principal['session_id'] = row['session_id']
+            if not principal:
+                db.execute('DELETE FROM sessions WHERE id=?', (current['session_id'],))
+            elif now >= current['last_seen'] + interval:
+                db.execute('UPDATE sessions SET last_seen=? WHERE id=?', (now, current['session_id']))
             return principal
 
     def authorize_session(self, session_id, user_id, allowed_roles):
@@ -479,11 +578,15 @@ class SecurityStore:
     def change_password(self, user_id, old_password, new_password, *, actor,
                         request_id='', source_ip=''):
         from .passwords import hash_password, verify_password
+        with self._read_db() as db:
+            self._actor(db, actor, user_id=user_id)
+            user = db.execute('SELECT * FROM users WHERE id=?', (user_id,)).fetchone()
+        if not user or user['active'] != 1 or not verify_password(user['password_hash'], old_password):
+            raise SecurityError('Invalid credentials', 401)
         encoded = hash_password(new_password)
         with self._db() as db:
             principal = self._actor(db, actor, user_id=user_id)
-            row = db.execute('SELECT * FROM users WHERE id=?', (user_id,)).fetchone()
-            if not row or not verify_password(row['password_hash'], old_password):
+            if db.execute('SELECT * FROM users WHERE id=?', (user_id,)).fetchone() != user:
                 raise SecurityError('Invalid credentials', 401)
             db.execute('UPDATE users SET password_hash=?,must_change_password=0 WHERE id=?',
                        (encoded, user_id))
@@ -492,8 +595,35 @@ class SecurityStore:
                         request_id=request_id, source_ip=source_ip)
             return self._safe(db.execute('SELECT * FROM users WHERE id=?', (user_id,)).fetchone())
 
+    def _public_denial(self, actor, action, outcome, request_id, source_ip, status, target='', details=None):
+        target = str(target)[:256]
+        request_id = str(request_id)[:128]
+        source_ip = str(source_ip)[:64]
+        # One server store, fixed action set, no attacker-keyed map. Reserve a
+        # sample before SQLite so a burst does not queue a writer per denial.
+        with self._denial_lock:
+            recent = self._denials[action]
+            now = self.clock()
+            recent[:] = [entry for entry in recent if entry[0] > now - _DENIAL_WINDOW_SECONDS]
+            if (len(recent) >= _DENIAL_PER_ACTION or
+                    sum(entry[1] == source_ip for entry in recent) >= _DENIAL_PER_SOURCE):
+                return None
+            ticket = (now, source_ip, object())
+            recent.append(ticket)
+        try:
+            with self._db() as db:
+                return self._audit(db, actor, action, target, outcome, request_id, source_ip, details, status)
+        except BaseException:
+            with self._denial_lock:
+                if ticket in recent:
+                    recent.remove(ticket)
+            raise
+
     def audit(self, actor, action, target='', outcome='success', request_id='', source_ip='',
               details=None, status=None, job_id=None):
+        """Return an event ID, or None for a sampled-out anonymous denial."""
+        if actor is None and action == 'access.denied' and outcome == 'denied' and job_id is None:
+            return self._public_denial(actor, action, outcome, request_id, source_ip, status, target, details)
         with self._db() as db:
             return self._audit(db, actor, action, target, outcome, request_id,
                                source_ip, details, status, job_id)

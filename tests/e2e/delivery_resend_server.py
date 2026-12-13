@@ -130,15 +130,29 @@ def main():
             super().__init__(key, transport=provider)
 
     server_type = dns_monitor.ThreadingHTTPServer
+    reconcile = dns_monitor.reconcile_scan
+    port = None
 
     class AnnouncedServer(server_type):
         def __init__(self, *args, **kwargs):
+            nonlocal port
             super().__init__(*args, **kwargs)
-            print(json.dumps({'port': self.server_address[1]}), flush=True)
+            port = self.server_address[1]
+
+    def reconcile_then_announce(store, snapshot, previous, current, tracker):
+        # A provider can publish lookup success before the full scan replaces
+        # bootstrap label order. Compare detector bytes only after that commit.
+        nonlocal port
+        result = reconcile(store, snapshot, previous, current, tracker)
+        if port is not None and result[0] and snapshot.force_req is None and current.complete:
+            print(json.dumps({'port': port}), flush=True)
+            port = None
+        return result
 
     sys.argv = ['dns_monitor.py', '--config', str(config), '--security-db', str(db),
                 '--http-host', '127.0.0.1', '--http-port', '0', '--insecure-http']
     with patch('monitor.delivery_runtime.DestinationRegistry', OfflineRegistry), \
+         patch.object(dns_monitor, 'reconcile_scan', reconcile_then_announce), \
          patch.object(dns_monitor, 'ThreadingHTTPServer', AnnouncedServer):
         try:
             dns_monitor.main()

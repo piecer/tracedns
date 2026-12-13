@@ -27,7 +27,7 @@ try:
 except ImportError:  # pragma: no cover - Windows fallback has no cross-process flock.
     fcntl = None
 
-CACHE_FILE = os.path.join(os.path.dirname(__file__), 'vt_cache.json')
+CACHE_FILE = os.environ.get('TRACEDNS_VT_CACHE_FILE') or os.path.join(os.path.dirname(__file__), 'vt_cache.json')
 _DEFAULT_CACHE_TTL_SECONDS = int(os.environ.get('VT_CACHE_TTL_SECONDS', str(60 * 60 * 24)))
 CACHE_TTL = _DEFAULT_CACHE_TTL_SECONDS  # default 24h
 API_KEY_ENV = 'VIRUSTOTAL_API_KEY'

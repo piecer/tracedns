@@ -203,7 +203,10 @@ Collapsed large evidence is not prebuilt as hidden rows. Replacement/collapse
 removes owned detail, and late Map assets cannot mount a hidden predecessor.
 Cached tables paginate without new provider calls. History still receives the
 legacy whole-response body: client pagination does not add server pagination or
-solve that transport limit.
+solve that transport limit. Each target retains the latest 1,000 changes. A
+positive `meta.events_discarded` is a lower bound on omitted events. With no
+counter and a full page set, older changes may be missing. The separate local
+IP aggregate is not a replay of raw events and is not queried by this view.
 
 ## Navigation, deep links and verification scope
 

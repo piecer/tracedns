@@ -177,4 +177,21 @@
     const response = await fetch(url, data === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     return response.json();
   };
+
+  // Report input directly, even on screens with no polling. Never queue a
+  // trailing ping or infer activity from a fetch, focus, or scripted scroll.
+  let lastActivity = -Infinity;
+  function reportActivity(event){
+    if (!event.isTrusted || document.hidden || !auth.user || auth.accessInvalidated || !csrf) return;
+    const now = performance.now();
+    if (now - lastActivity < 15000) return;
+    lastActivity = now;
+    auth.readJSON('/auth/me', {headers:{'X-TraceDNS-Activity':'1'}, cache:'no-store'})
+      .catch(() => {}); // The shared wrapper handles expiry; no automatic retries.
+  }
+  if (!loginPage) {
+    for (const type of ['pointerdown', 'keydown', 'click', 'wheel', 'touchstart']) {
+      document.addEventListener?.(type, reportActivity, {capture:true, passive:true});
+    }
+  }
 })();

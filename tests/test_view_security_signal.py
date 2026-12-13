@@ -94,13 +94,13 @@ def test_audit_failure_is_marked_before_mutation(signal_app, monkeypatch):
 def test_unexpected_security_failure_is_marked(signal_app, monkeypatch):
     attempted = []
 
-    def fail_authenticate(token):
-        attempted.append(True)
+    def fail_authenticate(token, *, touch):
+        attempted.append(touch)
         raise OSError('private storage detail\r\nX-Injected: never')
 
     monkeypatch.setattr(signal_app.store, 'authenticate', fail_authenticate)
     response = call(signal_app.client, 'GET', '/api/v1/config')
-    assert attempted == [True]
+    assert attempted == [False]
     assert_unavailable(response, security=True)
     assert 'private storage detail' not in str(response[2])
     assert response[2]['X-Injected'] is None
@@ -172,11 +172,11 @@ def test_marker_is_reset_on_reused_handler(signal_app, monkeypatch):
     authenticate = app.store.authenticate
     attempts = []
 
-    def fail_once(token):
-        attempts.append(True)
+    def fail_once(token, *, touch):
+        attempts.append(touch)
         if len(attempts) == 1:
             raise SecurityError('private storage detail', 503)
-        return authenticate(token)
+        return authenticate(token, touch=touch)
 
     monkeypatch.setattr(app.store, 'authenticate', fail_once)
     # Production closes each connection. Exercise request-local reset on the
@@ -211,6 +211,7 @@ def test_marker_is_reset_on_reused_handler(signal_app, monkeypatch):
         assert first[2]['X-Request-ID'] != second[2]['X-Request-ID']
         assert completed.wait(5)
         assert len(handled) == 2 and handled[0] is handled[1]
+        assert attempts == [False, False]
     finally:
         connection.close()
 

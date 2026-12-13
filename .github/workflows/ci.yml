@@ -30,6 +30,13 @@ jobs:
     name: unit (Python ${{ matrix.python }}, ${{ matrix.profile }})
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    # PRs keep both Python minors and both profiles in the full suite. The
+    # remaining combinations still resolve dependencies and replay security.
+    env:
+      FAST_ONLY: >-
+        ${{ github.event_name == 'pull_request' &&
+        ((matrix.python == '3.11' && matrix.profile == 'ens') ||
+        (matrix.python == '3.12' && matrix.profile == 'base')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -47,30 +54,37 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Install candidate and browser fixtures (network allowed)
+      - name: Install candidate (network allowed)
         run: |
           mkdir -p artifacts
           exec > >(tee artifacts/install.log) 2>&1
           python -m venv .venv
           .venv/bin/python -m pip install -r requirements-bootstrap.txt
-          python -m venv "$RUNNER_TEMP/ci-tools"
-          "$RUNNER_TEMP/ci-tools/bin/python" -m pip install -r requirements-bootstrap.txt
-          "$RUNNER_TEMP/ci-tools/bin/python" -m pip install -r requirements-ci.txt
           requirement=requirements.txt
           if [[ '${{ matrix.profile }}' == ens ]]; then requirement=requirements-ens.txt; fi
-          .venv/bin/python -m pip install -r "$requirement"
+          .venv/bin/python -m pip install -r "$requirement" -r requirements-dev.txt
           if [[ '${{ matrix.profile }}' == ens ]]; then
             .venv/bin/python -c 'from web3 import Web3; from pymisp import PyMISP'
           fi
           .venv/bin/python -m pip check
           .venv/bin/python -m pip freeze --all > artifacts/freeze.txt
           .venv/bin/python -VV
+          echo "PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
+      - name: Install browser fixtures (network allowed)
+        if: env.FAST_ONLY != 'true'
+        run: |
+          exec > >(tee artifacts/browser-install.log) 2>&1
           node --version
           npm --version
           npm ci
           npx playwright install --with-deps chromium
-          echo "PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
+      - name: Cross-profile fast tests (loopback only)
+        if: env.FAST_ONLY == 'true'
+        env:
+          PYTEST_ADDOPTS: -ra --junitxml=artifacts/fast.xml
+        run: bash scripts/ci/loopback_only.sh make test-fast 2>&1 | tee artifacts/fast.log
       - name: Canonical unit tests (loopback only)
+        if: env.FAST_ONLY != 'true'
         env:
           PYTEST_ADDOPTS: -ra --junitxml=artifacts/unit.xml
           UI_APP_EVIDENCE: artifacts/unit-local-ai-app
@@ -111,10 +125,7 @@ jobs:
           exec > >(tee artifacts/install.log) 2>&1
           python -m venv .venv
           .venv/bin/python -m pip install -r requirements-bootstrap.txt
-          python -m venv "$RUNNER_TEMP/ci-tools"
-          "$RUNNER_TEMP/ci-tools/bin/python" -m pip install -r requirements-bootstrap.txt
-          "$RUNNER_TEMP/ci-tools/bin/python" -m pip install -r requirements-ci.txt
-          .venv/bin/python -m pip install -r requirements-ens.txt
+          .venv/bin/python -m pip install -r requirements-ens.txt -r requirements-dev.txt
           .venv/bin/python -c 'from web3 import Web3; from pymisp import PyMISP'
           .venv/bin/python -m pip check
           .venv/bin/python -m pip freeze --all > artifacts/freeze.txt
@@ -185,7 +196,8 @@ jobs:
           exec > >(tee artifacts/install.log) 2>&1
           python -m venv .venv
           .venv/bin/python -m pip install -r requirements-bootstrap.txt
-          .venv/bin/python -m pip install -r requirements-ens.txt
+          # tests/e2e/dht_server.py imports a pytest fixture module.
+          .venv/bin/python -m pip install -r requirements-ens.txt -r requirements-dev.txt
           .venv/bin/python -m pip check
           .venv/bin/python -m pip freeze --all > artifacts/freeze.txt
           npm ci
@@ -223,7 +235,7 @@ jobs:
       - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
         with:
           python-version: ${{ matrix.python }}
-      - name: Install clean app and separate auditor (network allowed)
+      - name: Install tested candidate and separate auditor (network allowed)
         run: |
           mkdir -p artifacts
           exec > >(tee artifacts/install.log) 2>&1
@@ -234,7 +246,7 @@ jobs:
           "$RUNNER_TEMP/ci-tools/bin/python" -m pip install -r requirements-ci.txt
           requirement=requirements.txt
           if [[ '${{ matrix.profile }}' == ens ]]; then requirement=requirements-ens.txt; fi
-          .venv/bin/python -m pip install -r "$requirement"
+          .venv/bin/python -m pip install -r "$requirement" -r requirements-dev.txt
       - name: Strict complete audit (network allowed)
         run: bash scripts/ci/audit_environment.sh "$PWD/.venv/bin/python" "$RUNNER_TEMP/ci-tools/bin/pip-audit" "$PWD/artifacts/audit" 2>&1 | tee artifacts/audit.log
       - if: always()

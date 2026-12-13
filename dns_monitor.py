@@ -260,7 +260,11 @@ def main():
     ensure_history_dir(history_dir)
 
     # in-memory result & history
-    history = load_history_files(history_dir)  # { domain: {meta, events, current} }
+    try:
+        history = load_history_files(history_dir)
+    except OSError:
+        logger.error('History read or quarantine failed; monitor not started')
+        raise SystemExit(2) from None
     current_results = restore_current_results(history)
     from monitor.repository import MonitorStateRepository
     state_repository = MonitorStateRepository(current_results, history, history_dir,

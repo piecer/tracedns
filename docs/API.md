@@ -44,7 +44,13 @@ viewer는 저장된 정보만, operator는 대상 수정·강제 조회·분석�
 admin은 전체 설정·디코더·계정·전체 감사 작업을 수행한다. operator의 config 쓰기에는
 `domains`, `revision`만 허용된다. admin이 아닌 사용자는 다른 사람의 job을 조회/취소할 수 없다.
 단, 선택적 로컬 AI job은 admin을 포함해 원래 사용자와 로그인 세션이 모두 같아야 한다.
-AI status/polling은 세션 idle 수명을 늘리지 않는다.
+일반 GET(자동 갱신, AI 상태 조회, `/auth/me` 포함)은 유휴 시간을 갱신하지 않는다.
+브라우저가 사용자 입력에 응답해 보내는 `GET /auth/me`의 `X-TraceDNS-Activity: 1`과
+유효한 CSRF 토큰이 함께 있어야 활동 GET으로 처리한다. 쓰기 요청에도 유효한 CSRF가
+필요하다. 절대 만료는 연장되지 않는다. 세션이 만료되면 다시 로그인한다.
+
+`GET /healthz`는 버전 접두사 밖의 생존 확인 전용 경로다. 설정한 Host가 필요하며
+인증 정보 없이 `{"status":"ok"}`만 제공한다. 저장소·관측·전송 준비 상태를 보증하지 않는다.
 세션 만료·사용자 비활성화·권한 변경·감사 장애 차단은 기존 UI와 동일하다.
 감사 action/target은 호환성을 위해 `post:/config` 같은 기존 정규화 경로를 사용한다.
 PATCH도 이에 대응하는 POST로 기록된다. 응답 `X-Request-ID`로 요청을 추적한다.
@@ -280,7 +286,7 @@ HTTP 200은 상태 조회 성공일 뿐 알림 전달 성공이 아니다. `obse
 저장소 장애라도 유효한 캐시가 있으면 degraded 상태를 반환하며, 소유자가 없거나
 캐시 계약이 깨졌으면 503으로 응답한다. 내부 식별자·주소·IOC·예외 문구는 노출하지 않는다.
 현재 단계의 HTTP 경계 검증과 실제 outbox/bootstrap 연결 완료 여부는
-`ARCHITECTURE_HARDENING_PLAN.md` 및 `DELIVERY_CONTRACT.md`의 수락 상태를 구분해 확인한다.
+`archive/ARCHITECTURE_HARDENING_PLAN.md` 및 `DELIVERY_CONTRACT.md`의 수락 상태를 구분해 확인한다.
 
 ### Opt-in delivery progress
 
@@ -348,7 +354,8 @@ ENS의 name/text-key/node/resolver, SNS의 record key, DHT의 표시 라벨/publ
 ```
 
 위 예시는 실제 서버의 revision/list가 아니다. 그대로 전송하면 다른 항목을 삭제할 수 있다.
-목록에서 빠진 대상은 이력도 purge되므로 반드시 사용자 승인된 전체 목록으로 구성한다.
+목록에서 빠진 대상은 활성 이력 JSON도 삭제되므로 반드시 사용자 승인된 전체 목록으로 구성한다.
+장기 IP 집계와 격리된 원본은 유지된다. [보존과 복구](security/deployment.md#history)를 참고한다.
 409이면 다시 읽고 변경 의도를 병합한다. 무조건 재시도하는 last-write-wins 로직은 금지한다.
 Secret 응답은 빈 문자열 + configured 플래그다. 빈 쓰기는 기존 값을 보존하며,
 명시적 `clear_fields`만 비운다. 등록/변경 메타데이터는 서버가 관리한다.

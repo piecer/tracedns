@@ -13,6 +13,7 @@ from models import DomainSpec, coerce_domains, Snapshot
 
 from .collect import collect_snapshot
 from .diagnostics import diagnostic_reason, provider_label
+from .ip_history import record_sightings
 from .lifecycle import update_nxdomain_lifecycle
 from .removal_grace import IpRemovalGraceTracker
 from .repository import MonitorStateRepository, normalized_domain_specs
@@ -279,6 +280,11 @@ def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
     _persist_admitted(state_repository, target_lease, history, kwargs['history_dir'], version=version + 1,
                       operation=observation['source_operation_id'] if observation else None, eligible=eligible,
                       finished_dht=admission.get('dht_token'))
+    # Only the provider branch owns fresh answers. Lifecycle summaries, last-good
+    # snapshots, JSON retries and delivery replay must never increment counts.
+    if observation and not record_sightings(kwargs['history_dir'], name,
+                                            private_positive[name], observation['observed_at']):
+        runtime.note_history_failure()
     return entries
 
 
@@ -600,6 +606,9 @@ def _collect_domain_cycle(
                     try:
                         hist_obj['events'] = trim_history_events(events)
                         meta = hist_obj.setdefault('meta', {})
+                        dropped = len(events) - len(hist_obj['events'])
+                        if dropped:
+                            meta['events_discarded'] = meta.get('events_discarded', 0) + dropped
                         meta['last_changed'] = ts
                         meta.setdefault('first_seen', ev['old'].get('ts', ts) if isinstance(ev.get('old'), dict) else ts)
                         hist_obj.setdefault('current', {})[srv] = _snapshot_dict(snap)

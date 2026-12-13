@@ -1,6 +1,6 @@
 # Stage 3 — observation-first delivery contract
 
-**Adopted Stage-3 implementation contract; implementation acceptance remains pending.** Source authority: the 195-file accepted Stage-2 snapshot at `/home/piecer/.hermes/cache/scratch/tracedns-hardening-tnkc2rhx/stage2-accepted`. Policy authority: live `docs/ARCHITECTURE_HARDENING_PLAN.md:58–69`, particularly the explicitly approved paragraph at line 67. The earlier `stage3-contract-review.md` is historical; its refusal of observations and single-PREPARED finalization freeze are NOT carried forward.
+**Adopted Stage-3 implementation contract; implementation acceptance remains pending.** Source authority: the 195-file accepted Stage-2 snapshot at `/home/piecer/.hermes/cache/scratch/tracedns-hardening-tnkc2rhx/stage2-accepted`. Policy authority: live `docs/archive/ARCHITECTURE_HARDENING_PLAN.md:58–69`, particularly the explicitly approved paragraph at line 67. The earlier `stage3-contract-review.md` is historical; its refusal of observations and single-PREPARED finalization freeze are NOT carried forward.
 
 ## 1. Decision
 

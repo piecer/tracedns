@@ -4,8 +4,9 @@
 """
 import os
 import json
-import sys
+import math
 import logging
+import stat
 import tempfile
 from urllib.parse import quote, unquote
 
@@ -37,69 +38,145 @@ def ensure_history_dir(path):
         path (str): 생성할 디렉토리 경로
     """
     try:
-        os.makedirs(path, exist_ok=True)
+        os.makedirs(path, mode=0o700, exist_ok=True)
     except Exception as e:
         logger.warning('Cannot create history directory; reason=%s', diagnostic_reason(e))
 
 
+def _sync_directory(history_dir):
+    directory = os.open(history_dir, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def _quarantine(history_dir, filename):
+    # Reserve, never overwrite an earlier copy. Stay under NAME_MAX even for
+    # the longest escaped target names. Neither logs nor errors need the name.
+    prefix = filename if len(os.fsencode(filename)) <= 230 else 'history.json'
+    fd, backup = tempfile.mkstemp(dir=history_dir, prefix=prefix + '.corrupt-')
+    os.close(fd)
+    try:
+        os.replace(os.path.join(history_dir, filename), backup)
+    except OSError:
+        os.unlink(backup)
+        raise
+    _sync_directory(history_dir)
+    logger.error('Corrupt history preserved; quarantine_id=%s', backup.rsplit('.corrupt-', 1)[1])
+
+
+def _unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError('duplicate key')
+    return obj
+
+
+def _reject_constant(_value):
+    raise ValueError('invalid JSON constant')
+
+
+def _check_json_values(value):
+    # json.load accepts exponent overflow and escaped, unpaired surrogates.
+    # Neither can be safely round-tripped through our UTF-8 JSON writer.
+    if isinstance(value, str):
+        value.encode('utf-8')
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise ValueError('invalid JSON number')
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            key.encode('utf-8')
+            _check_json_values(child)
+    elif isinstance(value, list):
+        for child in value:
+            _check_json_values(child)
+
+
+def _check_timestamp(ts):
+    if type(ts) not in (int, float) or (type(ts) is float and not math.isfinite(ts)):
+        raise ValueError('invalid timestamp')
+
+
+def _check_snapshot(snapshot):
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get('type', ''), str):
+        raise ValueError('invalid history snapshot')
+    _check_timestamp(snapshot.get('ts', 0))
+    for key in ('values', 'decoded_ips', 'decoded_endpoints'):
+        values = snapshot.get(key, [])
+        if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
+            raise ValueError('invalid record list')
+
+
+def _decode_history(data):
+    _check_json_values(data)
+    if isinstance(data, dict):
+        if data.keys() - {'current', 'meta', 'events'}:
+            raise ValueError('unsupported history fields')
+        current = data.get('current', {})
+        meta = data.get('meta', {})
+        if not isinstance(meta, dict) or not isinstance(current, dict):
+            raise ValueError('invalid history state')
+        for field in ('first_seen', 'last_changed'):
+            if field in meta:
+                _check_timestamp(meta[field])
+        count = meta.get('events_discarded', 0)
+        if type(count) is not int or count < 0:
+            raise ValueError('invalid discard count')
+        for snapshot in current.values():
+            _check_snapshot(snapshot)
+        events = data.get('events')
+    else:
+        events = data  # legacy list
+    if not isinstance(events, list):
+        raise ValueError('invalid history format')
+    for event in events:
+        _check_snapshot(event)
+        for key in ('old', 'new'):
+            if key in event:
+                _check_snapshot(event[key])
+    return history_document(data)
+
+
 def load_history_files(history_dir):
-    """
-    히스토리 디렉토리에서 모든 히스토리 파일을 로드합니다.
-    
-    기존: 도메인별 .json 파일에서 리스트를 읽어왔음.
-    변경: 파일 내용이 dict이면 { meta, events, current } 형태를 기대하고 그대로 사용.
-          파일 내용이 list(레거시)면 meta를 events에서 계산하여 새로운 dict 형태로 변환하여 반환.
-    
-    Args:
-        history_dir (str): 히스토리 파일이 있는 디렉토리
-    
-    Returns:
-        dict: { domain: { 'meta': {first_seen, last_changed}, 'events': [...], 'current': {...} } }
-    """
-    h = {}
-    if not os.path.isdir(history_dir):
-        return h
-    for fn in os.listdir(history_dir):
-        if not fn.endswith('.json'):
+    """Restore canonical and legacy snapshots. Never treat I/O errors as empty history."""
+    history = {}
+    try:
+        names = os.listdir(history_dir)
+    except FileNotFoundError:
+        return history
+    for filename in names:
+        if not filename.endswith('.json'):
             continue
-        dom = unquote(fn[:-5])
+        path = os.path.join(history_dir, filename)
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise OSError('Unsafe history file')
         try:
-            with open(os.path.join(history_dir, fn), 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                if isinstance(data, dict):
-                    # expected keys: 'events' (list), optional 'meta', optional 'current'
-                    events = trim_history_events(data.get('events', []))
-                    meta = data.get('meta', {}) if isinstance(data.get('meta', {}), dict) else {}
-                    current = data.get('current', {}) if isinstance(data.get('current', {}), dict) else {}
-                elif isinstance(data, list):
-                    # legacy: list of events -> compute meta
-                    events = trim_history_events(data)
-                    ts_list = [e.get('ts', 0) for e in events if isinstance(e, dict) and 'ts' in e]
-                    first_seen = min(ts_list) if ts_list else 0
-                    last_changed = max(ts_list) if ts_list else 0
-                    meta = {'first_seen': first_seen, 'last_changed': last_changed}
-                    current = {}
-                else:
-                    # unknown format -> skip
-                    continue
-                h[dom] = {'meta': meta, 'events': events, 'current': current}
-        except Exception:
-            # skip bad files
-            pass
-    return h
+            with open(path, 'r', encoding='utf-8') as stream:
+                entry = _decode_history(json.load(stream, object_pairs_hook=_unique_object,
+                                                  parse_constant=_reject_constant))
+        except (ValueError, RecursionError):
+            _quarantine(history_dir, filename)
+            continue
+        history[unquote(filename[:-5])] = entry
+    return history
 
 
 def history_document(history_obj):
     """The one canonical payload, shared by the ordinary writer and its retry."""
     if isinstance(history_obj, list):
-        events = trim_history_events(history_obj)
-        ts = [e['ts'] for e in events if isinstance(e, dict) and 'ts' in e]
-        return {'meta': {'first_seen': min(ts) if ts else 0, 'last_changed': max(ts) if ts else 0},
-                'events': events, 'current': {}}
+        ts = [e['ts'] for e in history_obj if isinstance(e, dict) and 'ts' in e]
+        history_obj = {'meta': {'first_seen': min(ts, default=0), 'last_changed': max(ts, default=0)},
+                       'events': history_obj}
     if not isinstance(history_obj, dict):
         history_obj = {}
     current = history_obj.get('current', {})
-    return {'meta': history_obj.get('meta', {}), 'events': trim_history_events(history_obj.get('events', [])),
+    meta = history_obj.get('meta', {})
+    events = history_obj.get('events', [])
+    kept = trim_history_events(events)
+    if isinstance(events, list) and len(events) > len(kept):
+        meta = {**meta, 'events_discarded': meta.get('events_discarded', 0) + len(events) - len(kept)}
+    return {'meta': meta, 'events': kept,
             'current': current if isinstance(current, dict) else {}}
 
 
@@ -139,11 +216,7 @@ def persist_history_entry(history_dir, domain, history_obj, *, commit=None, deta
         else:
             os.replace(tmp_fn, fn)
             replaced = True
-        directory = os.open(history_dir, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        _sync_directory(history_dir)
         return outcome('saved')
     except Exception:
         logger.warning('History persistence %s', 'uncertain' if replaced else 'failed')

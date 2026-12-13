@@ -12,6 +12,46 @@ SECURITY_FILES = (
 )
 
 
+def test_development_dependencies_are_an_overlay_for_either_runtime():
+    def packages(filename):
+        return set(re.findall(r"^[ \t]*(\w[\w.-]*)", (ROOT / filename).read_text().lower(), re.MULTILINE))
+
+    development = {"pytest", "pytest-cov", "coverage", "pyyaml", "python-dotenv"}
+    tools = {"ruff", "pip-audit"}
+    for filename in ("requirements.txt", "requirements-ens.txt"):
+        assert packages(filename).isdisjoint(development | tools)
+        assert "-r requirements-dev.txt" not in (ROOT / filename).read_text().splitlines()
+    assert development <= packages("requirements-dev.txt")
+    assert packages("requirements-dev.txt").isdisjoint(tools)
+    assert "-c constraints.txt" in (ROOT / "requirements-dev.txt").read_text().splitlines()
+    assert tools <= packages("requirements-ci.txt")
+    for target, extra in (("install", []), ("install-dev", ["-r", "requirements-dev.txt"])):
+        command = subprocess.check_output(["make", "--no-print-directory", "-n", target, "PYTHON=python3"],
+                                          cwd=ROOT, text=True, timeout=10)
+        assert command.split() == ["python3", "-m", "pip", "install", "-r", "requirements.txt", *extra]
+
+
+def test_ci_tests_and_audits_use_the_same_profile_plus_development_dependencies():
+    import yaml
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    for name in ("unit", "dependency-audit", "relationship-coverage", "browser"):
+        steps = jobs[name]["steps"]
+        install, = [s for s in steps if "python -m venv .venv" in s.get("run", "")]
+        assert "if" not in install
+        commands = install["run"].splitlines()
+        if name in ("unit", "dependency-audit"):
+            assert jobs[name]["strategy"]["matrix"] == {"python": ["3.11", "3.12"], "profile": ["base", "ens"]}
+            assert "requirement=requirements.txt" in commands
+            assert "if [[ '${{ matrix.profile }}' == ens ]]; then requirement=requirements-ens.txt; fi" in commands
+            profile = '"$requirement"'
+        else:
+            profile = "requirements-ens.txt"
+        # Browser fixtures import pytest helpers too. Do not silently drop these
+        # dependencies from the audited inventory when splitting the runtime.
+        assert f".venv/bin/python -m pip install -r {profile} -r requirements-dev.txt" in commands
+        assert "requirements-ci.txt" not in install["run"] or name == "dependency-audit"
+
+
 def test_ci_security_regression_uses_existing_corpus_verbose():
     result = subprocess.run(["make", "-n", "security-regression", "PYTHON=python3"], cwd=ROOT,
                             capture_output=True, text=True, check=False)
@@ -49,6 +89,26 @@ def test_ci_workflow_has_fail_closed_jobs_and_exact_action_pins():
     # A root .ci-tools venv is not Ruff's excluded .venv and pollutes make lint.
     assert 'venv .ci-tools' not in str(data)
     assert 'RUNNER_TEMP' in str(jobs["lint"])
+
+
+def test_only_pr_cross_profiles_use_the_fast_lane():
+    import yaml
+    job = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']['unit']
+    # Positive selection only: unknown event names and future profiles stay full.
+    assert job.get('env', {}).get('FAST_ONLY') == (
+        "${{ github.event_name == 'pull_request' && "
+        "((matrix.python == '3.11' && matrix.profile == 'ens') || "
+        "(matrix.python == '3.12' && matrix.profile == 'base')) }}")
+    steps = job['steps']
+    full, = [s for s in steps if 'make test ' in s.get('run', '')]
+    fast, = [s for s in steps if 'make test-fast' in s.get('run', '')]
+    browser, = [s for s in steps if 'playwright install' in s.get('run', '')]
+    corpus, = [s for s in steps if 'make security-regression' in s.get('run', '')]
+    assert full['if'] == browser['if'] == "env.FAST_ONLY != 'true'"
+    assert fast['if'] == "env.FAST_ONLY == 'true'"
+    assert 'loopback_only.sh make test-fast' in fast['run']
+    assert 'if' not in corpus and steps.index(corpus) > max(steps.index(full), steps.index(fast))
+    assert '--junitxml=artifacts/fast.xml' in fast['env']['PYTEST_ADDOPTS']
 
 
 def test_ci_retains_relationship_coverage_gate():

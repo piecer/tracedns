@@ -16,6 +16,7 @@ from io import BytesIO
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from http_api import relationship_topology as topology
 from http_api.misp_context import redact_misp_context_for_export
 from http_api.relationship_scoring import (
     _DIRECT_BOTNET_EVIDENCE_SCORES as _DIRECT_BOTNET_EVIDENCE_SCORES,
@@ -1181,6 +1182,203 @@ def _build_relationship_graph(
         "edge_limit": int(edge_limit),
     }
 
+def _relationship_reports(vt_eligible_ips, *, vt_enabled, vt_budget, vt_workers):
+    """Resolve live and cache-only observations with one owned batch."""
+    vt_attempted = 0
+    vt_reports: Dict[str, Any] = {}
+    vt_live_lookup_ips: Set[str] = set()
+    vt_cache_only_ips: Set[str] = set()
+
+    batch_started = False
+    if vt_enabled and begin_cache_batch and end_cache_batch:
+        try:
+            begin_cache_batch()
+            batch_started = True
+        except Exception:
+            batch_started = False
+
+    try:
+        if vt_enabled and vt_budget > 0 and get_ip_report is not None:
+            lookup_ips = vt_eligible_ips[:vt_budget]
+            tail_ips = vt_eligible_ips[vt_budget:]
+            vt_live_lookup_ips = set(lookup_ips)
+            vt_cache_only_ips = set(tail_ips)
+            vt_attempted = len(lookup_ips)
+
+            # cache-only for tail (budget limited)
+            for ip in tail_ips:
+                try:
+                    try:
+                        vt_reports[ip] = get_ip_report(ip, cache_only=True)
+                    except TypeError:
+                        vt_reports[ip] = None
+                except Exception:
+                    vt_reports[ip] = None
+
+            if lookup_ips:
+                if vt_workers <= 1 or len(lookup_ips) <= 1:
+                    for ip in lookup_ips:
+                        try:
+                            vt_reports[ip] = get_ip_report(ip)
+                        except Exception:
+                            vt_reports[ip] = None
+                else:
+                    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+                    def _lookup(ip_str: str):
+                        try:
+                            provider = get_ip_report
+                            return provider(ip_str) if provider is not None else None
+                        except Exception:
+                            return None
+
+                    with ThreadPoolExecutor(max_workers=vt_workers) as ex:
+                        futs = {ex.submit(_lookup, ip): ip for ip in lookup_ips}
+                        for fut in as_completed(futs):
+                            ip = futs[fut]
+                            try:
+                                vt_reports[ip] = fut.result()
+                            except Exception:
+                                vt_reports[ip] = None
+    finally:
+        if batch_started and end_cache_batch:
+            try:
+                end_cache_batch(flush=True)
+            except Exception:
+                pass
+    return vt_reports, vt_live_lookup_ips, vt_cache_only_ips, vt_attempted
+
+
+def _relationship_features(valid_ips, *, ip_scope_metadata, vt_enabled, vt_reports, vt_live_lookup_ips,
+                           vt_cache_only_ips, geoip_reader, local_dns_context, misp_ip_context):
+    # Extract per-IP features
+    ip_features: Dict[str, Dict[str, Any]] = {}
+    ip_similarity_context: Dict[str, Dict[str, Any]] = {}
+    country_map = defaultdict(lambda: {"country": "-", "ip_count": 0, "malicious_ips": 0, "suspicious_ips": 0, "asn_count": 0, "asns": set()})
+
+    for ip in valid_ips:
+        rep = vt_reports.get(ip) if vt_enabled else None
+
+        asn = rep.get("asn") if isinstance(rep, dict) else None
+        as_owner = rep.get("as_owner") if isinstance(rep, dict) else None
+        vt_country = rep.get("country") if isinstance(rep, dict) else None
+        malicious = int(rep.get("malicious", 0) or 0) if isinstance(rep, dict) else 0
+        suspicious = int(rep.get("suspicious", 0) or 0) if isinstance(rep, dict) else 0
+        attrs = _extract_vt_attrs(rep) if isinstance(rep, dict) else {}
+        network = str(attrs.get("network") or "").strip()
+        network_obj = _parse_network_cidr(network)
+        rir = str(attrs.get("regional_internet_registry") or "").strip().upper()
+        jarm = _normalize_hash(attrs.get("jarm"), expected_length=62)
+        cert_obj = attrs.get("last_https_certificate")
+        cert_sha256 = ""
+        if isinstance(cert_obj, dict):
+            cert_sha256 = _normalize_hash(
+                cert_obj.get("thumbprint_sha256"), expected_length=64
+            )
+        rdap = attrs.get("rdap")
+        if not isinstance(rdap, dict):
+            rdap = {}
+        rdap_name = str(rdap.get("name") or "").strip()
+        rdap_name_norm = _normalize_text(rdap_name)
+        rdap_type = _normalize_text(rdap.get("type"))
+        positive_engines = _extract_positive_vt_engines(attrs)
+        try:
+            last_analysis_date = int((rep or {}).get("last_analysis_date") or attrs.get("last_analysis_date") or 0)
+        except Exception:
+            last_analysis_date = 0
+
+        # country fallback
+        country = str(vt_country).upper() if vt_country else None
+        country_source = "vt" if country and country != "-" else "unknown"
+        if not country or country == "-":
+            cc = _geoip_country(geoip_reader, ip)
+            if cc:
+                country = cc
+                country_source = "geoip"
+        if not country:
+            country = "-"
+
+        if not vt_enabled:
+            vt_source = "disabled"
+        elif not ip_scope_metadata[ip][1]:
+            vt_source = "skipped_non_global"
+        elif isinstance(rep, dict):
+            vt_source = "report" if ip in vt_live_lookup_ips else "cached_report"
+        elif ip in vt_live_lookup_ips:
+            vt_source = "unavailable"
+        elif ip in vt_cache_only_ips:
+            vt_source = "cache_miss"
+        else:
+            vt_source = "budget_exhausted"
+
+        owner_norm = _normalize_owner(as_owner)
+        csp_info = _classify_csp(as_owner)
+
+        feat = {
+            "ip": ip,
+            "scope": ip_scope_metadata[ip][0],
+            "vt_eligible": ip_scope_metadata[ip][1],
+            "vt_source": vt_source,
+            "asn": str(asn) if asn is not None else "-",
+            "as_owner": str(as_owner) if as_owner else "-",
+            "as_owner_norm": owner_norm,
+            "csp": csp_info.get("csp", "other"),
+            "csp_label": csp_info.get("csp_label", "Other/Unknown"),
+            "csp_major": bool(csp_info.get("csp_major", False)),
+            "country": str(country) if country else "-",
+            "country_source": country_source,
+            "malicious": malicious,
+            "suspicious": suspicious,
+            "network": network if network else "-",
+            "rir": rir if rir else "-",
+            "rdap_name": rdap_name if rdap_name else "-",
+            "rdap_name_norm": rdap_name_norm,
+            "rdap_type": rdap_type if rdap_type else "-",
+            "jarm": jarm if jarm else "",
+            "cert_sha256": cert_sha256 if cert_sha256 else "",
+            "last_analysis_date": last_analysis_date if last_analysis_date > 0 else None,
+            "vt_engine_positive_count": len(positive_engines),
+            "vt_present": bool(isinstance(rep, dict)),
+            "local_dns": local_dns_context.get(ip, {
+                "domains": [],
+                "record_types": [],
+                "decoders": [],
+                "count": 0,
+                "last_ts": 0,
+            }),
+            "misp": misp_ip_context.get(ip),
+        }
+        ip_features[ip] = feat
+        ip_similarity_context[ip] = {
+            "network_obj": network_obj,
+            "positive_engines": positive_engines,
+        }
+
+        # country summary for map
+        ckey = feat.get("country") or "-"
+        ent = country_map[ckey]
+        ent["country"] = ckey
+        ent["ip_count"] += 1
+        if malicious > 0:
+            ent["malicious_ips"] += 1
+        if suspicious > 0:
+            ent["suspicious_ips"] += 1
+        ent["asns"].add(feat.get("asn") or "-")
+
+    # finalize country summary (add asn_count)
+    country_summary = []
+    for v in country_map.values():
+        country_summary.append({
+            "country": v["country"],
+            "ip_count": v["ip_count"],
+            "malicious_ips": v["malicious_ips"],
+            "suspicious_ips": v["suspicious_ips"],
+            "asn_count": len(v.get("asns") or []),
+        })
+    country_summary.sort(key=lambda x: (-int(x.get("ip_count") or 0), -int(x.get("malicious_ips") or 0), str(x.get("country") or "")))
+    return ip_features, ip_similarity_context, country_summary
+
+
 def handle_ip_relationship_analysis(
     handler,
     *,
@@ -1390,321 +1588,34 @@ def handle_ip_relationship_analysis(
     vt_eligible_count = len(vt_eligible_ips)
     vt_skipped_non_global = len(valid_ips) - vt_eligible_count
 
-    # VT lookup
-    vt_attempted = 0
-    vt_reports: Dict[str, Any] = {}
-    vt_live_lookup_ips: Set[str] = set()
-    vt_cache_only_ips: Set[str] = set()
+    vt_reports, live_ips, cache_ips, vt_attempted = _relationship_reports(
+        vt_eligible_ips, vt_enabled=vt_enabled, vt_budget=vt_budget, vt_workers=vt_workers)
+    ip_features, ip_similarity_context, country_summary = _relationship_features(
+        valid_ips, ip_scope_metadata=ip_scope_metadata, vt_enabled=vt_enabled, vt_reports=vt_reports,
+        vt_live_lookup_ips=live_ips, vt_cache_only_ips=cache_ips, geoip_reader=geoip_reader,
+        local_dns_context=local_dns_context, misp_ip_context=misp_ip_context)
 
-    batch_started = False
-    if vt_enabled and begin_cache_batch and end_cache_batch:
-        try:
-            begin_cache_batch()
-            batch_started = True
-        except Exception:
-            batch_started = False
-
-    try:
-        if vt_enabled and vt_budget > 0:
-            lookup_ips = vt_eligible_ips[:vt_budget]
-            tail_ips = vt_eligible_ips[vt_budget:]
-            vt_live_lookup_ips = set(lookup_ips)
-            vt_cache_only_ips = set(tail_ips)
-            vt_attempted = len(lookup_ips)
-
-            # cache-only for tail (budget limited)
-            for ip in tail_ips:
-                try:
-                    try:
-                        vt_reports[ip] = get_ip_report(ip, cache_only=True)
-                    except TypeError:
-                        vt_reports[ip] = None
-                except Exception:
-                    vt_reports[ip] = None
-
-            if lookup_ips:
-                if vt_workers <= 1 or len(lookup_ips) <= 1:
-                    for ip in lookup_ips:
-                        try:
-                            vt_reports[ip] = get_ip_report(ip)
-                        except Exception:
-                            vt_reports[ip] = None
-                else:
-                    from concurrent.futures import ThreadPoolExecutor, as_completed
-
-                    def _lookup(ip_str: str):
-                        try:
-                            return get_ip_report(ip_str)
-                        except Exception:
-                            return None
-
-                    with ThreadPoolExecutor(max_workers=vt_workers) as ex:
-                        futs = {ex.submit(_lookup, ip): ip for ip in lookup_ips}
-                        for fut in as_completed(futs):
-                            ip = futs[fut]
-                            try:
-                                vt_reports[ip] = fut.result()
-                            except Exception:
-                                vt_reports[ip] = None
-    finally:
-        if batch_started and end_cache_batch:
-            try:
-                end_cache_batch(flush=True)
-            except Exception:
-                pass
-
-    # Extract per-IP features
-    ip_features: Dict[str, Dict[str, Any]] = {}
-    ip_similarity_context: Dict[str, Dict[str, Any]] = {}
-    country_map = defaultdict(lambda: {"country": "-", "ip_count": 0, "malicious_ips": 0, "suspicious_ips": 0, "asn_count": 0, "asns": set()})
-
-    for ip in valid_ips:
-        rep = vt_reports.get(ip) if vt_enabled else None
-
-        asn = rep.get("asn") if isinstance(rep, dict) else None
-        as_owner = rep.get("as_owner") if isinstance(rep, dict) else None
-        vt_country = rep.get("country") if isinstance(rep, dict) else None
-        malicious = int(rep.get("malicious", 0) or 0) if isinstance(rep, dict) else 0
-        suspicious = int(rep.get("suspicious", 0) or 0) if isinstance(rep, dict) else 0
-        attrs = _extract_vt_attrs(rep) if isinstance(rep, dict) else {}
-        network = str(attrs.get("network") or "").strip()
-        network_obj = _parse_network_cidr(network)
-        rir = str(attrs.get("regional_internet_registry") or "").strip().upper()
-        jarm = _normalize_hash(attrs.get("jarm"), expected_length=62)
-        cert_obj = attrs.get("last_https_certificate")
-        cert_sha256 = ""
-        if isinstance(cert_obj, dict):
-            cert_sha256 = _normalize_hash(
-                cert_obj.get("thumbprint_sha256"), expected_length=64
-            )
-        rdap = attrs.get("rdap")
-        if not isinstance(rdap, dict):
-            rdap = {}
-        rdap_name = str(rdap.get("name") or "").strip()
-        rdap_name_norm = _normalize_text(rdap_name)
-        rdap_type = _normalize_text(rdap.get("type"))
-        positive_engines = _extract_positive_vt_engines(attrs)
-        try:
-            last_analysis_date = int((rep or {}).get("last_analysis_date") or attrs.get("last_analysis_date") or 0)
-        except Exception:
-            last_analysis_date = 0
-
-        # country fallback
-        country = str(vt_country).upper() if vt_country else None
-        country_source = "vt" if country and country != "-" else "unknown"
-        if not country or country == "-":
-            cc = _geoip_country(geoip_reader, ip)
-            if cc:
-                country = cc
-                country_source = "geoip"
-        if not country:
-            country = "-"
-
-        if not vt_enabled:
-            vt_source = "disabled"
-        elif not ip_scope_metadata[ip][1]:
-            vt_source = "skipped_non_global"
-        elif isinstance(rep, dict):
-            vt_source = "report" if ip in vt_live_lookup_ips else "cached_report"
-        elif ip in vt_live_lookup_ips:
-            vt_source = "unavailable"
-        elif ip in vt_cache_only_ips:
-            vt_source = "cache_miss"
-        else:
-            vt_source = "budget_exhausted"
-
-        owner_norm = _normalize_owner(as_owner)
-        csp_info = _classify_csp(as_owner)
-
-        feat = {
-            "ip": ip,
-            "scope": ip_scope_metadata[ip][0],
-            "vt_eligible": ip_scope_metadata[ip][1],
-            "vt_source": vt_source,
-            "asn": str(asn) if asn is not None else "-",
-            "as_owner": str(as_owner) if as_owner else "-",
-            "as_owner_norm": owner_norm,
-            "csp": csp_info.get("csp", "other"),
-            "csp_label": csp_info.get("csp_label", "Other/Unknown"),
-            "csp_major": bool(csp_info.get("csp_major", False)),
-            "country": str(country) if country else "-",
-            "country_source": country_source,
-            "malicious": malicious,
-            "suspicious": suspicious,
-            "network": network if network else "-",
-            "rir": rir if rir else "-",
-            "rdap_name": rdap_name if rdap_name else "-",
-            "rdap_name_norm": rdap_name_norm,
-            "rdap_type": rdap_type if rdap_type else "-",
-            "jarm": jarm if jarm else "",
-            "cert_sha256": cert_sha256 if cert_sha256 else "",
-            "last_analysis_date": last_analysis_date if last_analysis_date > 0 else None,
-            "vt_engine_positive_count": len(positive_engines),
-            "vt_present": bool(isinstance(rep, dict)),
-            "local_dns": local_dns_context.get(ip, {
-                "domains": [],
-                "record_types": [],
-                "decoders": [],
-                "count": 0,
-                "last_ts": 0,
-            }),
-            "misp": misp_ip_context.get(ip),
-        }
-        ip_features[ip] = feat
-        ip_similarity_context[ip] = {
-            "network_obj": network_obj,
-            "positive_engines": positive_engines,
-        }
-
-        # country summary for map
-        ckey = feat.get("country") or "-"
-        ent = country_map[ckey]
-        ent["country"] = ckey
-        ent["ip_count"] += 1
-        if malicious > 0:
-            ent["malicious_ips"] += 1
-        if suspicious > 0:
-            ent["suspicious_ips"] += 1
-        ent["asns"].add(feat.get("asn") or "-")
-
-    # finalize country summary (add asn_count)
-    country_summary = []
-    for v in country_map.values():
-        country_summary.append({
-            "country": v["country"],
-            "ip_count": v["ip_count"],
-            "malicious_ips": v["malicious_ips"],
-            "suspicious_ips": v["suspicious_ips"],
-            "asn_count": len(v.get("asns") or []),
-        })
-    country_summary.sort(key=lambda x: (-int(x.get("ip_count") or 0), -int(x.get("malicious_ips") or 0), str(x.get("country") or "")))
-
-    # Blocking: build buckets to generate candidate pairs efficiently
-    buckets: Dict[str, List[str]] = {}
-
-    def _add_bucket(prefix: str, key: str, ip: str):
-        if _is_missing_feature_value(key, csp=(prefix == "csp")):
-            return
-        buckets.setdefault(f"{prefix}:{key}", []).append(ip)
-
-    for ip, f in ip_features.items():
-        local_dns = f.get("local_dns") if isinstance(f.get("local_dns"), dict) else {}
-        for domain in (local_dns or {}).get("domains") or []:
-            _add_bucket("local-domain", str(domain), ip)
-        misp = f.get("misp") if isinstance(f.get("misp"), dict) else {}
-        _add_bucket("misp-event", str((misp or {}).get("event_id") or ""), ip)
-        for network_key in _network_candidate_keys(ip_similarity_context[ip].get("network_obj")):
-            _add_bucket("network-overlap", network_key, ip)
-        positive_engines = sorted(
-            str(engine) for engine in (ip_similarity_context[ip].get("positive_engines") or [])
-            if str(engine).strip()
-        )
-        for engine in positive_engines:
-            _add_bucket("vt-engine", engine, ip)
-        _add_bucket("asn", str(f.get("asn") or ""), ip)
-        _add_bucket("owner", str(f.get("as_owner_norm") or ""), ip)
-        _add_bucket("csp", str(f.get("csp") or ""), ip)
-        _add_bucket("country", str(f.get("country") or ""), ip)
-        _add_bucket("network", str(f.get("network") or ""), ip)
-        _add_bucket("rir", str(f.get("rir") or ""), ip)
-        _add_bucket("rdap", str(f.get("rdap_name_norm") or ""), ip)
-        _add_bucket("rdap-type", str(f.get("rdap_type") or ""), ip)
-        _add_bucket("jarm", str(f.get("jarm") or ""), ip)
-        _add_bucket("cert", str(f.get("cert_sha256") or ""), ip)
-        if int(f.get("malicious") or 0) > 0:
-            _add_bucket("vt-malicious", "positive", ip)
-        if int(f.get("suspicious") or 0) > 0:
-            _add_bucket("vt-suspicious", "positive", ip)
-        analysis_ts = int(f.get("last_analysis_date") or 0)
-        if analysis_ts > 0:
-            time_window = analysis_ts // (3 * 86400)
-            for window_offset in (-1, 0, 1):
-                _add_bucket("vt-time", str(time_window + window_offset), ip)
-        p24 = _ipv4_prefix24(ip)
-        if p24:
-            _add_bucket("p24", p24, ip)
-
+    buckets = topology.build_buckets(
+        ip_features, ip_similarity_context, missing=lambda *a, **kw: _is_missing_feature_value(*a, **kw),
+        network_keys=lambda network: _network_candidate_keys(network), prefix24=lambda ip: _ipv4_prefix24(ip))
     # Hard cap per bucket to avoid quadratic explosion (especially country buckets)
     BUCKET_MAX = _to_int("bucket_max", 450, 50, 2000)
 
     bucket_overflow_mode = str(data.get("bucket_overflow_mode", "truncate") or "truncate").strip().lower()
     if bucket_overflow_mode not in ("truncate", "skip"):
         bucket_overflow_mode = "truncate"
-    bucket_oversized_count = 0
-    bucket_truncated_count = 0
-
-    # Stream bucket-generated pairs through scoring. Keep only a bounded heap so
-    # large buckets do not materialize every candidate edge or require a full sort.
-    import heapq
-
-    seen_pairs: Set[Tuple[str, str]] = set()
-    heap_limit = max(int(top_pairs) * 8, int(top_pairs) + 1000)
-    heap_limit = min(max(heap_limit, 1000), 50000)
-    pair_heap: List[Tuple[int, str, str, Dict[str, Any]]] = []
-    pair_gate_kept = 0
-    pair_gate_dropped = 0
-    candidate_count = 0
-    candidate_enumeration_count = 0
-    deduped_candidate_count = 0
-    candidate_limit_reached = False
     candidate_work_limit = _to_int(
         "candidate_work_limit",
         min(max(candidate_limit * 8, candidate_limit), 2_000_000),
         1,
         5_000_000,
     )
-    candidate_work_limit_reached = False
-    pair_heap_truncated = False
 
-    # Keep analysis topology independent from response-display limits. Every
-    # accepted edge updates the component accumulator, while the bounded heap
-    # below controls only which pair details are returned to the client.
-    parent: Dict[str, str] = {ip: ip for ip in valid_ips}
-    component_size = {ip: 1 for ip in valid_ips}
-    component_score_sum = defaultdict(int)
-    component_edge_count = defaultdict(int)
-
-    def find(x: str) -> str:
-        while parent.get(x) != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union_edge(x: str, y: str, score: int):
-        rx, ry = find(x), find(y)
-        if rx == ry:
-            component_score_sum[rx] += score
-            component_edge_count[rx] += 1
-            return
-        if component_size[rx] < component_size[ry]:
-            rx, ry = ry, rx
-        parent[ry] = rx
-        component_size[rx] += component_size.pop(ry)
-        component_score_sum[rx] += component_score_sum.pop(ry, 0) + score
-        component_edge_count[rx] += component_edge_count.pop(ry, 0) + 1
+    stats = topology.PairStats()
+    components = topology.Components(valid_ips)
+    ranked = topology.RankedPairs(top_pairs)
 
     def _score_and_offer_pair(a: str, b: str):
-        nonlocal pair_gate_kept, pair_gate_dropped
-        nonlocal candidate_count, candidate_enumeration_count, deduped_candidate_count
-        nonlocal candidate_limit_reached, candidate_work_limit_reached, pair_heap_truncated
-        if not a or not b or a == b:
-            return
-        if candidate_enumeration_count >= candidate_work_limit:
-            candidate_work_limit_reached = True
-            return
-        if a > b:
-            a, b = b, a
-        pair_key = (a, b)
-        if pair_key in seen_pairs:
-            candidate_enumeration_count += 1
-            deduped_candidate_count += 1
-            return
-        if candidate_count >= candidate_limit:
-            candidate_limit_reached = True
-            return
-        candidate_enumeration_count += 1
-        candidate_count += 1
-        seen_pairs.add(pair_key)
         fa = ip_features.get(a) or {}
         fb = ip_features.get(b) or {}
         legacy_score, ev = _compare_features(
@@ -1729,10 +1640,10 @@ def handle_ip_relationship_analysis(
             fallback_score=pair_gate_fallback_score,
         )
         if not gate_ok:
-            pair_gate_dropped += 1
+            stats.pair_gate_dropped += 1
             return
-        pair_gate_kept += 1
-        union_edge(a, b, relationship_strength)
+        stats.pair_gate_kept += 1
+        components.add(a, b, relationship_strength)
         item = {
             "a": a,
             "b": b,
@@ -1742,146 +1653,14 @@ def handle_ip_relationship_analysis(
             "assessment": assessment,
             "gate_reason": gate_reason,
         }
-        heap_key = (relationship_strength, str(a), str(b), item)
-        if len(pair_heap) < heap_limit:
-            heapq.heappush(pair_heap, heap_key)
-        else:
-            pair_heap_truncated = True
-            # Keep the highest scoring bounded working set; deterministic tie
-            # breakers preserve stable output for equal scores.
-            if (relationship_strength, str(a), str(b)) > (
-                pair_heap[0][0], pair_heap[0][1], pair_heap[0][2]
-            ):
-                heapq.heapreplace(pair_heap, heap_key)
+        ranked.add(item)
 
-    bucket_priority = {
-        "local-domain": 0,
-        "misp-event": 1,
-        "cert": 1,
-        "jarm": 2,
-        "network": 3,
-        "network-overlap": 4,
-        "vt-engine": 5,
-        "owner": 6,
-        "asn": 7,
-        "rdap": 8,
-        "csp": 9,
-        "rdap-type": 10,
-        "vt-malicious": 11,
-        "vt-suspicious": 12,
-        "vt-time": 13,
-        "rir": 14,
-        "country": 15,
-        "p24": 16,
-    }
-
-    def _bucket_sort_key(item):
-        bucket_key = item[0]
-        prefix = bucket_key.split(":", 1)[0]
-        return (bucket_priority.get(prefix, 99), bucket_key)
-
-    for k, ips in sorted(buckets.items(), key=_bucket_sort_key):
-        if candidate_limit_reached or candidate_work_limit_reached:
-            break
-        if not ips or len(ips) < 2:
-            continue
-        uniq, bucket_was_truncated = _bounded_bucket_members(k, ips, BUCKET_MAX)
-        if bucket_was_truncated:
-            bucket_oversized_count += 1
-            if bucket_overflow_mode == "skip":
-                continue
-            bucket_truncated_count += 1
-        for i in range(len(uniq)):
-            if candidate_limit_reached or candidate_work_limit_reached:
-                break
-            a = uniq[i]
-            for j in range(i + 1, len(uniq)):
-                _score_and_offer_pair(a, uniq[j])
-                if candidate_limit_reached or candidate_work_limit_reached:
-                    break
-
-    ranked_pairs = [entry[3] for entry in sorted(pair_heap, key=lambda x: (-x[0], x[1], x[2]))]
-
-    # Neighbor cap per IP (keep strongest edges per node from bounded ranked set)
-    kept: List[Dict[str, Any]] = []
-    neigh_count = defaultdict(int)
-
-    for it in ranked_pairs:
-        a = str(it.get("a") or "")
-        b = str(it.get("b") or "")
-        if not a or not b:
-            continue
-        if neigh_count[a] >= max_neighbors_per_ip or neigh_count[b] >= max_neighbors_per_ip:
-            continue
-        kept.append(it)
-        neigh_count[a] += 1
-        neigh_count[b] += 1
-        if len(kept) >= top_pairs:
-            break
-
-    clusters: Dict[str, List[str]] = {}
-    for ip in valid_ips:
-        clusters.setdefault(find(ip), []).append(ip)
-
-    def _top_k(items: List[str], k: int = 3):
-        freq = defaultdict(int)
-        for s in items:
-            if s is None:
-                continue
-            ss = str(s).strip()
-            if not ss or ss in ("-", "N/A"):
-                continue
-            freq[ss] += 1
-        return sorted(freq.items(), key=lambda x: (-x[1], x[0]))[:k]
-
-    cluster_list = []
-    for root, ips in clusters.items():
-        ips_sorted = sorted(ips)
-        feats = [ip_features.get(ip) or {} for ip in ips_sorted]
-        top_asn = _top_k([f.get("asn") for f in feats])
-        top_owner = _top_k([f.get("as_owner") for f in feats])
-        top_country = _top_k([f.get("country") for f in feats])
-        top_csp = _top_k([f.get("csp_label") for f in feats])
-        top_network = _top_k([f.get("network") for f in feats])
-        top_rir = _top_k([f.get("rir") for f in feats])
-        top_jarm_raw = _top_k([f.get("jarm") for f in feats])
-        top_cert_raw = _top_k([f.get("cert_sha256") for f in feats])
-        top_jarm = [(_short_token(x[0]), x[1]) for x in top_jarm_raw]
-        top_cert = [(_short_token(x[0]), x[1]) for x in top_cert_raw]
-
-        # VT summary per cluster
-        ms = 0
-        ss = 0
-        for f in feats:
-            if int(f.get("malicious") or 0) > 0:
-                ms += 1
-            if int(f.get("suspicious") or 0) > 0:
-                ss += 1
-
-        cohesion = None
-        if component_edge_count.get(root):
-            cohesion = component_score_sum[root] / component_edge_count[root]
-
-        cluster_list.append({
-            "cluster_id": root,
-            "size": len(ips_sorted),
-            "ips": ips_sorted,
-            "cohesion": cohesion,
-            "top_asn": top_asn,
-            "top_owner": top_owner,
-            "top_country": top_country,
-            "top_csp": top_csp,
-            "top_network": top_network,
-            "top_rir": top_rir,
-            "top_jarm": top_jarm,
-            "top_cert": top_cert,
-            "vt_summary": {
-                "malicious_total": ms,
-                "suspicious_total": ss,
-            } if vt_enabled else None,
-        })
-
-    cluster_list.sort(key=lambda x: (-int(x.get("size") or 0), -(float(x.get("cohesion") or 0.0)), str(x.get("cluster_id") or "")))
+    topology.visit_candidates(
+        buckets, bucket_max=BUCKET_MAX, overflow=bucket_overflow_mode,
+        candidate_limit=candidate_limit, work_limit=candidate_work_limit,
+        bounded_members=lambda *args: _bounded_bucket_members(*args), stats=stats, score=_score_and_offer_pair)
+    kept = ranked.select(top_pairs, max_neighbors_per_ip)
+    cluster_list = components.summaries(ip_features, vt_enabled=vt_enabled, short_token=lambda token: _short_token(token))
 
     # cleanup geoip reader
     try:
@@ -1890,21 +1669,21 @@ def handle_ip_relationship_analysis(
     except Exception:
         pass
 
-    unique_candidate_count = len(seen_pairs)
+    unique_candidate_count = stats.candidate_count
     vt_report_count = sum(1 for report in vt_reports.values() if isinstance(report, dict))
     # No eligible addresses means the global-only VT policy covered every
     # address it was allowed to query; it is not a partial-coverage warning.
     vt_report_coverage = vt_report_count / vt_eligible_count if vt_eligible_count else 1.0
     local_context_truncated = bool(local_context_truncation.get("truncated"))
     candidate_analysis_complete = not (
-        bucket_oversized_count > 0
-        or candidate_limit_reached
-        or candidate_work_limit_reached
+        stats.bucket_oversized_count > 0
+        or stats.candidate_limit_reached
+        or stats.candidate_work_limit_reached
         or local_context_truncated
     )
     cluster_topology_complete = candidate_analysis_complete
-    pair_display_truncated = len(kept) < len(ranked_pairs)
-    pair_detail_complete = not pair_heap_truncated and not pair_display_truncated
+    pair_display_truncated = len(kept) < len(ranked.heap)
+    pair_detail_complete = not ranked.truncated and not pair_display_truncated
     enrichment_complete = not vt_enabled or vt_eligible_count == 0 or vt_report_coverage >= 1.0
     analysis_complete = (
         candidate_analysis_complete
@@ -1913,15 +1692,15 @@ def handle_ip_relationship_analysis(
         and enrichment_complete
     )
     warning_codes = []
-    if bucket_oversized_count > 0:
-        warning_codes.append("bucket_truncated" if bucket_truncated_count > 0 else "bucket_skipped")
-    if candidate_limit_reached:
+    if stats.bucket_oversized_count > 0:
+        warning_codes.append("bucket_truncated" if stats.bucket_truncated_count > 0 else "bucket_skipped")
+    if stats.candidate_limit_reached:
         warning_codes.append("candidate_limit_reached")
-    if candidate_work_limit_reached:
+    if stats.candidate_work_limit_reached:
         warning_codes.append("candidate_work_limit_reached")
-    if pair_heap_truncated:
+    if ranked.truncated:
         warning_codes.append("pair_heap_truncated")
-    if pair_display_truncated and not pair_heap_truncated:
+    if pair_display_truncated and not ranked.truncated:
         warning_codes.append("pair_display_truncated")
     if local_context_truncated:
         warning_codes.append("local_context_truncated")
@@ -1936,16 +1715,16 @@ def handle_ip_relationship_analysis(
         "pair_detail_complete": bool(pair_detail_complete),
         "enrichment_complete": bool(enrichment_complete),
         "candidate_limit": int(candidate_limit),
-        "candidate_limit_reached": bool(candidate_limit_reached),
+        "candidate_limit_reached": bool(stats.candidate_limit_reached),
         "candidate_work_limit": int(candidate_work_limit),
-        "candidate_work_limit_reached": bool(candidate_work_limit_reached),
-        "candidate_enumeration_count": int(candidate_enumeration_count),
+        "candidate_work_limit_reached": bool(stats.candidate_work_limit_reached),
+        "candidate_enumeration_count": int(stats.candidate_enumeration_count),
         "unique_candidate_count": int(unique_candidate_count),
         "evaluated_candidate_count": int(unique_candidate_count),
-        "deduped_candidate_count": int(deduped_candidate_count),
-        "bucket_oversized_count": int(bucket_oversized_count),
-        "bucket_truncated_count": int(bucket_truncated_count),
-        "pair_heap_truncated": bool(pair_heap_truncated),
+        "deduped_candidate_count": int(stats.deduped_candidate_count),
+        "bucket_oversized_count": int(stats.bucket_oversized_count),
+        "bucket_truncated_count": int(stats.bucket_truncated_count),
+        "pair_heap_truncated": bool(ranked.truncated),
         "local_context_truncated": bool(local_context_truncated),
         "local_context_truncation": local_context_truncation,
         "vt_enabled": bool(vt_enabled),
@@ -2034,24 +1813,24 @@ def handle_ip_relationship_analysis(
         "max_neighbors_per_ip": int(max_neighbors_per_ip),
         "bucket_max": int(BUCKET_MAX),
         "bucket_overflow_mode": bucket_overflow_mode,
-        "bucket_oversized_count": int(bucket_oversized_count),
-        "bucket_truncated_count": int(bucket_truncated_count),
+        "bucket_oversized_count": int(stats.bucket_oversized_count),
+        "bucket_truncated_count": int(stats.bucket_truncated_count),
         "pairs": export_pairs,
         "pair_count": len(kept),
-        "candidate_count": int(candidate_count),
-        "candidate_enumeration_count": int(candidate_enumeration_count),
+        "candidate_count": int(stats.candidate_count),
+        "candidate_enumeration_count": int(stats.candidate_enumeration_count),
         "candidate_limit": int(candidate_limit),
         "unique_candidate_count": int(unique_candidate_count),
-        "candidate_limit_reached": bool(candidate_limit_reached),
+        "candidate_limit_reached": bool(stats.candidate_limit_reached),
         "candidate_work_limit": int(candidate_work_limit),
-        "candidate_work_limit_reached": bool(candidate_work_limit_reached),
+        "candidate_work_limit_reached": bool(stats.candidate_work_limit_reached),
         "analysis_complete": bool(analysis_complete),
-        "deduped_candidate_count": int(deduped_candidate_count),
-        "pair_heap_limit": int(heap_limit),
+        "deduped_candidate_count": int(stats.deduped_candidate_count),
+        "pair_heap_limit": int(ranked.limit),
         "pair_gate": {
             "enabled": bool(pair_gate_enabled),
-            "kept": int(pair_gate_kept),
-            "dropped": int(pair_gate_dropped),
+            "kept": int(stats.pair_gate_kept),
+            "dropped": int(stats.pair_gate_dropped),
             "strong_min": int(pair_gate_strong_min),
             "mid_min": int(pair_gate_mid_min),
             "fallback_score": int(pair_gate_fallback_score),

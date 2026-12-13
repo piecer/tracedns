@@ -178,8 +178,10 @@ account/configuration changes, denied requests and analysis/force-resolve outcom
 Passwords, session tokens, API keys, webhooks and credential-bearing URLs are
 excluded from responses and audit events.
 
-See the [deployment guide](docs/security/deployment.md) for proxy configuration,
-account recovery, audit failures and consistent backups.
+Automatic refresh does not reset the idle timer. Failed logins and anonymous
+denials are sampled; a successful login and protected actions still require audit.
+See the [deployment guide](docs/security/deployment.md) for Docker, systemd,
+`GET /healthz`, proxy configuration, account recovery and consistent backups.
 
 <details>
 <summary>Exception: plaintext HTTP on a strictly trusted wired LAN</summary>
@@ -250,7 +252,7 @@ The `alerts` object includes `teams_webhook`, `misp_url`, `api_key`,
 `misp_remove_on_absent` (default `false`). Treat this file as sensitive.
 
 When updating targets, submit the complete `domains` list. Read and merge existing
-settings before saving: removing a target also removes its history. Use the API's
+settings before saving: removing a target deletes its active history JSON, not the IP archive or quarantine. Use the API's
 revision checks to avoid overwriting someone else's changes.
 
 **Optional integrations:** To enrich IPs with VirusTotal, an administrator can
@@ -389,6 +391,14 @@ queries the transaction's node rather than assuming `namehash(name)`. See the
 Read the [resend guide](docs/DELIVERY_RESEND.md) before using manual resend, and
 the [delivery diagnostics guide](docs/DELIVERY_DIAGNOSTICS.md) when investigating failures.
 
+History shows the latest 1,000 changes per target and warns when older changes
+may be missing. `<config-path>.history/ip_history.sqlite` keeps first/last seen
+and counts for managed IPs and IPv6 addresses in AAAA answers. It does not store
+raw events or backfill earlier observations.
+Lock-deferred counts are merged from `ip_history_pending.sqlite`. Back up both databases together.
+Removing a target leaves those counts and any quarantined `.corrupt-*` files
+on disk. See [retention, queries and recovery](docs/security/deployment.md#history).
+
 If a target's history JSON cannot be saved, TraceDNS can keep a private copy and
 restore the exact document on restart without resending alerts. A copy is not
 guaranteed if both writes fail. See [history recovery and its limits](docs/DELIVERY_CONTRACT.md#recovering-a-failed-raw-history-save).
@@ -447,7 +457,7 @@ python3 scripts/tracedns_api.py GET '/ips?include_vt=0&limit=100'
 
 The client handles login, cookies, CSRF and logout. For polling or multi-step changes,
 reuse a `TraceDNSClient` session as shown in the API reference. Removing a target from
-the full `domains` list also removes its history; read/merge/verify instead of blindly
+the full `domains` list deletes its active history JSON, not the IP archive or quarantine; read/merge/verify instead of blindly
 overwriting configuration. Queued work is not completed work.
 
 ## Development and tests
@@ -458,7 +468,9 @@ overwriting configuration. Queued work is not completed work.
 Follow the [validation guide](docs/VALIDATION.md) to prepare separate application
 and tooling environments, plus Node.js and Chromium for the frontend tests.
 Node.js is required by `make test` and `make botnet-coverage`, not just `make e2e`.
-The application requirements include pytest; `requirements-ci.txt` supplies Ruff.
+Install `requirements-dev.txt` on top of the chosen runtime for pytest and coverage;
+`requirements-ci.txt` supplies Ruff. See [test targets](docs/TESTING.md) for
+`make test-fast` and `make test-integration`. Past plans are [archived](docs/archive/README.md).
 Use the candidate Python environment and put Ruff on `PATH`, or pass its path as
 `make lint RUFF=/path/to/tools/bin/ruff`.
 

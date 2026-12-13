@@ -219,25 +219,20 @@ def create_custom_a_decoder(steps: list):
 
     # Eagerly validate regex patterns so ReDoS / invalid patterns fail at
     # create-time, not at decode-time (mirrors txt_decoder.create_custom_decoder).
-    import regex_safety as _rs
+    import regex_safety
     for s in steps:
         if s.get('op') == 'regex':
             pat = s.get('pattern', '')
             if pat:
-                _rs.compile_safe_regex(pat, name='A-decoder')
+                regex_safety.compile_safe_regex(pat, name='A-decoder')
 
     def decoder(a_values, **kwargs):
+        with regex_safety.decoder_search() as search:
+            return decode(a_values, search)
+
+    def decode(a_values, search):
         out = []
         seen = set()
-        import regex_safety
-        compiled_regexes = []
-        for step in steps:
-            if step.get('op') == 'regex':
-                pat = step.get('pattern', '')
-                if pat:
-                    compiled_regexes.append(
-                        regex_safety.compile_safe_regex(pat, name=f'A-decoder:{len(compiled_regexes)}')
-                    )
         for tok in a_values or []:
             cur = str(tok or '').strip()
             if not cur:
@@ -250,7 +245,7 @@ def create_custom_a_decoder(steps: list):
                     if op == 'regex':
                         pat = step.get('pattern')
                         src = cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore'))
-                        m = re.search(pat, src)
+                        m = search(pat, src)
                         if not m:
                             error = True
                             break
@@ -308,6 +303,8 @@ def create_custom_a_decoder(steps: list):
                     else:
                         error = True
                         break
+                except regex_safety.RegexExecutionError:
+                    raise  # Never publish a partial result after a timeout.
                 except Exception:
                     error = True
                     break

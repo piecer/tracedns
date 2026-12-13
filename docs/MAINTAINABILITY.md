@@ -12,8 +12,11 @@ per-stage status and verification receipts are recorded separately.
 | Validate a target before monitoring | `http_api/domain_precheck.py` | HTTP server creation, Local AI service creation, persistent configuration writes |
 | Current/history observations to IP rows | `http_api/ip_projection.py` | Locks, snapshot acquisition, caches, providers and wall-clock reads |
 | Relationship similarity/gating/evidence assessment | `http_api/relationship_scoring.py` | HTTP, jobs, VirusTotal, persistence and AI services |
-| Relationship candidate collection, enrichment, jobs and response orchestration | `http_api/relationship_handlers.py` | A second implementation of the scoring rules |
+| IP-list parsing, enrichment and hints | `tracedns/ip_list.py` | HTTP body reads, global provider selection or cache ownership |
+| Candidate buckets, work limits, connectivity and ranked pair display | `http_api/relationship_topology.py` | HTTP, external lookups and score policy |
+| Relationship feature extraction, enrichment, jobs and response orchestration | `http_api/relationship_handlers.py` | A second implementation of the scoring rules |
 | TXT custom decoder creation and registration | `txt_decoder.py` | Independent copies of the DSL interpreter for preview and registration |
+| History selection, requests, pages and lazy raw details | `static/history_view.js` | Authentication policy and global navigation |
 | Delivery health UI | `delivery_health.js` | Delivery resend/diagnostics mutations, global auth policy |
 | AI provider settings panel | `ai_settings.js` | Main settings/configuration draft, automatic credential retry/rebase |
 | Navigation, shared screen state and composition | `dns_frontend.js` | New self-contained feature lifecycles |
@@ -43,7 +46,7 @@ publication or lock acquisition merely to make a file shorter. In particular:
 
 ## Pure computation and compatibility adapters
 
-The relationship scoring and IP projection modules are leaf computations. They
+The relationship scoring, topology and IP projection modules are leaf computations. They
 must not import server, provider, worker, clock or persistence modules. Local AI
 facts/evidence consumers import scoring directly; they must not obtain a pure
 calculation by importing the HTTP/job orchestration module.
@@ -73,8 +76,8 @@ policy. A generic cross-decoder framework is deliberately not part of this refac
 
 ## Frontend composition
 
-The UI continues to use classic scripts without a bundler. `delivery_health.js`
-and `ai_settings.js` define factories; loading a file must not start timers,
+The UI continues to use classic scripts without a bundler. `delivery_health.js`,
+`static/history_view.js` and `ai_settings.js` define factories; loading a file must not start timers,
 requests or mutations. `dns_frontend.js` explicitly creates each component at its
 existing initialization point. The HTML loads these definitions once, synchronously,
 before the main script.
@@ -136,8 +139,8 @@ npm run test:e2e -- --reporter=line,junit
 ```
 
 `make lint` runs Ruff and the structural contracts, propagating failure from either.
-The relationship branch-coverage floor includes both the orchestration file and
-the extracted scoring file; moving code must not remove it from coverage accounting.
+The relationship branch-coverage floor includes orchestration, topology and
+scoring; moving code must not remove it from coverage accounting.
 
 For isolated checks, install dependencies outside the network boundary, then use
 `scripts/ci/loopback_only.sh`. Bind `PYTHON`, a private `HOME`/`TMPDIR`, the installed
@@ -152,8 +155,8 @@ compress statements or move the same oversized closure intact to satisfy a numbe
 
 ## Remaining debt
 
-This pass does not rewrite the full relationship analysis orchestrator, the legacy
-IP-list analysis endpoint, the complete Settings/graph/map frontend, all ConfigService
+Remaining work includes relationship job admission and HTTP dispatch,
+the complete Settings/graph/map frontend, ConfigService
 reverse dependencies, or monitor/ledger concurrency. Those require their own bounded
 contracts and behavior baselines. Large files can remain where changing their owners
 would introduce more risk than the present maintenance benefit.

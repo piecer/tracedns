@@ -1,0 +1,8 @@
+# Test and development overlay: install alongside requirements.txt or requirements-ens.txt.
+-c constraints.txt
+
+python-dotenv==1.2.4
+pytest==9.2.0
+pytest-cov==7.0.0  # Trace-hook preservation tests also run in the plain matrix.
+coverage[toml]>=7.6,<8
+PyYAML==6.0.3  # Workflow contract tests

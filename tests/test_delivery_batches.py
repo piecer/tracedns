@@ -1,4 +1,4 @@
-"""Complete batch membership, seal failure and retry/restart boundary coverage."""
+"""Delivery batch membership, seal failure and retry/restart boundary coverage."""
 import json
 
 import pytest
