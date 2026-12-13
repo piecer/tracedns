@@ -265,17 +265,43 @@ def test_password_change_rechecks_after_unlocked_verification(account, passwords
     assert store.audit_list(action='account.password_change')['total'] == 0
 
 
-def test_replaced_reservation_cannot_be_spent_by_stale_login(account, passwords, monkeypatch):
+@pytest.mark.parametrize('elapsed', [899, 900, 901])
+def test_verification_must_finish_within_its_own_attempt_window(account, passwords, monkeypatch, elapsed):
+    store, admin, now = account
+    verify = passwords.verify_password
+
+    def delayed(encoded, password):
+        assert verify(encoded, password)
+        now[0] += elapsed
+        return True
+
+    with monkeypatch.context() as patch:
+        patch.setattr(passwords, 'verify_password', delayed)
+        if elapsed < 900:
+            assert store.login('admin', PASSWORD, IP)[1] == admin
+            assert rows(store, 'SELECT timestamp FROM login_attempts') == []
+            return
+        # No second login came along to prune the original reservation.
+        assert rejected(store, 'admin', IP, PASSWORD) == 401
+    assert rows(store, 'SELECT id FROM sessions') == []
+    assert rows(store, "SELECT outcome FROM audit_events WHERE action='auth.login'") == [('failure',)]
+    assert store.login('admin', PASSWORD, IP)[1] == admin
+    assert rows(store, 'SELECT timestamp FROM login_attempts') == []
+
+
+@pytest.mark.parametrize('elapsed', [1, 900])
+def test_replaced_reservation_cannot_be_spent_by_stale_login(account, passwords, monkeypatch, elapsed):
     store, _, now = account
     verify = passwords.verify_password
 
     def replace(encoded, password):
         assert verify(encoded, password)
-        now[0] += 900
+        now[0] += elapsed
         with closing(sqlite3.connect(store.path, timeout=0)) as db, db:
+            original, = db.execute('SELECT id FROM login_attempts').fetchone()
             db.execute('DELETE FROM login_attempts')
-            # SQLite may reuse the same integer primary key after expiry.
-            db.execute("INSERT INTO login_attempts VALUES(NULL,?,'admin',?)", (now[0], IP))
+            # Force key reuse even before expiry so the age check alone cannot pass this test.
+            db.execute("INSERT INTO login_attempts VALUES(?,?,'admin',?)", (original, now[0], IP))
         return True
 
     monkeypatch.setattr(passwords, 'verify_password', replace)

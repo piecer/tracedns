@@ -316,3 +316,67 @@ def test_bad_optional_snapshot_does_not_leave_a_partial_count(tmp_path):
     batch = {'one': {'type': 'A', 'values': ['192.0.2.1']}, 'two': {'ts': [], 'values': 1}}
     assert not record_sightings(tmp_path, 'a.test', batch, 10)
     assert not (tmp_path / 'ip_history.sqlite').exists()
+
+
+@pytest.mark.parametrize('deferred', [False, True])
+def test_counts_never_silently_turn_into_rounded_totals(tmp_path, deferred):
+    data = {'dns': {'type': 'A', 'values': ['192.0.2.1']}}
+    assert ip_history.record_sightings(tmp_path, 'a.test', data, 10)
+    archive = tmp_path / 'ip_history.sqlite'
+    maximum = 2**63 - 1
+    with closing(sqlite3.connect(archive)) as db, db:
+        db.execute('UPDATE ip_history SET observations=?', (maximum - 1,))
+    assert ip_history.record_sightings(tmp_path, 'a.test', data, 20)
+    before = [('a.test', '192.0.2.1', 10, 20, maximum)]
+    assert read_rows(tmp_path) == before
+    # An earlier increment in the same batch must roll back too.
+    batch = {'other': {'type': 'A', 'values': ['192.0.2.0']}, **data}
+    if deferred:
+        with closing(sqlite3.connect(archive)) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            assert not ip_history.record_sightings(tmp_path, 'a.test', batch, 30)
+        pending = 'ip_history_pending.sqlite'
+        queued = read_rows(tmp_path, pending)
+        assert len(queued) == 2
+        assert not ip_history.recover_sightings(tmp_path)
+        assert read_rows(tmp_path, pending) == queued
+    else:
+        assert not ip_history.record_sightings(tmp_path, 'a.test', batch, 30)
+        assert not (tmp_path / 'ip_history_pending.sqlite').exists()
+    assert read_rows(tmp_path) == before
+
+
+def test_pending_accumulation_overflow_preserves_the_entire_previous_batch(tmp_path):
+    pending = 'ip_history_pending.sqlite'
+    data = {'dns': {'type': 'A', 'values': ['192.0.2.1']}}
+    assert ip_history.record_sightings(tmp_path, 'old.test', data, 10)
+    before = read_rows(tmp_path)
+    with closing(sqlite3.connect(tmp_path / 'ip_history.sqlite')) as writer:
+        writer.execute('BEGIN IMMEDIATE')
+        assert not ip_history.record_sightings(tmp_path, 'new.test', data, 20)
+        with closing(sqlite3.connect(tmp_path / pending)) as db, db:
+            db.execute('UPDATE ip_history SET observations=?', (2**63 - 1,))
+        queued = [('new.test', '192.0.2.1', 20, 20, 2**63 - 1)]
+        assert read_rows(tmp_path, pending) == queued
+        batch = {'other': {'type': 'A', 'values': ['192.0.2.0']}, **data}
+        assert not ip_history.record_sightings(tmp_path, 'new.test', batch, 30)
+        assert read_rows(tmp_path, pending) == queued
+    assert read_rows(tmp_path) == before
+    assert ip_history.recover_sightings(tmp_path)
+    assert read_rows(tmp_path) == queued + before
+    assert read_rows(tmp_path, pending) == []
+
+
+def test_inexact_legacy_pending_count_stays_pending(tmp_path):
+    data = {'dns': {'type': 'A', 'values': ['192.0.2.1']}}
+    assert ip_history.record_sightings(tmp_path, 'old.test', data, 10)
+    before = read_rows(tmp_path)
+    with closing(sqlite3.connect(tmp_path / 'ip_history.sqlite')) as writer:
+        writer.execute('BEGIN IMMEDIATE')
+        assert not ip_history.record_sightings(tmp_path, 'new.test', data, 20)
+    pending = 'ip_history_pending.sqlite'
+    with closing(sqlite3.connect(tmp_path / pending)) as db, db:
+        db.execute('UPDATE ip_history SET observations=2.5')
+    assert not ip_history.recover_sightings(tmp_path)
+    assert read_rows(tmp_path) == before
+    assert read_rows(tmp_path, pending) == [('new.test', '192.0.2.1', 20, 20, 2.5)]
