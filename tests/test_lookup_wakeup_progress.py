@@ -243,6 +243,7 @@ def test_real_provider_and_target_transitions_refill_and_retire(tmp_path, monkey
         persist = engine.persist_history_entry
         held = []
         calls = []
+        dispatched = threading.Semaphore(0)
 
         def delayed(*args, **kwargs):
             if not held:
@@ -253,6 +254,7 @@ def test_real_provider_and_target_transitions_refill_and_retire(tmp_path, monkey
 
         def collect(domain, server):
             calls.append((domain.name, server))
+            dispatched.release()
             return success(domain, server)
 
         monkeypatch.setattr(engine, 'persist_history_entry', delayed)
@@ -270,6 +272,13 @@ def test_real_provider_and_target_transitions_refill_and_retire(tmp_path, monkey
             assert app.lookup._take_provider() is None
             assert len(owner.observer.trace) == before, 'unsuccessful selection must stay silent'
         release.set()
+        # This is a progress contract, not a throughput floor for 68 durable
+        # history writes. Observe each real dispatch without waking the lookup
+        # condition. Bound both lack of progress and total fixture lifetime.
+        end = time.monotonic() + 30
+        for index in range(len(domains) * 3):
+            assert dispatched.acquire(timeout=min(4, max(0, end - time.monotonic()))), (
+                'provider dispatch stalled', index, len(calls), len(owner.errors))
         thread.join(4)
         assert not thread.is_alive() and not owner.errors and owner.results[0].complete
         assert wait_for(lambda: not app.lookup.active_providers and not app.lookup.active_targets)

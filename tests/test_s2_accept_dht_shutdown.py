@@ -2,7 +2,7 @@
 import copy
 import json
 import threading
-import time  # noqa: F401 - preserve promoted independent probe AST
+import time
 from pathlib import Path  # noqa: F401 - preserve independent probe AST
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -300,26 +300,41 @@ def test_blocked_force_audit_does_not_stop_full_admissions(tmp_path, monkeypatch
     app.lookup.scheduler = MonitorScheduler(app.cfg)
     job = enqueue(app, ['force.example'])
     entered, release = threading.Event(), threading.Event()
+    dispatched = threading.Condition()
     calls = []
     audit_entry = {}
     def audit(*args, **kwargs):
-        audit_entry.update(thread=threading.current_thread().name, calls=list(calls))
-        entered.set()
+        with dispatched:
+            audit_entry.update(thread=threading.current_thread().name, calls=list(calls))
+            entered.set()
         assert release.wait(12)
     job['_security_store'].audit.side_effect = audit
     def collect(domain, server):
-        calls.append(domain.name)
+        with dispatched:
+            calls.append(domain.name)
+            dispatched.notify_all()
         return success(domain, server)
     monkeypatch.setattr(engine, 'collect_snapshot', collect)
     thread, results, errors = background_scan(app)
     try:
         assert entered.wait(2)
-        progressed = wait_for(lambda: 'target-23.example' in calls, seconds=1)
+        # Detect a stalled dispatch, not the throughput of all durable writes.
+        # Observe only real calls, with a hard stop before the audit rescue.
+        end = time.monotonic() + 8
+        with dispatched:
+            while 'target-23.example' not in calls:
+                count = len(calls)
+                remaining = end - time.monotonic()
+                if remaining <= 0 or not dispatched.wait_for(lambda: len(calls) > count, min(1, remaining)):
+                    break
+            before_release = list(calls)
+        progressed = 'target-23.example' in before_release
         # status is sampled before releasing the arbitrary audit callback.
-        observed = {'calls_before_rescue': list(calls), 'status': app.lookup.status(),
+        observed = {'calls_before_rescue': before_release, 'status': app.lookup.status(),
                     'last_full_target_dispatched': progressed, 'audit_released': release.is_set(),
                     'audit_entry': audit_entry}
         (tmp_path / 'audit-progress-observation.json').write_text(json.dumps(observed, indent=2))
+        assert not observed['audit_released'] and observed['status']['audit']['active'] == 1
         assert progressed, f'full admission missed its deadline while audit remained blocked: {observed!r}'
     finally:
         cleanup(app, thread, release)
