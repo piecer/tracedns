@@ -90,13 +90,14 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
         try:
             thread = threading.Thread(target=observer.serve_forever)
             thread.start()
-            result = subprocess.run(['node', 'tests/ai_settings_application_browser.js',
-                                     f'http://127.0.0.1:{app.client.port}',
-                                     f'http://127.0.0.1:{observer.server_port}', url + '/v1',
-                                     scenario, str(tmp_path)], cwd=ROOT,
-                                    env={**os.environ, 'AI_TEST_NATIVE_SETTINGS': json.dumps(app.native)},
-                                    capture_output=True, text=True, timeout=100)
-            assert result.returncode == 0, result.stdout + result.stderr
+            with readiness.browser_cpu_scope() if readiness is not None else nullcontext():
+                result = subprocess.run(['node', 'tests/ai_settings_application_browser.js',
+                                         f'http://127.0.0.1:{app.client.port}',
+                                         f'http://127.0.0.1:{observer.server_port}', url + '/v1',
+                                         scenario, str(tmp_path)], cwd=ROOT,
+                                        env={**os.environ, 'AI_TEST_NATIVE_SETTINGS': json.dumps(app.native)},
+                                        capture_output=True, text=True, timeout=100)
+                assert result.returncode == 0, result.stdout + result.stderr
             receipt = json.loads((tmp_path / 'acceptance.json').read_text())
             assert receipt['scope'] == 'authenticated-real-api-controlled-provider'
             assert receipt['scenario'] == scenario
@@ -208,12 +209,13 @@ def test_actual_ai_settings_privacy_refusal_browser(app, tmp_path, scenario):
         try:
             thread.start()
             started = True
-            result = subprocess.run(['node', 'tests/ai_settings_privacy_refusal_browser.js',
-                                     f'http://127.0.0.1:{app.client.port}',
-                                     f'http://127.0.0.1:{server.server_port}', url + '/v1',
-                                     scenario, str(tmp_path)], cwd=ROOT,
-                                    capture_output=True, text=True, timeout=100)
-            assert result.returncode == 0, result.stdout + result.stderr
+            with readiness.browser_cpu_scope():
+                result = subprocess.run(['node', 'tests/ai_settings_privacy_refusal_browser.js',
+                                         f'http://127.0.0.1:{app.client.port}',
+                                         f'http://127.0.0.1:{server.server_port}', url + '/v1',
+                                         scenario, str(tmp_path)], cwd=ROOT,
+                                        capture_output=True, text=True, timeout=100)
+                assert result.returncode == 0, result.stdout + result.stderr
             assert not failures
             receipt = json.loads((tmp_path / 'refusal.json').read_text())
             assert receipt == {'scope': 'native-strict-refusal-controlled-clock-pause', 'phase': scenario,

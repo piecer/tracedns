@@ -4,13 +4,44 @@ Only the exact read-model worker's capture callback is parked. It has not yet
 acquired config/model locks or created any source/receipt budget. Foreground
 checks, CAS, hard invalidations and all provider owners remain native. The idle
 AI workers do not exist before the enabling Save; readiness never waits for them.
+On multi-CPU Linux, launch the controlled browser away from receipt encoding.
+This removes one competitor, not arbitrary host preemption or native refusals.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import json
+import os
+import sys
 import threading
 import time
 
 import pytest
+
+
+@contextmanager
+def _thread_cpus(original, target):
+    # Linux pid 0 means only the calling thread. Never widen its allowed set.
+    if not target or not target <= original:
+        raise ValueError('target CPUs must be a nonempty subset of the original affinity')
+    primary = None
+    try:
+        os.sched_setaffinity(0, target)
+        yield
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        try:
+            os.sched_setaffinity(0, original)
+        except OSError:
+            if primary is None:
+                raise
+            try:
+                note = getattr(primary, 'add_note', None)
+                if note is not None:
+                    note('secondary thread affinity restoration failure')
+            except BaseException:
+                pass  # A secondary annotation cannot replace a launch/encode failure.
 
 
 @dataclass
@@ -33,7 +64,27 @@ class SettingsReadiness:
         self._requests = []
         self._request_count = 0
         self._request_capture_failed = False
+        self._receipt_cpu = None
         self._patch = pytest.MonkeyPatch()
+
+    @contextmanager
+    def browser_cpu_scope(self):
+        # The real HTTP server is already running. Node and its descendants
+        # inherit the launch thread's mask; existing server threads do not.
+        allowed = os.sched_getaffinity(0) if sys.platform.startswith('linux') else set()
+        if len(allowed) < 2:
+            yield
+            return
+        reserved = max(allowed)
+        with _thread_cpus(allowed, allowed - {reserved}):
+            with self._lock:
+                assert self._receipt_cpu is None
+                self._receipt_cpu = reserved
+            try:
+                yield
+            finally:
+                with self._lock:
+                    self._receipt_cpu = None
 
     def __enter__(self):
         from http_api import ai_settings
@@ -43,6 +94,7 @@ class SettingsReadiness:
         def encode_observed(ctx, payload, *, post):
             # Observe before the real encoder creates its budget. Never copy
             # payloads, replace its result, or make observation a native gate.
+            cpu = None
             try:
                 if (ctx.shared_config is self.app.config and ctx.config_lock is self.app.core.cfg.lock
                         and ctx.read_model is self.model):
@@ -51,6 +103,9 @@ class SettingsReadiness:
                     else:
                         try:
                             window = self._window
+                            parked = window is not None and window.entered.is_set() and not window.release.is_set()
+                            if parked:
+                                cpu = self._receipt_cpu
                             self._request_count = min(self._request_count + 1, 1000000)
                             if type(post) is not bool or len(self._requests) >= 32:
                                 self._request_capture_failed = True
@@ -60,14 +115,17 @@ class SettingsReadiness:
                                                    if value is window), None),
                                     'operation': ('save_commit' if ctx is self.app.core.service
                                                   else 'save_response') if post else 'load',
-                                    'model_parked': (window is not None and window.entered.is_set()
-                                                     and not window.release.is_set()),
+                                    'model_parked': parked,
                                     'bindings_unchanged': self._bindings_unchanged(),
                                 })
                         finally:
                             self._lock.release()
             except BaseException:
                 self._request_capture_failed = True
+            if cpu is not None:
+                # Migrate before the real encoder starts its wall-clock budget.
+                with _thread_cpus(os.sched_getaffinity(0), {cpu}):
+                    return encode(ctx, payload, post=post)
             return encode(ctx, payload, post=post)
 
         def capture_ready(previous):
