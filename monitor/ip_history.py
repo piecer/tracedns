@@ -23,10 +23,12 @@ _SCHEMA = '''CREATE TABLE IF NOT EXISTS main.ip_history (
     observations INTEGER NOT NULL CHECK(observations > 0),
     PRIMARY KEY(target, ip)
 ) WITHOUT ROWID'''
-_UPSERT = '''INSERT INTO main.ip_history(target,ip,first_seen,last_seen,observations)
+_UPSERT = """INSERT INTO main.ip_history(target,ip,first_seen,last_seen,observations)
     VALUES(?,?,?,?,?) ON CONFLICT(target,ip) DO UPDATE SET
     first_seen=min(first_seen,excluded.first_seen),
-    last_seen=max(last_seen,excluded.last_seen), observations=observations+excluded.observations'''
+    last_seen=max(last_seen,excluded.last_seen), observations=observations+excluded.observations
+    WHERE typeof(observations)='integer' AND observations>0
+      AND typeof(observations+excluded.observations)='integer'"""
 
 
 def _private_uri(history_dir, filename, *, create=True):
@@ -68,6 +70,10 @@ def _sightings(target, snapshots, observed_at):
 
 
 def _merge(db, rows):
+    # SQLite promotes overflowing sums to REAL. Reject an inexact pending
+    # count before INSERT, and use the row count below to catch skipped UPDATEs.
+    if any(type(row[4]) is not int or row[4] <= 0 for row in rows):
+        raise sqlite3.DatabaseError('Invalid IP observation count')
     db.execute(_SCHEMA)
     if db.executemany(_UPSERT, rows).rowcount != len(rows):
         raise sqlite3.DatabaseError('Incomplete IP history merge')

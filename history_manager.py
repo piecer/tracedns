@@ -138,6 +138,40 @@ def _decode_history(data):
     return history_document(data)
 
 
+def _finish_history_move(history_dir, previous):
+    # The new link must be durable before the last old name is removed.
+    _sync_directory(history_dir)
+    os.unlink(previous)
+    _sync_directory(history_dir)
+
+
+def _history_sources(history_dir, names):
+    # Retire aliases before touching a damaged canonical file. Otherwise a
+    # failed quarantine could make an old alias authoritative on next startup.
+    inventory = {name: os.lstat(os.path.join(history_dir, name)) for name in names if name.endswith('.json')}
+    if any(not stat.S_ISREG(info.st_mode) for info in inventory.values()):
+        raise OSError('Unsafe history file')
+    sources = {}
+    for filename, info in inventory.items():
+        try:
+            target = unquote(filename[:-5], errors='strict')
+            canonical = os.path.basename(history_file_path(history_dir, target))
+        except UnicodeError:
+            _quarantine(history_dir, filename)
+            continue
+        if filename != canonical and canonical in inventory:
+            if os.path.samestat(info, inventory[canonical]):
+                # Interrupted link/unlink migration, not a second snapshot.
+                _finish_history_move(history_dir, os.path.join(history_dir, filename))
+            else:
+                _quarantine(history_dir, filename)
+            continue
+        if target in sources:
+            raise OSError('Ambiguous history filenames')
+        sources[target] = filename, info
+    return sources
+
+
 def load_history_files(history_dir):
     """Restore canonical and legacy snapshots. Never treat I/O errors as empty history."""
     history = {}
@@ -145,20 +179,25 @@ def load_history_files(history_dir):
         names = os.listdir(history_dir)
     except FileNotFoundError:
         return history
-    for filename in names:
-        if not filename.endswith('.json'):
-            continue
+    for target, (filename, expected) in _history_sources(history_dir, names).items():
         path = os.path.join(history_dir, filename)
-        if not stat.S_ISREG(os.lstat(path).st_mode):
-            raise OSError('Unsafe history file')
         try:
-            with open(path, 'r', encoding='utf-8') as stream:
+            flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+            with os.fdopen(os.open(path, flags), encoding='utf-8') as stream:
+                if not os.path.samestat(expected, os.fstat(stream.fileno())):
+                    raise OSError('History file changed during startup')
                 entry = _decode_history(json.load(stream, object_pairs_hook=_unique_object,
                                                   parse_constant=_reject_constant))
         except (ValueError, RecursionError):
             _quarantine(history_dir, filename)
             continue
-        history[unquote(filename[:-5])] = entry
+        canonical = history_file_path(history_dir, target)
+        if path != canonical:
+            # Writers and removal address only the canonical path. Link first
+            # so even a late arrival cannot be overwritten during migration.
+            os.link(path, canonical, follow_symlinks=False)
+            _finish_history_move(history_dir, path)
+        history[target] = entry
     return history
 
 
@@ -206,7 +245,9 @@ def persist_history_entry(history_dir, domain, history_obj, *, commit=None, deta
         with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=history_dir,
                                          prefix='.history-', suffix='.tmp', delete=False) as f:
             tmp_fn = f.name
-            json.dump(to_write, f, indent=2, ensure_ascii=False)
+            # Match startup and retry encoding: never publish a file that
+            # would be quarantined on restart for a non-finite number.
+            json.dump(to_write, f, indent=2, ensure_ascii=False, allow_nan=False)
             f.flush()
             os.fsync(f.fileno())
         if commit is not None:

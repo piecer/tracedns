@@ -459,13 +459,17 @@ class SecurityStore:
             # Compare the complete verified row, not just the login name or hash.
             if db.execute('SELECT * FROM users WHERE id=?', (user['id'],)).fetchone() != user:
                 return None
+            # Pruning is demand-driven. A slow verifier can outlive its own
+            # reservation even when no other login has touched the table.
+            now = self.clock()
+            if reservation.started <= now - _LOGIN_WINDOW_SECONDS:
+                return None
             # Expiry can retire a pending attempt. A recycled integer key
             # alone is not proof that we still own it.
             spent = db.execute('DELETE FROM login_attempts WHERE id=? AND timestamp=? AND username=? AND source_ip IS ?',
                                (reservation.id, reservation.started, user['username'], source_ip))
             if spent.rowcount != 1:
                 return None
-            now = self.clock()
             token = secrets.token_urlsafe(32)
             db.execute('DELETE FROM sessions WHERE expires<=? OR last_seen<=?',
                        (now, now - self.idle_seconds))
