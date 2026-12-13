@@ -154,15 +154,20 @@ def test_repository_satisfies_maintainability_contract():
     assert result.returncode == 0, result.stdout + result.stderr
     report = json.loads(result.stdout)
     assert report['violations'] == []
-    assert report['measurements']['http_api_handlers.py']['lines'] <= 1950
-    assert report['measurements']['dns_frontend.js']['lines'] <= 7120
+    measurements = report['measurements']
+    assert measurements['http_api_handlers.py']['lines'] <= 1250
+    assert measurements['tracedns/ip_list.py']['lines'] <= 800
+    assert measurements['http_api/relationship_handlers.py']['functions']['handle_ip_relationship_analysis'] <= 550
+    assert measurements['http_api/relationship_topology.py']['lines'] <= 330
+    assert measurements['dns_frontend.js']['lines'] <= 7020
+    assert measurements['static/history_view.js']['lines'] <= 150
 
 
 @pytest.mark.parametrize('role', ['admin', 'operator', 'viewer'])
 def test_feature_assets_have_exact_authenticated_get_permissions(role):
     from security.policy import allowed
 
-    for name in ('delivery_health.js', 'ai_settings.js'):
+    for name in ('delivery_health.js', 'ai_settings.js', 'static/history_view.js'):
         assert allowed(role, 'GET', '/' + name)
         assert not allowed(None, 'GET', '/' + name)
         assert not allowed(role, 'POST', '/' + name)
@@ -186,6 +191,7 @@ def raw_get(client, path):
 def test_feature_assets_are_served_by_real_authenticated_handler(app, role):
     _, administrator, _ = app
     assert raw_get(administrator, '/delivery_health.js')[0] == 401
+    assert raw_get(administrator, '/static/history_view.js')[0] == 401
     assert raw_get(administrator, '/ai_settings.js')[0] == 401
     assert administrator.login()[0] == 200
     client = administrator
@@ -203,7 +209,7 @@ def test_feature_assets_are_served_by_real_authenticated_handler(app, role):
             'current_password': password, 'new_password': replacement,
         })[0] == 200
         assert client.login(username, replacement)[0] == 200
-    for name in ('delivery_health.js', 'ai_settings.js'):
+    for name in ('delivery_health.js', 'ai_settings.js', 'static/history_view.js'):
         status, content_type, body = raw_get(client, '/' + name)
         assert status == 200
         assert content_type.split(';')[0] in ('application/javascript', 'text/javascript')

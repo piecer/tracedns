@@ -156,15 +156,23 @@ def test_ci_retained_inventories_include_runtime_and_installer():
 
 
 def test_ci_bootstraps_every_new_application_and_tool_environment():
-    lines = (ROOT / ".github/workflows/ci.yml").read_text().splitlines()
+    import yaml
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     environments = []
-    for index, line in enumerate(lines):
-        if not line.strip().startswith("python -m venv "):
-            continue
-        command = shlex.split(line.strip())
-        environment = command[3]
-        environments.append(environment)
-        assert shlex.split(lines[index + 1].strip()) == [
-            environment + "/bin/python", "-m", "pip", "install", "-r", "requirements-bootstrap.txt",
-        ]
-    assert len(environments) == 8  # includes the standalone coverage app/tools pair
+    for name, job in jobs.items():
+        for step in job["steps"]:
+            lines = step.get("run", "").splitlines()
+            for index, line in enumerate(lines):
+                if not line.strip().startswith("python -m venv "):
+                    continue
+                environment = shlex.split(line)[3]
+                environments.append((name, environment))
+                assert shlex.split(lines[index + 1]) == [
+                    environment + "/bin/python", "-m", "pip", "install", "-r", "requirements-bootstrap.txt",
+                ]
+    # Only lint and the auditor use the isolated tools; pytest runs in the candidate.
+    assert sorted(environments) == sorted([
+        ("unit", ".venv"), ("relationship-coverage", ".venv"), ("browser", ".venv"),
+        ("lint", "$RUNNER_TEMP/ci-tools"), ("dependency-audit", "$RUNNER_TEMP/ci-tools"),
+        ("dependency-audit", ".venv"),
+    ])

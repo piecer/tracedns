@@ -1,5 +1,7 @@
 """Account lifecycle, denial paths and audit exports through real HTTP."""
 import json
+import sqlite3
+from contextlib import closing
 from unittest.mock import patch
 
 import pytest
@@ -61,6 +63,30 @@ def test_audit_filtering_and_atomic_failure(app):
     assert cfg.get('_config_revision', 0) == 0
     code, me = client.call('GET', '/auth/me')
     assert code == 200 and not me['audit_available']
+
+
+def test_sampled_denial_is_not_evidence_of_audit_recovery(app):
+    store, admin, config = app
+    assert admin.login()[0] == 200
+    anonymous = Client(admin.port)
+    for _ in range(3):
+        assert anonymous.call('GET', '/results')[0] == 401
+    assert store.audit_list(action='access.denied')['total'] == 3
+    with closing(sqlite3.connect(store.path)) as db:
+        db.execute("CREATE TRIGGER deny_audit BEFORE INSERT ON audit_events "
+                   "BEGIN SELECT RAISE(ABORT,'unavailable'); END")
+        update = {'domains': [], 'revision': 0}
+        assert admin.call('POST', '/config', update)[0] == 503
+        assert admin.call('GET', '/auth/me')[1]['audit_available'] is False
+        # The fourth denial is deliberately sampled out without an INSERT.
+        assert anonymous.call('GET', '/results')[0] == 401
+        assert store.audit_list(action='access.denied')['total'] == 3
+        assert admin.call('GET', '/auth/me')[1]['audit_available'] is False
+        assert admin.call('POST', '/config', update)[0] == 503
+        assert config.get('_config_revision', 0) == 0
+        db.execute('DROP TRIGGER deny_audit')
+    assert admin.call('POST', '/config', update)[0] == 200
+    assert admin.call('GET', '/auth/me')[1]['audit_available'] is True
 
 
 def test_transport_and_bad_inputs(app):

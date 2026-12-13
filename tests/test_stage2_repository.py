@@ -32,21 +32,27 @@ def test_failed_postcommit_cleanup_warns_and_blocks_readd_until_retry(tmp_path):
 
 def test_startup_excludes_orphans_and_blocks_readd_across_restart(tmp_path):
     persist_history_entry(str(tmp_path), 'deleted.test', {'events': [], 'current': {}})
-    # Even malformed orphan files must not escape cleanup discovery.
-    with open(history_file_path(str(tmp_path), 'broken.test'), 'w') as stream:
-        stream.write('{')
-    for _ in range(2):
+    # Even orphan files arriving *after* the loader must not escape cleanup.
+    for attempt in range(2):
         history = load_history_files(str(tmp_path))
+        if attempt == 0:
+            with open(history_file_path(str(tmp_path), 'broken.test'), 'w') as stream:
+                stream.write('{')
         current = {'deleted.test': {'dns': {'values': ['192.0.2.1']}}}
         with patch('monitor.repository.os.unlink', side_effect=PermissionError()):
             repo = MonitorStateRepository(current, history, str(tmp_path), [], startup=True)
             assert current == history == {}
             with pytest.raises(ValueError, match='history_cleanup_pending'):
                 repo.validate_config({'domains': ['deleted.test']})
+            if attempt == 1:
+                # Quarantine already separated the evidence from the active name.
+                repo.validate_config({'domains': ['broken.test']})
+                continue
             with pytest.raises(ValueError, match='history_cleanup_pending'):
                 repo.validate_config({'domains': ['broken.test']})
     assert repo.retry_cleanup() == []
-    assert list(tmp_path.iterdir()) == []
+    backup, = tmp_path.iterdir()
+    assert backup.name.startswith('broken.test.json.corrupt-') and backup.read_bytes() == b'{'
 
 
 def test_query_failure_threshold_does_not_leak_into_readded_generation(tmp_path):

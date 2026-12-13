@@ -54,7 +54,9 @@ class HttpSecurity:
         try:
             result = self.store.audit(handler.principal, action, outcome=outcome,
                                       request_id=handler.request_id, source_ip=handler.source_ip, **kwargs)
-            self.audit_error = False
+            # A sampled-out denial never wrote to the database.
+            if result is not None:
+                self.audit_error = False
             return result
         except Exception:
             self.audit_error = True
@@ -106,21 +108,24 @@ class HttpSecurity:
                 original = handler.api_legacy_methods.get(handler.command, original)
             if handler.command == 'GET' and path in PUBLIC:
                 return self.page(handler, path)
+            if handler.command == 'GET' and path == '/healthz':
+                # Liveness only. No session touch, provider lookup, database query or diagnostics.
+                return send_json(handler, {'status': 'ok'})
             if self.store is None:
                 raise SecurityError('Security database unavailable', 503)
             jar = self.cookies(handler)
             token = jar.get('td_session', '')
             handler.session_token = token
             if path == '/auth/csrf' and handler.command == 'GET':
-                principal = self.store.authenticate(token)
-                if principal:
+                if token and self.store.authenticate(token, touch=False):
                     return send_json(handler, {'csrf_token': self.csrf(token)})
                 pre = str(int(time.time())) + '.' + secrets.token_urlsafe(24)
                 signed = pre + '.' + self.csrf(pre)
                 self.cookie(handler, 'td_pre', signed)
                 return send_json(handler, {'csrf_token': self.csrf(signed)})
             data = {}
-            if handler.command in ('POST', 'PUT', 'DELETE', 'PATCH'):
+            write = handler.command in ('POST', 'PUT', 'DELETE', 'PATCH')
+            if write:
                 limit = (16384 if path.startswith(('/auth/', '/admin/')) else handler.max_body_bytes)
                 if path in RESEND_PATHS:
                     limit = min(limit, RESEND_MAX_BODY)
@@ -171,10 +176,16 @@ class HttpSecurity:
                 self.cookie(handler, 'td_session', new_token)
                 self.cookie(handler, 'td_pre', '', delete=True)
                 return send_json(handler, {'user': user, 'csrf_token': self.csrf(new_token)})
-            if handler.command == 'GET' and path.startswith('/ai/'):
-                handler.principal = self.store.authenticate(token, touch=False)
-            else:
-                handler.principal = self.store.authenticate(token)
+            # The shared wrapper sends CSRF even on passive polls. Only an
+            # explicit, session-bound /auth/me signal counts as an active GET.
+            activity = (handler.command == 'GET' and path == '/auth/me'
+                        and handler.headers.get('X-TraceDNS-Activity') == '1')
+            if activity and handler.headers.get('Origin', handler.expected_origin) != handler.expected_origin:
+                raise SecurityError('Invalid origin', 403)
+            needs_csrf = activity or handler.command != 'GET' or external_read(path, qs)
+            csrf = handler.headers.get('X-CSRF-Token', '')
+            valid_csrf = needs_csrf and csrf.isascii() and hmac.compare_digest(csrf, self.csrf(token))
+            handler.principal = self.store.authenticate(token, touch=(write or activity) and valid_csrf)
             if not handler.principal:
                 if handler.command == 'GET' and (path == '/' or path.endswith('.html')):
                     handler.send_response(303)
@@ -182,8 +193,7 @@ class HttpSecurity:
                     handler.end_headers()
                     return
                 raise SecurityError('Authentication required', 401)
-            needs_csrf = handler.command != 'GET' or external_read(path, qs)
-            if needs_csrf and not hmac.compare_digest(handler.headers.get('X-CSRF-Token', ''), self.csrf(token)):
+            if needs_csrf and not valid_csrf:
                 raise SecurityError('Invalid CSRF token', 403)
             if not allowed(handler.principal['role'], handler.command, path, qs, data):
                 raise SecurityError('Permission denied', 403)

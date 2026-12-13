@@ -43,6 +43,7 @@ function environment(transport){
   context.window=context;
   vm.runInContext(fs.readFileSync('auth_frontend.js','utf8'),context);
   vm.runInContext(fs.readFileSync('delivery_health.js','utf8'),context);
+  vm.runInContext(fs.readFileSync('static/history_view.js','utf8'),context);
   vm.runInContext(fs.readFileSync('ai_settings.js','utf8'),context);
   return {context,timers,elements,node,listeners,redirects, async tick(ms){
     now+=ms;

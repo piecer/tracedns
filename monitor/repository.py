@@ -59,7 +59,7 @@ class MonitorStateRepository:
             for domain in normalized_domain_specs(domains)
         }
         if startup:
-            # Discover malformed files too: the history loader skips them.
+            # Include late .json files; quarantined evidence must survive orphan cleanup.
             from urllib.parse import unquote
             names = set(current) | set(history)
             if history_dir:

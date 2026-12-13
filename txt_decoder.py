@@ -1003,8 +1003,13 @@ def _build_custom_decoder(steps: list, *, label: str):
             return None
 
     _precompile_steps_regex(steps, label=label)
+    import regex_safety
 
     def decoder(txt_values, domain=None, **kwargs):
+        with regex_safety.decoder_search() as search:
+            return decode(txt_values, search)
+
+    def decode(txt_values, search):
         out = []
         seen = set()
         for v in txt_values or []:
@@ -1017,7 +1022,7 @@ def _build_custom_decoder(steps: list, *, label: str):
                     try:
                         if op == 'regex':
                             pat = step.get('pattern')
-                            m = re.search(pat, cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore')))
+                            m = search(pat, cur if isinstance(cur, str) else (cur.decode('ascii', errors='ignore')))
                             if not m:
                                 error = True
                                 break
@@ -1063,6 +1068,8 @@ def _build_custom_decoder(steps: list, *, label: str):
                         else:
                             error = True
                             break
+                    except regex_safety.RegexExecutionError:
+                        raise  # Never publish a partial result after a timeout.
                     except Exception:
                         error = True
                         break

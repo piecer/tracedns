@@ -11,7 +11,7 @@ async function openView(page, origin, testInfo) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await loginView(page, origin);
-  for(const name of ['dns_frontend.js', 'delivery_health.js', 'ai_settings.js']) {
+  for(const name of ['dns_frontend.js', 'delivery_health.js', 'ai_settings.js', 'static/history_view.js']) {
     const response = await page.request.get(origin + '/' + name);
     expect(response.status()).toBe(200);
     const bytes = await response.body();

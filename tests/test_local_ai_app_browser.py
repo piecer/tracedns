@@ -58,7 +58,7 @@ CASE_SCHEDULES = {
 
 def source_manifest():
     paths = [ROOT / name for name in ("dns_frontend.html", "dns_frontend.js", "dns_frontend.css",
-             "auth_frontend.js", "delivery_health.js", "ai_settings.js", "domain_verify_vt.js",
+             "auth_frontend.js", "delivery_health.js", "static/history_view.js", "ai_settings.js", "domain_verify_vt.js",
              "local_ai_frontend.js", "local_ai_frontend.css", "http_server.py",
              "http_api_handlers.py", "tests/local_ai_app_fixture.py", "tests/local_ai_app_browser.js",
              "tests/test_local_ai_app_browser.py", "tests/test_local_ai_browser_readiness.py",
@@ -68,7 +68,7 @@ def source_manifest():
              "tests/test_local_ai_provider.py", "tests/test_stage3_core_runtime.py",
              "tests/local_ai_error_diagnostics.py", "tests/local_ai_privacy_diagnostics.py",
              "tests/local_ai_store_diagnostics.py")]
-    for directory in ("local_ai", "http_api", "security", "monitor"):
+    for directory in ("local_ai", "http_api", "security", "monitor", "tracedns"):
         paths.extend((ROOT / directory).glob("*.py"))
     return {str(p.relative_to(ROOT)): {"sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
             "size": p.stat().st_size, "mode": oct(p.stat().st_mode & 0o777)} for p in sorted(set(paths))}

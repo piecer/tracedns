@@ -24,6 +24,71 @@ DB 및 상위 디렉터리는 서비스 계정만 읽고 쓸 수 있어야 한�
 
 `--insecure-http`은 기본적으로 loopback 바인딩에서만 허용된다. 신뢰된 내부망에서만 필요한 경우 `--allow-insecure-remote-http`와 `--public-origin http://<host>:<port>`를 함께 주어 원격 HTTP를 명시적으로 허용할 수 있다. 이 모드는 비밀번호·세션 쿠키·DNS 결과가 TLS 없이 전송되므로 인터넷, Wi-Fi, VPN 공유망에서는 사용하지 않는다.
 
+## Docker와 systemd
+
+두 예시 모두 한 인스턴스만 상태 디렉터리를 사용한다. HTTPS를 종료하는 프록시에서
+공개 `Host`를 유지하고, 외부의 `X-Forwarded-For`를 버린 뒤 실제 클라이언트 IP
+하나로 교체한다. 신뢰된 프록시가 아니면 전달 헤더를 무시한다. 프록시를 지정하지
+않으면 뒤의 모든 사용자가 같은 IP 제한을 공유할 수 있다. 프록시에서도 로그인 요청
+빈도와 연결 수를 제한한다. 백엔드 포트를 외부에 직접 공개하지 않는다.
+
+저장소 루트에서 Docker 이미지를 만들고 **새 빈 볼륨에서 한 번만** 관리자를 생성한다.
+기본 이미지는 ENS를 포함하며 개발·테스트 패키지를 설치하지 않는다. 서비스 프로세스는
+UID/GID 10001이다. 바인드 마운트로 바꾸면 해당 소유자와 0700 권한을 먼저 준비한다.
+
+```bash
+docker build -t tracedns:local .
+docker volume create tracedns-data
+docker run --rm -it -v tracedns-data:/var/lib/tracedns tracedns:local \
+  python -m security.cli --db /var/lib/tracedns/security/auth.sqlite bootstrap admin
+docker run -d --name tracedns --restart unless-stopped --cap-drop ALL --read-only --tmpfs /tmp \
+  -p 127.0.0.1:8000:8000 -v tracedns-data:/var/lib/tracedns \
+  -e TRACEDNS_PUBLIC_ORIGIN=https://tracedns.example tracedns:local
+docker inspect --format '{{.State.Health.Status}}' tracedns
+```
+
+`tracedns.example`을 실제 공개 호스트로 바꾼다. 실제 TCP 피어 주소와 그 피어의
+독점 사용을 확인한 경우에만 `-e TRACEDNS_TRUSTED_PROXY=<IP>`를 추가한다.
+컨테이너에서 보이는 피어가 호스트의 loopback 주소와 같다고 가정하지 않는다.
+첫 실행은 설정이 없을 때만 빈 예제를 복사한다. 컨테이너를 교체해도 같은 볼륨을
+다시 연결한다. 시크릿이나 운영 설정을 이미지에 복사하지 않는다.
+
+systemd는 별도 대안이다. 로그인 불가능한 `tracedns` 시스템 사용자와 동명 그룹,
+`/opt/tracedns`에 서비스가 수정할 수 없는 코드와 `.venv`를 준비한다. 저장소 루트에서
+다음은 **신규 설치**에만 실행한다. 기존 설정을 덮어쓰지 않는다.
+
+```bash
+cd /opt/tracedns
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements-bootstrap.txt
+.venv/bin/python -m pip install -r requirements-ens.txt
+.venv/bin/python -m pip check
+sudo install -d -m 0700 -o tracedns -g tracedns /var/lib/tracedns
+sudo install -m 0600 -o tracedns -g tracedns dns_config.json_example /var/lib/tracedns/dns_config.json
+sudo -u tracedns .venv/bin/python -m security.cli --db /var/lib/tracedns/security/auth.sqlite bootstrap admin
+sudo install -m 0644 deploy/tracedns.service /etc/systemd/system/tracedns.service
+```
+
+설치한 unit의 `TRACEDNS_PUBLIC_ORIGIN`과 신뢰할 로컬 프록시 주소를 확인·수정한 뒤
+`sudo systemctl daemon-reload`와 `sudo systemctl enable --now tracedns`를 실행한다.
+`curl -fsS -H 'Host: tracedns.example' http://127.0.0.1:8000/healthz`는 `{"status":"ok"}`만
+반환한다. 생존 확인이지 저장소나 제공자 준비 상태가 아니다. 전송·관측 장애는
+operator/admin으로 `/delivery-health?progress=1`에서 확인한다.
+
+## 로그인, 유휴 만료와 감사량
+
+- 검증 전에 시도를 저장한다. 15분 창에서 실패·진행 중 시도는 사용자와 IP 조합당
+  5회, IP당 10회까지다. 다른 IP의 같은 이름은 최대 0.5초 지연만 적용한다.
+  동시에 처리할 로그인 2개가 이미 사용 중이면 429가 발생할 수 있다.
+  DB 전체의 유효한 시도 기록이 10,000건에 도달하면 기존 기록을 밀어내지 않고
+  자리가 날 때까지 신규 로그인에 429를 반환한다. 기존 세션 조회는 계속 가능하다.
+- 일반 GET과 자동 갱신은 유휴 시간을 연장하지 않는다. 세션 CSRF를 확인한 쓰기 및
+  사용자 입력에 따른 명시적 활동 신호만 갱신한다. 기록 간격은 60초와 유휴 제한의
+  절반 중 짧은 값이다. 기본 유휴 30분, 절대 만료 12시간이다.
+- 실패 로그인, 제한 로그인, 익명 접근 거부는 각각 최근 60초 동안 출발지당 3건,
+  전체 8건까지만 감사한다. 이 표본 한도는 저장소 인스턴스가 재시작하면 초기화된다.
+  전체 시도 횟수나 DB 용량의 절대 상한이 아니다. 인증 성공과 인증된 작업은 생략하지 않는다.
+
 ## 외부 REST API / AI 클라이언트
 
 `/api/v1`은 기존 UI와 동일한 세션·CSRF·역할·감사 경계를 통과한다.
@@ -81,6 +146,43 @@ admin은 계정 생성·역할 변경·비활성화·임시 비밀번호 재설�
 
 감사 DB에 기록할 수 없으면 신규 사용자 작업은 503으로 차단된다. 기존 DNS 관측 루프는 유지되며 로그인한 UI에 감사 저장 장애가 표시된다. 재시작 시 완료되지 않은 intent는 `unknown`으로 보존한다.
 
+<a id="history"></a>
+## 관측 이력 보존과 복구
+
+`<config-path>.history`는 서비스 전용 디렉터리로 유지한다. 대상별 JSON은 최근 변경
+1,000건을 보관한다. `meta.events_discarded`는 누락된 과거 변경 수의 하한이다.
+기존 파일이 이미 잘려 있었다면 그 이전 누락 수는 복원할 수 없다. 시작 시 잘리거나
+지원하지 않는 형식의 파일은 같은 디렉터리에 `.corrupt-<ID>`를 붙여 원본 그대로
+격리한다. 로그의 `quarantine_id`로 찾는다. 읽기나 격리 자체에 실패하면 시작하지
+않는다. 서비스 중지 후 별도 복사본에서만 조사하고 새 관측 파일을 덮어쓰지 않는다.
+
+`ip_history.sqlite`는 관리 IP와 AAAA 응답의 IPv6 주소를 보관한다. AAAA 주소를
+집계해도 알림 대상에는 추가하지 않는다. 승인된 새 제공자 응답 하나에서 같은 주소는
+한 번만 세고 여러 서버의 응답과 다음 주기의 같은 응답은 각각 센다. 원본 문자열 전부나 과거 JSON을
+소급 집계하지 않는다. 이전 정상값 재사용과 전송 재시도도 새 관측이 아니다.
+대상을 삭제하면 활성 JSON은 제거되지만 격리 원본과 장기 집계는 남는다. 같은 대상
+식별자를 재등록하면 기존 집계에 이어진다. 첫 IP 관측 이후 읽기 전용 조회 예시:
+
+```bash
+sqlite3 -readonly /var/lib/tracedns/dns_config.json.history/ip_history.sqlite \
+  'SELECT target, ip, datetime(first_seen,"unixepoch"), datetime(last_seen,"unixepoch"), observations FROM ip_history ORDER BY last_seen DESC LIMIT 100;'
+```
+
+시각은 UTC다. 집계와 JSON·전송 원장은 별도 트랜잭션이다. 잠금 경합으로 집계 쓰기가
+시작되지 않았거나 롤백이 확인되면 같은 디렉터리의 `ip_history_pending.sqlite`에
+대상·IP별 최초/최종 시각과 횟수만 임시 보관한다. 시작 시, 다음 집계 성공 시, 주기적인
+유지보수 시 각각 최대 256개 키를 병합한다. 병합 전까지 위 조회에는 대기분이 빠진다.
+두 DB의 기본 DELETE 저널 모드를 유지한다. 두 파일의 변경을 한 트랜잭션으로 처리할 수
+없으면 병합하지 않는다. 대기 DB를 임의로 삭제하거나 한쪽만 복원하지 않는다.
+
+집계 저장 지연이나 실패 시에도 관측은 계속한다. `history_persistence` 진단은 이후
+저장이 성공해도 현재 프로세스에서 유지된다. `IP history write deferred`는 대기 저장,
+`IP history write failed`는 누락 가능성을 뜻한다. 대기 DB의 데이터 파일 한도(기본
+16 MiB), 디스크 부족, 저장 도중 비정상 종료 등으로 집계는 불완전할 수 있다. 커밋 결과가
+불확실한 직접 쓰기는 중복 방지를 위해 재생하지 않는다. 집계와 격리본은 자동 만료하지 않는다.
+
 ## 백업과 복구
 
-서비스를 중지한 뒤 private DB, `-wal`, `-shm`을 일관된 백업에 포함한다. 복원본의 소유자·권한을 검증하고, 필요하면 서버 로컬에서 `reset-password USER`를 실행한다. 감사 이벤트를 임의 수정하지 않는다.
+설정, 보안 디렉터리와 `.history` 디렉터리 전체(격리본, IP 집계, 전송 원장과 복구 자료 포함)를 함께 보호한다.
+
+서비스를 중지한 뒤 대기 DB를 포함한 모든 private DB와 관련 저널, `-wal`, `-shm`을 일관된 백업에 포함한다. 복원본의 소유자·권한을 검증하고, 필요하면 서버 로컬에서 `reset-password USER`를 실행한다. 감사 이벤트를 임의 수정하지 않는다.

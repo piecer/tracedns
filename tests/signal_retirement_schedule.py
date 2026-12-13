@@ -41,7 +41,7 @@ EXPECTED_LINES = {
     'monitor/lookup_runtime.py': {288: 'work.error = error', 289: "work.kwargs['cycle_quality'].append(False)"},
     'monitor/repository.py': {197: 'with self._coord, state_lock():', 198: 'root_sizes = (len(self.current), len(self.history))'},
     'monitor/signal_stop.py': {33: 'self.requested = True', 47: 'self._stop()'},
-    'dns_monitor.py': {350: 'shutdown_deadline = time.monotonic() + 3'},
+    'dns_monitor.py': {322: 'query_fail_counts = {}', 354: 'shutdown_deadline = time.monotonic() + 3'},
 }
 
 
@@ -256,9 +256,9 @@ class Observer:
         elif name == 'stop' and event in ('call', 'return'):
             self.emit('scheduler_stop_' + event)
         elif name == 'main' and event == 'line':
-            if line == 318 and 'origins_before_scan' not in self.seen:
+            if line == 322 and 'origins_before_scan' not in self.seen:
                 self.origins('origins_before_scan')
-            elif line == 350:
+            elif line == 354:
                 self.emit('actual_cleanup_entry', primary_exception_type=type(frame.f_locals.get('primary_error')).__name__)
 
 

@@ -284,7 +284,9 @@ TraceDNS에는 로컬 계정 데이터베이스가 필요합니다. 서버 콘�
 거부된 요청, 분석·강제 조회 결과가 포함됩니다. 비밀번호, 세션 토큰, API 키,
 웹훅, 자격 증명이 들어 있는 URL은 응답과 감사 이벤트에서 제외됩니다.
 
-프록시 설정, 계정 복구, 감사 기록 실패, 일관된 백업에 대해서는
+자동 갱신은 유휴 시간을 연장하지 않습니다. 로그인 실패와 익명 요청 거부는 표본만
+기록하지만, 로그인 성공과 보호된 작업에는 감사 기록이 필수입니다.
+Docker, systemd, `GET /healthz`, 프록시 설정, 계정 복구, 일관된 백업은
 [배포 안내](docs/security/deployment.md)를 참고하세요.
 
 <details>
@@ -355,7 +357,7 @@ Settings는 각 모니터링 대상을 검색 가능한 카드로 표시합니�
 `misp_remove_on_absent`(기본값 `false`)가 포함됩니다. 이 파일은 민감한 정보로 취급하세요.
 
 대상을 갱신할 때는 `domains` 목록 전체를 제출하세요. 저장 전에 기존 설정을 읽고
-병합해야 합니다. 대상을 제거하면 그 대상의 이력도 삭제됩니다. 다른 사람의 변경을
+병합해야 합니다. 대상을 제거하면 활성 이력 JSON은 삭제되지만 IP 집계와 격리본은 남습니다. 다른 사람의 변경을
 덮어쓰지 않도록 API의 리비전 검사를 사용하세요.
 
 <a id="decoders-and-advanced-target-types"></a>
@@ -488,6 +490,13 @@ RPC만 지정하면 쿼리를 보내기 전에 종료 상태 2로 끝납니다. 
   미리 확인한 다음 확정하세요. 이 작업은 실시간 조회를 수행하거나 이력을 지우지
   않습니다. 결과가 불확실하면 무작정 재시도하지 말고 진단 정보와 수신처를 확인하세요.
 
+History는 대상별 최근 변경 1,000건을 표시하고 누락 가능성을 알립니다.
+`<config-path>.history/ip_history.sqlite`에는 관리 IP와 AAAA 응답의 IPv6 주소별로
+최초·최종 관측 시각과 횟수를 보관합니다. 원본 이벤트 저장이나 과거 자료 소급 집계는 아닙니다.
+잠금 때문에 보류된 관측은 `ip_history_pending.sqlite`에서 자동 병합합니다. 두 DB를 함께 백업하세요.
+대상을 제거해도 집계와 손상 파일 격리본(`.corrupt-*`)은 디스크에 남습니다.
+[보존·조회·복구](docs/security/deployment.md#history)를 참고하세요.
+
 수동 재전송 전에는 [재전송 안내](docs/DELIVERY_RESEND.md)를,
 실패를 조사할 때는 [전송 진단 안내](docs/DELIVERY_DIAGNOSTICS.md)를 읽어보세요.
 
@@ -544,7 +553,7 @@ python3 scripts/tracedns_api.py GET '/ips?include_vt=0&limit=100'
 
 클라이언트가 로그인, 쿠키, CSRF, 로그아웃을 처리합니다. 폴링이나 여러 단계의 변경에는
 API 참조에 나온 대로 `TraceDNSClient` 세션을 재사용하세요. 전체 `domains`
-목록에서 대상을 제거하면 이력도 삭제됩니다. 설정을 무작정 덮어쓰지 말고
+목록에서 대상을 제거하면 활성 이력 JSON은 삭제되지만 IP 집계와 격리본은 남습니다. 설정을 무작정 덮어쓰지 말고
 읽기·병합·검증을 거치세요. 대기열에 들어간 작업은 완료된 작업이 아닙니다.
 
 <a id="development-and-tests"></a>
@@ -556,8 +565,10 @@ API 참조에 나온 대로 `TraceDNSClient` 세션을 재사용하세요. 전�
 [검증 안내](docs/VALIDATION.md)에 따라 애플리케이션과 도구용 환경을 분리해서
 준비하고, 프런트엔드 테스트용 Node.js와 Chromium을 설치하세요. Node.js는
 `make e2e`뿐 아니라 `make test`와 `make botnet-coverage`에도 필요합니다.
-애플리케이션 의존성에는 pytest가 포함되며, `requirements-ci.txt`는 Ruff를
-제공합니다. 검증할 Python 환경을 사용하고 Ruff를 `PATH`에 추가하거나,
+pytest와 coverage는 운영 환경 의존성에 `requirements-dev.txt`를 추가해 설치합니다.
+`requirements-ci.txt`는 Ruff를 제공합니다. `make test-fast`와 `make test-integration`은
+[테스트 안내](docs/TESTING.md), 과거 계획은 [작업 기록](docs/archive/README.md)을 참고하세요.
+검증할 Python 환경을 사용하고 Ruff를 `PATH`에 추가하거나,
 `make lint RUFF=/path/to/tools/bin/ruff`로 경로를 전달하세요.
 
 프로젝트 루트에서 Linux 루프백 전용 래퍼를 통해 테스트 본문을 실행하세요.

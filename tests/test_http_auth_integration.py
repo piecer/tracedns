@@ -64,6 +64,51 @@ def app(tmp_path):
     thread.join(timeout=5)
 
 
+def test_liveness_discloses_only_status_and_checks_transport(app, monkeypatch):
+    store, client, _ = app
+    assert client.call('GET', '/healthz') == (200, {'status': 'ok'})
+    assert not client.cookies
+    assert client.call('GET', '/healthz', extra_headers={'Host': 'other.invalid'})[0] == 403
+    assert client.call('GET', '/healthz/detail')[0] == 401
+    assert client.call('POST', '/healthz', {})[0] == 401
+    assert client.login()[0] == 200
+    def no_store_access(*args, **kwargs):
+        pytest.fail('liveness must not use a session or the security database')
+    monkeypatch.setattr(store, 'authenticate', no_store_access)
+    monkeypatch.setattr(store, '_db', no_store_access)
+    monkeypatch.setattr(store, '_read_db', no_store_access)
+    assert client.call('GET', '/healthz') == (200, {'status': 'ok'})
+
+
+def test_authenticated_reads_finish_while_login_verifiers_are_occupied(app, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from security import passwords
+
+    _, client, _ = app
+    assert client.login()[0] == 200
+    # Hold both expensive slots. Response completion before release proves
+    # independence without relying on a CPU-specific latency threshold.
+    entered, release = threading.Barrier(3), threading.Event()
+
+    def hold(encoded, password):
+        entered.wait(8)
+        assert release.wait(12)
+        return False
+
+    monkeypatch.setattr(passwords, 'verify_password', hold)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = [pool.submit(Client(client.port).login, 'root', 'wrong') for _ in range(2)]
+        try:
+            entered.wait(8)
+            assert Client(client.port).login('root', 'wrong')[0] == 429
+            for _ in range(8):
+                assert client.call('GET', '/auth/me')[0] == 200
+            assert all(not job.done() for job in pending)
+        finally:
+            release.set()
+        assert [job.result()[0] for job in pending] == [401, 401]
+
+
 def test_login_csrf_and_logout(app):
     store, client, _ = app
     assert client.call('GET', '/results')[0] == 401

@@ -32,7 +32,7 @@ do not implicitly reuse a running service's `.venv`.
 ```bash
 python3.12 -m venv /path/to/new-candidate
 /path/to/new-candidate/bin/python -m pip install -r requirements-bootstrap.txt
-/path/to/new-candidate/bin/python -m pip install -r requirements-ens.txt
+/path/to/new-candidate/bin/python -m pip install -r requirements-ens.txt -r requirements-dev.txt
 python3.12 -m venv /path/to/new-tools
 /path/to/new-tools/bin/python -m pip install -r requirements-bootstrap.txt
 /path/to/new-tools/bin/python -m pip install -r requirements-ci.txt

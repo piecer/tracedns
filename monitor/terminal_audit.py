@@ -97,7 +97,9 @@ class TerminalAuditOwner:
         deadline = time.monotonic() + min(3, max(0, join_seconds))
         self.fence()
         if self.retire is not None:
-            self.retire()
+            # A transient config reader can outlast the initial nonblocking
+            # fence. Before the first reservation there is no worker to retry.
+            self.retire(config_deadline=deadline)
         with self.condition:
             self.condition.notify_all()
         if self.thread is not None and self.thread is not threading.current_thread():

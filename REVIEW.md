@@ -13,8 +13,8 @@ already addressed. Three further fixes are present in `master` at `dd958ab`:
 - New/changed ENS/SNS decoder options and TXT/A DSL step fields are validated
   before persistence/publication or precheck lookup. Unchanged saved definitions
   retain an explicit compatibility path; see `docs/API.md`. The new regressions
-  are `tests/test_review_decoder_limits.py`, `tests/test_review_numeric_overflow.py`,
-  `tests/test_review_decoder_contract.py` and `tests/test_decoder_option_*.py`.
+  are `tests/test_decoder_catalog_limits.py`, `tests/test_config_numeric_overflow.py`,
+  `tests/test_decoder_schema_limits.py` and `tests/test_decoder_option_*.py`.
 
 **ENSIP-15 name normalization is implemented in this follow-up.** Resolution uses
 the Unicode-17 normalizer with a tested, normally resolved optional dependency
@@ -66,7 +66,7 @@ deployment or push are included. Caller-owned untracked files remain excluded.
 
 **R44 remains open; product implementation has not started.** The completed
 non-runtime closeout and its evidence limits are recorded in
-[HISTORY_RETRY_PROGRESS.md](docs/HISTORY_RETRY_PROGRESS.md). The first native
+[HISTORY_RETRY_PROGRESS.md](docs/archive/HISTORY_RETRY_PROGRESS.md). The first native
 session failed before binding; the private v2 prototype has two unresolved
 source blockers, SR-01/SR-02. Saved component passes and accepted evidence
 accounting do not supply native recovery, physical-credit or product acceptance.

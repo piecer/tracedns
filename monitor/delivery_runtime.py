@@ -14,6 +14,7 @@ from .delivery_types import provider_result
 from .delivery_store import DeliveryStore
 from .delivery_worker import DeliveryWorker
 from .delivery_progress import counter, elapsed
+from .ip_history import recover_sightings
 from .state_utils import collect_domain_managed_ips
 from .targets import providers_for
 from .removal_grace import load_legacy_grace
@@ -63,6 +64,8 @@ class DeliveryRuntime:
             self.repository.delivery_runtime = self
             self.repository._publish_lookup_health()
         self.raw_history.recover(startup=True)
+        if not recover_sightings(history_dir):
+            self.note_history_failure()
         self._attach_registry()
         from mispupdate_code import run_observation_hook
         self.worker = DeliveryWorker(self.store, claim_admission=self.claim_admission, clock=clock,
@@ -112,6 +115,8 @@ class DeliveryRuntime:
         return health
 
     def maintain_delivery(self, now):
+        if not self.stopping and not recover_sightings(self._history_dir):
+            self.store.note_history_failure(blocking=False)
         state = self.store.recover_delivery(now)
         self._recovery_health = (state['state'], self.store._recovery_next or None)
         if self.stopping or state['state'] not in ('ready', 'recovering'):

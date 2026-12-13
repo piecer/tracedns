@@ -66,14 +66,18 @@ class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
         self._background_services = []
         self._background_stopped = False
         self._background_closed = False
+        self._security_anchor = None
         super().__init__(*args, **kwargs)
         self._request_slots = threading.BoundedSemaphore(max(1, int(max_workers)))
         self.request_timeout = max(1.0, float(request_timeout))
         try:
+            open_anchor = getattr(self.RequestHandlerClass, 'open_security_anchor', None)
+            if open_anchor is not None:
+                self._security_anchor = open_anchor()
             for service in getattr(self.RequestHandlerClass, 'background_services', ()):
                 self._background_services.append(service)
                 service.start()
-        except Exception:
+        except BaseException:
             self.server_close()
             raise
 
@@ -88,6 +92,14 @@ class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
         super().shutdown()
 
     def server_close(self):
+        try:
+            self._close_services()
+        finally:
+            if self._security_anchor is not None:
+                self._security_anchor.close()
+                self._security_anchor = None
+
+    def _close_services(self):
         self._stop_background_admission()
         super().server_close()
         if not self._background_closed:
@@ -185,6 +197,9 @@ def make_handler(shared_config, config_lock, config_path, history_dir, current_r
     if handler.local_ai is not None:
         handler.background_services += (handler.local_ai,)
     from security.http import HttpSecurity, secure_handler
+    from security.store import SecurityStore
+    if isinstance(security_store, SecurityStore):
+        handler.open_security_anchor = security_store.open_wal_anchor
     service = HttpSecurity(security_store, public_origin, insecure_http, trusted_proxies,
                            allow_insecure_remote_http)
     return secure_handler(handler, service)

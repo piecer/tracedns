@@ -103,10 +103,24 @@ def test_ordinary_auth_failure_retention_survives_disk_reload(tmp_path):
         app.delivery.stop()
 
 
+def run_history_js(assertions):
+    from pathlib import Path
+    import subprocess
+
+    script = """
+const assert = require('node:assert/strict');
+const {historyPageText} = require('./static/history_view.js').create({
+  formatUnixTsLocal: value => global.formatUnixTsLocal(value)
+});
+""" + assertions
+    result = subprocess.run(['node', '-e', script], cwd=Path(__file__).resolve().parents[1],
+                            text=True, capture_output=True, timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_history_ui_shows_both_c2_endpoint_sides_not_only_ciphertext(tmp_path):
     """Execute shipped History formatting against history produced by the engine."""
     from models import DomainSpec
-    from test_dht_frontend import run_js
     name = domain_storage_name(DOMAIN)
     current, history = {}, {}
     for port in (18082, 443):
@@ -117,7 +131,7 @@ def test_history_ui_shows_both_c2_endpoint_sides_not_only_ciphertext(tmp_path):
     stored = load_history_files(str(tmp_path))[name]
     assert stored['events'][-1]['old']['decoded_endpoints'] == ['192.0.2.10:18082']
     assert stored['events'][-1]['new']['decoded_endpoints'] == ['192.0.2.10:443']
-    run_js(['historyEventText', 'historyPageText'], '''
+    run_history_js('''
 const box = {textContent:''};
 global.document = {getElementById:()=>box};
 global.formatUnixTsLocal = value=>String(value);
@@ -407,7 +421,6 @@ def test_rpc_success_does_not_gain_failure_only_deadline_authority(tmp_path, mon
 
 def test_history_ui_rpc_primary_endpoints_secondary_provenance_are_safe_text(tmp_path):
     from models import DomainSpec
-    from test_dht_frontend import run_js
 
     current, history = {}, {}
     name = domain_storage_name(DOMAIN)
@@ -418,7 +431,7 @@ def test_history_ui_rpc_primary_endpoints_secondary_provenance_are_safe_text(tmp
                                     current_results=current, history=history, history_dir=str(tmp_path),
                                     query_fail_counts={}, max_workers=1)
     stored = load_history_files(str(tmp_path))[name]
-    run_js(['historyEventText', 'historyPageText'], '''
+    run_history_js('''
 const box = {textContent:'', set innerHTML(value){throw new Error('unsafe HTML sink');},
   insertAdjacentHTML(){throw new Error('unsafe HTML sink');}};
 global.document = {getElementById:()=>box};
@@ -448,9 +461,8 @@ global.fetch = async()=>({ok:true,json:async()=>payload});
 
 
 def test_history_ui_non_rpc_rendering_is_unchanged():
-    from test_dht_frontend import run_js
 
-    run_js(['historyEventText', 'historyPageText'], r'''
+    run_history_js(r'''
 const box = {textContent:'', set innerHTML(value){throw new Error('unsafe HTML sink');}};
 global.document = {getElementById:()=>box};
 global.formatUnixTsLocal = value=>'time:'+value;

@@ -316,7 +316,7 @@ def settings_source_manifest():
         'local_ai_frontend.js', 'local_ai_frontend.css', 'ai_settings.js',
         'delivery_health.js', 'delivery_diagnostics.js', 'delivery_resend.js',
         'view_feedback.js', 'teams_test.js', 'security_ui.js', 'login.html',
-        'account.html', 'settings.html', 'leaflet.js', 'leaflet.css', 'cytoscape.min.js',
+        'account.html', 'settings.html', 'static/history_view.js', 'cytoscape.min.js',
         'http_server.py', 'http_api_handlers.py', 'config_manager.py', 'history_manager.py',
         'models.py', 'alerts.py', 'lookup_context.py', 'regex_safety.py', 'detect_types.py',
         'decoder_registry.py', 'decoder_validation.py', 'a_decoder.py', 'txt_decoder.py',
@@ -350,7 +350,7 @@ def settings_source_manifest():
         'tests/test_local_ai_initial_admission_refusal_browser.py',
     )
     paths = {root / name for name in names}
-    for directory in ('local_ai', 'http_api', 'security', 'monitor'):
+    for directory in ('local_ai', 'http_api', 'security', 'monitor', 'tracedns'):
         paths.update((root / directory).glob('*.py'))
     manifest = {}
     for path in sorted(paths):

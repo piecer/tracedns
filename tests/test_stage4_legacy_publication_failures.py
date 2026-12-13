@@ -308,7 +308,9 @@ def test_success_publication_once_with_real_persistence_or_preserved_failure(ini
     assert lease.current == hist['current'] == {'r': changed().snapshot.to_dict()}
     assert len(saved) == 1
     assert saved[0]['current'] == hist['current']
-    assert saved[0]['meta'] == {'first_seen': 1, 'last_changed': 1 if initial else 2}
+    expected_meta = {'first_seen': 1, 'last_changed': 1} if initial else {
+        'first_seen': 1, 'last_changed': 2, 'events_discarded': 1}
+    assert saved[0]['meta'] == expected_meta
     if initial:
         assert hist['events'] is events and len(events) == MAX_HISTORY_EVENTS
     else:

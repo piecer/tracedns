@@ -1,0 +1,29 @@
+[Unit]
+Description=TraceDNS monitor and console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tracedns
+Group=tracedns
+UMask=0077
+StateDirectory=tracedns
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/tracedns
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TRACEDNS_VT_CACHE_FILE=/var/lib/tracedns/vt_cache.json
+Environment=MISP_SIGHTING_BATCH_FILE=/var/lib/tracedns/misp_sighting_batch.json
+Environment=TRACEDNS_PUBLIC_ORIGIN=https://tracedns.example
+ExecStart=/opt/tracedns/.venv/bin/python /opt/tracedns/dns_monitor.py --config /var/lib/tracedns/dns_config.json --security-db /var/lib/tracedns/security/auth.sqlite --http-host 127.0.0.1 --public-origin ${TRACEDNS_PUBLIC_ORIGIN} --trusted-proxy 127.0.0.1
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=5s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

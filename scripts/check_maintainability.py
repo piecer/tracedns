@@ -16,14 +16,23 @@ from urllib.parse import urlsplit
 PURE_IMPORTS = ('__future__', 'collections', 'dataclasses', 'ipaddress', 're', 'typing')
 RULES = {
     'http_api_handlers.py': {
-        'max_lines': 1950, 'functions': {'_handle_domain_precheck': 30},
+        'max_lines': 1250, 'functions': {'_handle_domain_precheck': 30, 'attach_api_handlers': 1100},
+    },
+    'tracedns/ip_list.py': {
+        'max_lines': 800, 'max_function_lines': 100,
+        'forbidden_imports': ('http_api_handlers', 'http_server', 'vt_lookup'),
     },
     'http_api/domain_precheck.py': {
         'max_lines': 850, 'max_function_lines': 180,
         'forbidden_imports': ('http_api_handlers', 'http_server'),
     },
     'http_api/ip_projection.py': {'max_lines': 180, 'allowed_imports': PURE_IMPORTS},
-    'http_api/relationship_handlers.py': {'max_lines': 2150},
+    'http_api/relationship_handlers.py': {
+        'max_lines': 1920, 'functions': {'handle_ip_relationship_analysis': 550},
+    },
+    'http_api/relationship_topology.py': {
+        'max_lines': 330, 'max_function_lines': 100, 'allowed_imports': PURE_IMPORTS + ('heapq',),
+    },
     'http_api/relationship_scoring.py': {
         'max_lines': 430, 'allowed_imports': PURE_IMPORTS,
         'functions': {'_compare_features': 220},
@@ -32,7 +41,8 @@ RULES = {
         'max_lines': 1260,
         'functions': {'register_custom_decoder': 40, 'create_custom_decoder': 12},
     },
-    'dns_frontend.js': {'max_lines': 7120},
+    'dns_frontend.js': {'max_lines': 7020},
+    'static/history_view.js': {'max_lines': 150},
     'delivery_health.js': {'max_lines': 360},
     'ai_settings.js': {'max_lines': 290},
 }
@@ -159,7 +169,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     errors, measurements = check_sources(args.root, RULES)
     errors.extend(check_script_order(args.root / 'dns_frontend.html',
-                                     ['delivery_health.js', 'ai_settings.js'], 'dns_frontend.js'))
+                                     ['delivery_health.js', 'ai_settings.js', 'static/history_view.js'],
+                                     'dns_frontend.js'))
     if args.json:
         print(json.dumps({'measurements': measurements, 'violations': errors}, sort_keys=True, indent=2))
     elif errors:

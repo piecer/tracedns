@@ -97,12 +97,14 @@ def owned_app(tmp_path, *, domains=None, servers=None, current=None, clock=None)
 
 def owned_scan(app, **kwargs):
     snap = app.cfg.snapshot()
-    return engine.run_full_cycle(domains_raw=snap.domains, servers=snap.servers,
+    result = engine.run_full_cycle(domains_raw=snap.domains, servers=snap.servers,
         current_results=app.current, history=app.history, history_dir=app.repo.history_dir,
         query_fail_counts={}, max_workers=snap.max_workers, state_repository=app.repo,
         target_leases=snap.target_leases, registry_view=snap.registry_view,
         ens_rpc_url=snap.ens_rpc_url, sns_proxy_hosts=snap.sns_proxy_hosts,
         lookup_runtime=app.lookup, **kwargs)
+    assert isinstance(result, engine.CycleResult)
+    return result
 
 
 def background_scan(app, **kwargs):
