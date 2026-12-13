@@ -42,6 +42,10 @@ class _FenceClock(Reject):
     """Only an atomic post-capture root fence's wall-clock checkpoint."""
 
 
+class _CatalogClock(Reject):
+    """Clock expiry while checking roots, never a visit or capacity refusal."""
+
+
 class _UniqueOwner:
     """Lifetime ownership cannot be duplicated by copy or serialization."""
 
@@ -63,13 +67,18 @@ def _is(kind, *allowed):
 class RedactionBudget(_UniqueOwner):
     """One trusted attempt ledger. Reservations are atomic; expiry never resets."""
 
-    def __init__(self, *, deadline, metadata_capacity=METADATA, worker_capacity=WORKER):
+    def __init__(self, *, deadline, metadata_capacity=METADATA, worker_capacity=WORKER,
+                 allow_slice_resume=False):
+        if type(allow_slice_resume) is not bool:
+            raise TypeError('allow_slice_resume')
         if type(deadline) not in (int, float) or not math.isfinite(deadline):
             raise ValueError('deadline')
         for value, maximum in ((metadata_capacity, METADATA), (worker_capacity, WORKER)):
             if type(value) is not int or not 0 <= value <= maximum:
                 raise ValueError('capacity')
         self._deadline = deadline
+        self._resume_enabled = allow_slice_resume
+        self._resume_available = allow_slice_resume
         self._metadata_capacity = metadata_capacity
         self._worker_capacity = worker_capacity
         self._worker = self._metadata = self._peak_worker = self._peak_metadata = 0
@@ -96,6 +105,14 @@ class RedactionBudget(_UniqueOwner):
             raise Reject('invalid')
         if time.monotonic() >= self._deadline:
             raise Reject('deadline')
+
+    def _pause_slice(self):
+        # Only the active serialized operation can consume this ledger-wide
+        # allowance. No lock is held across calls; no visits or time refunded.
+        self.check()
+        if not self._resume_available:
+            raise Reject('deadline')
+        self._resume_available = False
 
     def reserve(self, *, worker=0, metadata=0, _owner=None):
         """Provisional capacity precedes materialization; peaks publish at mint."""
@@ -426,7 +443,12 @@ def _serialized(method):
             if type(exc) is MemoryError:
                 fault = True
             elif type(exc) is _FenceClock:
-                if builder and self._fence_yield_available and ((sealing and self.status == 'captured') or (taking and self.status == 'done')):
+                # Legacy callers have only the builder-local fence credit.
+                # Opted-in checks share that credit with every other clock pause.
+                eligible = (sealing and self.status == 'captured') or (taking and self.status == 'done')
+                if (builder and self._fence_yield_available and eligible
+                        and (not b._resume_enabled or b._resume_available)):
+                    b._resume_available = False
                     self._fence_yield_available = False
                     deferred = True
                 else:
@@ -666,6 +688,9 @@ class Builder(_SerialOwner):
                 if i:
                     self.visit()
                 if time.monotonic() >= self.slice_end:
+                    if self.catalog is None and self.budget._resume_available:
+                        # The atomic scan owns *all* provisional key charges.
+                        raise _CatalogClock('deadline')
                     raise _SliceFull()
                 data.extend(key[i:i + 1024].encode('utf8'))
             return data.decode('utf8')
@@ -679,6 +704,8 @@ class Builder(_SerialOwner):
 
     def roots(self, *, _fence=False):
         clock_error = _FenceClock if _fence and self.catalog is not None and self.token is not None else Reject
+        if not _fence and self.budget._resume_available:
+            clock_error = _CatalogClock
         if len(self.config) > 512 - self._slice_visits:
             raise Reject('deadline')
         if len(self.config) > VISITS - self.budget.visits:
@@ -688,7 +715,7 @@ class Builder(_SerialOwner):
             keys = []
             for key in self.config:
                 if time.monotonic() >= self.slice_end:
-                    raise Reject('deadline')
+                    raise clock_error('deadline')
                 self.visit()
                 keys.append(self.own_key(key))
             self.catalog = tuple(keys)
@@ -857,7 +884,27 @@ class Builder(_SerialOwner):
             if not condition:
                 raise Reject('lock_busy')
             self.slice_end = min(time.monotonic() + SLICE, self.budget._deadline)
-            self.roots()
+            lease = self._lease
+            if lease is None:
+                raise Reject('invalid')
+            metadata = lease.metadata
+            try:
+                self.roots()
+            except _CatalogClock as exc:
+                if type(exc) is not _CatalogClock:
+                    raise
+                # A simultaneous clock expiry must not turn an exhausted
+                # no-progress visit allowance into an admitted catalog.
+                if self._slice_visits >= 512:
+                    raise Reject('deadline') from None
+                # No lookup against unvalidated keys. Drop partial copies before
+                # refunding storage; an admitted catalog is retained and checked
+                # in order on re-entry. The normal serialized epilogue still wins.
+                exc.__traceback__ = exc.__context__ = exc.__cause__ = None
+                if self.catalog is None:
+                    lease.release(metadata=lease.metadata - metadata)
+                self.budget._pause_slice()
+                return
             token = self.authority()
             if self.token is None:
                 self.token = token
@@ -869,6 +916,10 @@ class Builder(_SerialOwner):
             except _SliceFull as exc:
                 exc.__traceback__ = exc.__context__ = exc.__cause__ = None
             if self.frames and self._progress == progress:
+                if (self.budget._resume_available and self._slice_visits < 512
+                        and time.monotonic() >= self.slice_end):
+                    self.budget._pause_slice()
+                    return
                 raise Reject('deadline')
             if not self.frames:
                 self.status = 'captured'
@@ -877,9 +928,10 @@ class Builder(_SerialOwner):
                 self.model._condition.release()
             if acquired:
                 self.lock.release()
-        self.slices += 1
-        self.max_slice_s = max(self.max_slice_s, time.monotonic() - start)
-        self.max_slice_steps = max(self.max_slice_steps, self.steps)
+            if condition:
+                self.slices += 1
+                self.max_slice_s = max(self.max_slice_s, time.monotonic() - start)
+                self.max_slice_steps = max(self.max_slice_steps, self.steps)
 
     def prepare(self):
         rows = []
@@ -930,6 +982,9 @@ class Builder(_SerialOwner):
             for _ in range(min(self.quantum, 512 - self._slice_visits)):
                 self.budget.check()
                 if time.monotonic() >= end:
+                    if self._slice_visits == before and self.budget._resume_available:
+                        self.budget._pause_slice()
+                        return
                     break
                 self.visit()
                 try:
@@ -1161,7 +1216,11 @@ class _Operation(_SerialOwner):
                 done.__traceback__ = done.__context__ = done.__cause__ = None
                 break
         if self.status == 'more' and self.steps == before:
-            raise Reject('deadline')
+            # No generator instruction ran. Recheck dependencies on the next
+            # serialized entry without reacquiring input handles.
+            if not self.budget._resume_available:
+                raise Reject('deadline')
+            self.budget._pause_slice()
         self.slices += 1
         self.max_slice_s = max(self.max_slice_s, time.monotonic() - start)
 

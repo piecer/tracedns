@@ -1,35 +1,44 @@
-"""Event-gated real catalog reads through the actual settings browser scenario.
+"""Authenticated catalog-to-draft readiness, separate from decoder job acceptance.
 
-The preload gates a genuine Response, not a route/body/revision stub. Startup
-is released after a real null revision read; explicit Reload after the native
-completion assertion starts waiting. Neither schedule depends on later edits.
+Gate a genuine Response until the startup null read or the explicit Reload
+completion wait. Neither schedule depends on a settings save or a provider.
 """
 import json
 from pathlib import Path
+import subprocess
 
 import pytest
 
 import test_ai_settings_application_browser as acceptance
+from local_ai_privacy_diagnostics import settings_evidence
 
 app = acceptance.app
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize('held', ['startup', 'reload'])
-def test_decoder_waits_for_catalog_application(app, tmp_path, monkeypatch, held):
+@pytest.mark.parametrize('scenario', ['startup', 'reload'])
+@settings_evidence
+def test_decoder_waits_for_catalog_application(app, tmp_path, scenario):
     evidence = tmp_path / 'catalog-readiness.json'
-    monkeypatch.setenv('NODE_OPTIONS', '--require=' + str(ROOT / 'tests/ai_settings_catalog_readiness_browser.cjs'))
-    monkeypatch.setenv('AI_CATALOG_GATE', held)
-    monkeypatch.setenv('AI_CATALOG_EVIDENCE', str(evidence))
-    # Retain all original provider, holdout, preview, registration, privacy,
-    # browser watchdog and subprocess deadline assertions, not a copied scenario.
-    acceptance.test_actual_ai_settings_application_browser(app, tmp_path, 'decoder')
+    result = subprocess.run(['node', 'tests/ai_settings_catalog_readiness_browser.cjs',
+                             f'http://127.0.0.1:{app.client.port}', scenario, str(evidence)],
+                            cwd=ROOT, capture_output=True, text=True, timeout=100)
+    assert result.returncode == 0, result.stdout + result.stderr
 
+    # The gated checks stop at draft editing; only the separate decoder E2E
+    # configures a provider, submits a job and registers a decoder.
+    assert app.config['config_revision'] == 0
+    assert not Path(app.core.service.config_path).exists()
+    assert not app.native_requests and not app.handler.local_ai._jobs
+    assert app.handler.local_ai.runtime() == {'applied': True, 'state': 'disabled'}
     report = json.loads(evidence.read_text())
-    assert report['process_exit'] == 0
-    assert report['capture_errors'] == []
-    assert len(report['pages']) == 1
-    page = report['pages'][0]
+    assert report['scope'] == 'authenticated-catalog-draft-only'
+    assert report['mode'] == scenario
+    assert report['context_closed'] is True and report['browser_closed'] is True
+    assert report['page_errors'] == 0
+    assert report['http'] == {'login_ok': 1, 'catalog_gets': 2, 'catalog_ok': 2,
+                              'other_decoder_requests': 0, 'ai_requests': 0, 'off_origin': 0}
+    page = report['page']
     assert page['dropped'] == 0
     events = page['events']
 
@@ -48,12 +57,12 @@ def test_decoder_waits_for_catalog_application(app, tmp_path, monkeypatch, held)
     release = one('release')
     assert release['panel'] is False
     assert position('real-response-held') < position('release')
-    if held == 'startup':
+    if scenario == 'startup':
         assert response['revision'] is None
         assert release['startupDone'] is False
         assert position('startup-read-null') < position('release') < position('startup-done')
     else:
-        assert response['revision'] == 1 and response['startupDone'] is True
+        assert response['revision'] == 0 and response['startupDone'] is True
         assert release['reloadDone'] is False
         assert one('completion-wait')['markerPresent'] is False
         assert position('completion-wait') < position('release') < position('reload-done')
@@ -61,16 +70,15 @@ def test_decoder_waits_for_catalog_application(app, tmp_path, monkeypatch, held)
     assert position('reload-done') < position('handler-completed') < position('draft-attempt')
     assert position('draft-attempt') < position('panel-attempt') < position('before-add') < position('after-add')
     applies = [event for event in events if event['label'] == 'catalog-applied']
-    assert [event['revision'] for event in applies] == [1, 1, 2]
+    assert [event['revision'] for event in applies] == [0, 0]
+    assert position('startup-start') < events.index(applies[0]) < position('startup-done')
+    assert position('reload-start') < events.index(applies[1]) < position('reload-done')
+    assert position('release') < events.index(applies[0 if scenario == 'startup' else 1])
     assert applies[1]['sameRevision'] is True and applies[1]['sameCatalog'] is True
     assert one('before-add')['panel'] is True and one('before-add')['samples'] == 1
     assert one('after-add')['panel'] is True and one('after-add')['samples'] == 2
-    assert page['final']['reads'] == 2 and page['final']['revision'] == 2
-    receipt = json.loads((tmp_path / 'acceptance.json').read_text())
-    assert receipt['job_posts'] == 1
-    assert receipt['observed']['compatible_calls'] == 1 and receipt['observed']['native_calls'] == 0
-    assert receipt['observed']['revision'] == 2
-    assert receipt['observed']['custom_names'] == ['compatible_manual']
+    assert page['final']['reads'] == 2 and page['final']['revision'] == 0
+    assert page['final']['panel'] is True and page['final']['samples'] == 2
 
 
 def test_decoder_success_path_reports_the_real_failed_envelope(app, tmp_path, monkeypatch):

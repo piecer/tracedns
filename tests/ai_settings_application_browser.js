@@ -103,17 +103,8 @@ async function provenance(page,result){
     });
     await expect(page.locator('#aiBaseURL')).toHaveValue(endpoint);await expect(page.locator('#aiApiKey')).toHaveValue('');
     if(scenario==='decoder'){
-      await page.locator('#settingsTabCustom').click();
-      // This fresh page's startup read must apply before admitting a second
-      // read. An unchanged revision cannot acknowledge the explicit Reload.
-      await expect.poll(()=>page.evaluate(()=>decoderRevision)).toBe(1);
-      await expect(page.locator('#customPreviewResult')).toBeEmpty();
-      await page.locator('#reloadCustom').click();
-      await expect(page.locator('#customPreviewResult')).toHaveText('Catalog reloaded; draft retained — review it before saving.');
-      await expect.poll(()=>page.evaluate(()=>decoderRevision)).toBe(1);
-      await page.locator('#custom_decoder_type').selectOption('TXT');await page.locator('#custom_name').fill('compatible_manual');
-      await page.locator('#custom_steps').fill('[{"op":"ascii"}]');await page.locator('#custom_sample').fill('MTkyLjAuMi4x');
-      await page.locator('#decoderLocalAI').click();
+      const {openDecoderDraft}=require('./ai_settings_decoder_draft.cjs');
+      await openDecoderDraft(page,1,'compatible_manual');
       await panel(page).getByLabel('Expected IPv4 (comma or space separated)',{exact:true}).fill('192.0.2.1');
       await panel(page).getByRole('button',{name:'Add sample',exact:true}).click();
       const holdout=panel(page).locator('[data-ai="sample"]').nth(1);

@@ -18,7 +18,7 @@ def encode_receipt(ctx, payload, *, post):
     if not Draft202012Validator(schema).is_valid(payload):
         raise AIError('privacy_unavailable')
     return require_secret_free(payload, ctx.shared_config, ctx.config_lock, ctx.read_model,
-                               time.monotonic() + 1, max_bytes=16384)
+                               time.monotonic() + 1, max_bytes=16384, allow_slice_resume=True)
 
 
 def handle_ai_settings(ctx, handler):

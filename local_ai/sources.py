@@ -104,7 +104,7 @@ def validate_relationship_stamp(ctx, stamp):
         raise AIError('source_revoked')
 
 
-def secret_free(ctx, payload, deadline, *, max_bytes=8192):
+def secret_free(ctx, payload, deadline, *, max_bytes=8192, allow_slice_resume=False):
     from local_ai.decoder import DecoderError, _bounded_json
     from local_ai.privacy import PrivacyError, require_secret_free
     check_deadline(deadline)
@@ -115,8 +115,10 @@ def secret_free(ctx, payload, deadline, *, max_bytes=8192):
     except DecoderError as exc:
         raise AIError(exc.code) from None
     try:
+        # Only the prepared task opts in. Admission and source-lease checks
+        # retain their strict semantics, including initial capture refusals.
         encoded = require_secret_free(payload, ctx.shared_config, ctx.config_lock, ctx.read_model,
-                                      deadline, max_bytes=max_bytes)
+                                      deadline, max_bytes=max_bytes, allow_slice_resume=allow_slice_resume)
     except PrivacyError as exc:
         check_deadline(deadline)
         raise AIError('sensitive_input' if exc.code == 'sensitive_input' else 'privacy_unavailable') from None

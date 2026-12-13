@@ -609,7 +609,8 @@ def test_failed_second_acquisition_does_not_report_previous_slice_deadline(monke
     from local_ai import privacy
     from http_api.read_model import BackgroundReadModel
     from security import derived_redaction as native
-    def check(payload, config, config_lock, read_model, deadline, max_bytes):
+    def check(payload, config, config_lock, read_model, deadline, max_bytes, *, allow_slice_resume):
+        assert allow_slice_resume is False
         budget = native.RedactionBudget(deadline=deadline)
         owner = native.Builder(config, config_lock, read_model, budget=budget, quantum=1)
         try:

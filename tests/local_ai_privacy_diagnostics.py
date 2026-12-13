@@ -144,9 +144,9 @@ class PrivacyDiagnostics(_Records):
         original_check = privacy._check
 
         @wraps(original_check)
-        def check_observed(payload, config, config_lock, read_model, deadline, max_bytes):
+        def check_observed(payload, config, config_lock, read_model, deadline, max_bytes, **options):
             try:
-                return original_check(payload, config, config_lock, read_model, deadline, max_bytes)
+                return original_check(payload, config, config_lock, read_model, deadline, max_bytes, **options)
             except BaseException:
                 try:
                     self._native('check_failed', (), sys._getframe())
@@ -154,7 +154,7 @@ class PrivacyDiagnostics(_Records):
                     self._capture_failed = True
                 raise
 
-        self._check_wrapper_code = check_observed.__code__
+        self._check_wrapper_code = getattr(check_observed, '__code__')
         self._stack.callback(setattr, privacy, '_check', original_check)
         privacy._check = check_observed
         self._slice_code = inspect.unwrap(native.Builder.slice).__code__
@@ -326,6 +326,7 @@ def settings_source_manifest():
         'pyproject.toml', 'requirements.txt', 'requirements-ci.txt',
         'tests/test_ai_settings_api.py', 'tests/test_ai_settings_application_browser.py',
         'tests/test_ai_settings_catalog_readiness.py', 'tests/ai_settings_catalog_readiness_browser.cjs',
+        'tests/ai_settings_decoder_draft.cjs',
         'tests/ai_settings_application_browser.js', 'tests/ai_settings_body_retirement_preload.js',
         'tests/test_http_auth_integration.py', 'tests/test_local_ai_application.py',
         'tests/test_local_ai_provider.py', 'tests/test_local_ai_openai_provider.py',
@@ -335,6 +336,7 @@ def settings_source_manifest():
         'tests/test_ai_settings_round2_lifecycle.py', 'tests/test_ai_settings_failure_recovery.py',
         'tests/test_local_ai_live_settings.py', 'tests/test_local_ai_service.py',
         'tests/ai_settings_readiness.py', 'tests/test_ai_settings_readiness.py',
+        'tests/test_privacy_slice_resume.py', 'scripts/ci/reliability.py', 'tests/ai_settings_stability.py',
         'tests/test_ai_settings_load_readiness.py', 'tests/test_ai_settings_readiness_requests.py',
         'tests/ai_settings_auth_recovery_browser.js', 'tests/test_ai_settings_auth_recovery.py',
         'tests/test_ai_settings_auth_recovery_readiness.py', 'tests/ai_settings_ui_fixture.py',
