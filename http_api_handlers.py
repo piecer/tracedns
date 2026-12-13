@@ -27,6 +27,7 @@ from sns_query import DEFAULT_SOLAR_PROXY_HOSTS, fetch_sns_txt_record
 from txt_decoder import TXT_DECODE_METHODS, analyze_domain_decoding, decode_txt_hidden_ips
 
 # Refactor: move common handlers into smaller modules.
+from http_api import domain_analysis
 from http_api.context import HttpContext
 from http_api.ip_projection import project_ip_rows
 from http_api.domain_precheck import PrecheckDependencies, handle_domain_precheck as _handle_domain_precheck_feature
@@ -101,6 +102,7 @@ ALLOWED_STATIC_FILES = {
     "dns_frontend.js",
     "delivery_health.js",
     "static/history_view.js",
+    "static/domain_verify_view.js",
     "domain_verify_vt.js",
     "ai_settings.js",
     "local_ai_frontend.js",
@@ -322,193 +324,20 @@ def attach_api_handlers(
             self._send_json({'error': str(e)}, 500)
     
     def _handle_domain_analysis(self, qs):
-        """Return per-domain resolving/decoded IP view with optional AS context."""
-        if qs.get('read_mode', ['sync'])[0] == 'background':
-            from http_api.prepared_reads import serve_prepared
-            return serve_prepared(self, read_model, background_enrichment, 'domains', qs)
-        try:
-            import ipaddress as _ip
-            vt_mode = qs.get('vt_mode', ['sync'])[0]
-            if vt_mode not in ('sync', 'background'):
-                return self._send_json({'error': 'invalid vt_mode'}, 400)
-            include_vt = True
-            if qs.get('include_vt') is not None:
-                try:
-                    include_vt = bool(int(qs.get('include_vt', ['1'])[0]))
-                except Exception:
-                    include_vt = True
-    
-            cfg_domains = shared_config.get('domains', []) or []
-            _, current_snapshot = snapshot_current_results_only(current_results)
-            _, history_meta_snapshot = snapshot_history_meta_only(history)
-            cfg_type_map = {}
-            lifecycle_map = {}
-            for d in cfg_domains:
-                if isinstance(d, dict):
-                    name = domain_storage_name(d)
-                    typ = str(d.get('type') or 'A').upper()
-                else:
-                    name = str(d or '').strip()
-                    typ = 'A'
-                if name:
-                    cfg_type_map[name] = typ
-    
-            for d, meta in history_meta_snapshot.items():
-                try:
-                    lifecycle_map[d] = {
-                        'nxdomain_active': bool(meta.get('nxdomain_active', False)),
-                        'nxdomain_since': int(meta.get('nxdomain_since') or 0) if meta.get('nxdomain_since') else 0,
-                        'dns_error_only_active': bool(meta.get('dns_error_only_active', False)),
-                    }
-                except Exception:
-                    continue
-    
-            domain_map = {}
-            # seed with configured domains
-            for name, typ in cfg_type_map.items():
-                life = lifecycle_map.get(name, {})
-                domain_map[name] = {
-                    'domain': name,
-                    'record_types': {typ},
-                    'resolved_ips': set(),
-                    'decoded_ips': set(),
-                    'last_ts': 0,
-                    'nxdomain_active': bool(life.get('nxdomain_active', False)),
-                    'nxdomain_since': int(life.get('nxdomain_since') or 0),
-                    'dns_error_only_active': bool(life.get('dns_error_only_active', False)),
-                }
-    
-            for d, m in current_snapshot.items():
-                life = lifecycle_map.get(d, {})
-                ent = domain_map.setdefault(d, {
-                    'domain': d,
-                    'record_types': set(),
-                    'resolved_ips': set(),
-                    'decoded_ips': set(),
-                    'last_ts': 0,
-                    'nxdomain_active': bool(life.get('nxdomain_active', False)),
-                    'nxdomain_since': int(life.get('nxdomain_since') or 0),
-                    'dns_error_only_active': bool(life.get('dns_error_only_active', False)),
-                })
-                for _srv, info in (m or {}).items():
-                    rtype = str(info.get('type') or 'A').upper()
-                    ent['record_types'].add(rtype)
-                    ts = int(info.get('ts') or 0)
-                    ent['last_ts'] = max(ent['last_ts'], ts)
-    
-                    if rtype == 'A':
-                        for ip in (info.get('values') or []):
-                            ip_s = str(ip or '').strip()
-                            if not ip_s:
-                                continue
-                            try:
-                                _ip.ip_address(ip_s)
-                                ent['resolved_ips'].add(ip_s)
-                            except Exception:
-                                continue
-    
-                    for ip in (info.get('decoded_ips') or []):
-                        ip_s = str(ip or '').strip()
-                        if not ip_s:
-                            continue
-                        try:
-                            _ip.ip_address(ip_s)
-                            ent['decoded_ips'].add(ip_s)
-                        except Exception:
-                            continue
-    
-            vt_cache = {}
-            enrichment = {'status': 'disabled'}
-            if vt_mode == 'background' and include_vt:
-                enrichment = {'status': 'unavailable'}
-                if background_enrichment is not None:
-                    ips = sorted({ip for ent in domain_map.values()
-                                  for ip in ent['resolved_ips'] | ent['decoded_ips']
-                                  if _is_global_external_lookup_ip(ip)})
-                    try:
-                        budget = max(0, min(5000, int(qs.get('vt_budget', ['200'])[0])))
-                    except (ValueError, TypeError):
-                        budget = 200
-                    vt_cache, enrichment = background_enrichment.request(
-                        ips, budget=budget, owner=str((getattr(self, 'principal', None) or {}).get('id', 'local')))
-    
-            def _vt_brief(ip):
-                if not include_vt or not get_ip_report or not _is_global_external_lookup_ip(ip):
-                    return None
-                if vt_mode == 'background':
-                    return vt_cache.get(str(ipaddress.ip_address(ip)))
-                if ip in vt_cache:
-                    return vt_cache[ip]
-                rep = None
-                try:
-                    rep = get_ip_report(ip)
-                except Exception:
-                    rep = None
-                brief = None
-                if isinstance(rep, dict):
-                    brief = {
-                        'asn': rep.get('asn'),
-                        'as_owner': rep.get('as_owner'),
-                        'country': rep.get('country'),
-                        'malicious': int(rep.get('malicious', 0) or 0),
-                        'suspicious': int(rep.get('suspicious', 0) or 0),
-                    }
-                vt_cache[ip] = brief
-                return brief
-    
-            out = []
-            vt_batch_started = False
-            if include_vt and get_ip_report and vt_mode != 'background':
-                begin_cache_batch()
-                vt_batch_started = True
-            try:
-                for d in sorted(domain_map.keys()):
-                    ent = domain_map[d]
-                    resolved_ips = sorted(list(ent['resolved_ips']))
-                    decoded_ips = sorted(list(ent['decoded_ips']))
-    
-                    ip_rows = []
-                    for ip in resolved_ips:
-                        ip_rows.append({'role': 'resolved', 'ip': ip, 'vt': _vt_brief(ip)})
-                    for ip in decoded_ips:
-                        ip_rows.append({'role': 'decoded', 'ip': ip, 'vt': _vt_brief(ip)})
-    
-                    as_counter = {}
-                    for row in ip_rows:
-                        vt = row.get('vt') or {}
-                        asn = vt.get('asn')
-                        owner = vt.get('as_owner')
-                        country = vt.get('country')
-                        if asn is None and not owner and not country:
-                            continue
-                        key = f"{asn}|{owner}|{country}"
-                        e = as_counter.setdefault(key, {'asn': asn, 'as_owner': owner, 'country': country, 'count': 0})
-                        e['count'] += 1
-                    as_summary = sorted(as_counter.values(), key=lambda x: (-x['count'], str(x.get('asn') or '')))
-    
-                    out.append({
-                        'domain': d,
-                        'record_types': sorted(list(ent['record_types'])),
-                        'resolved_ips': resolved_ips,
-                        'decoded_ips': decoded_ips,
-                        'ip_rows': ip_rows,
-                        'as_summary': as_summary,
-                        'resolving': bool(resolved_ips or decoded_ips),
-                        'last_ts': ent.get('last_ts', 0),
-                        'nxdomain_active': bool(ent.get('nxdomain_active', False)),
-                        'nxdomain_since': int(ent.get('nxdomain_since') or 0),
-                        'dns_error_only_active': bool(ent.get('dns_error_only_active', False)),
-                    })
-            finally:
-                if vt_batch_started:
-                    end_cache_batch(flush=True)
-    
-            payload = {'domains': out, 'include_vt': include_vt}
-            if vt_mode == 'background':
-                payload['enrichment'] = enrichment
-            self._send_json(payload)
-        except Exception as e:
-            self._send_json({'error': str(e)}, 500)
+        """Resolve facade hooks when used, including replacements during a batch."""
+        deps = domain_analysis.DomainAnalysisDependencies(
+            snapshot_current=lambda: snapshot_current_results_only(current_results),
+            snapshot_history_meta=lambda: snapshot_history_meta_only(history),
+            domain_storage_name=lambda item: domain_storage_name(item),
+            is_global_external_lookup_ip=lambda ip: _is_global_external_lookup_ip(ip),
+            canonical_ip=lambda ip: str(ipaddress.ip_address(ip)),
+            report_provider=lambda: get_ip_report,
+            begin_cache_batch=lambda: begin_cache_batch(),
+            end_cache_batch=lambda *, flush: end_cache_batch(flush=flush),
+        )
+        return domain_analysis.handle_domain_analysis(
+            self, qs, shared_config, deps, read_model=read_model, background_enrichment=background_enrichment,
+        )
 
     def _handle_domain_precheck(self):
         """Resolve legacy monkeypatch seams for each request, not at attachment."""

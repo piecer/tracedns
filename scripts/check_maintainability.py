@@ -16,7 +16,8 @@ from urllib.parse import urlsplit
 PURE_IMPORTS = ('__future__', 'collections', 'dataclasses', 'ipaddress', 're', 'typing')
 RULES = {
     'http_api_handlers.py': {
-        'max_lines': 1250, 'functions': {'_handle_domain_precheck': 30, 'attach_api_handlers': 1100},
+        'max_lines': 1080,
+        'functions': {'_handle_domain_precheck': 30, '_handle_domain_analysis': 25, 'attach_api_handlers': 950},
     },
     'tracedns/ip_list.py': {
         'max_lines': 800, 'max_function_lines': 100,
@@ -26,9 +27,16 @@ RULES = {
         'max_lines': 850, 'max_function_lines': 180,
         'forbidden_imports': ('http_api_handlers', 'http_server'),
     },
+    'http_api/domain_analysis.py': {
+        'max_lines': 220, 'max_function_lines': 55,
+        'forbidden_imports': ('http_api_handlers', 'http_server', 'vt_lookup'),
+    },
     'http_api/ip_projection.py': {'max_lines': 180, 'allowed_imports': PURE_IMPORTS},
     'http_api/relationship_handlers.py': {
-        'max_lines': 1920, 'functions': {'handle_ip_relationship_analysis': 550},
+        'max_lines': 1730, 'functions': {'handle_ip_relationship_analysis': 550},
+    },
+    'tracedns/relationship_presentation.py': {
+        'max_lines': 240, 'max_function_lines': 125, 'allowed_imports': PURE_IMPORTS,
     },
     'http_api/relationship_topology.py': {
         'max_lines': 330, 'max_function_lines': 100, 'allowed_imports': PURE_IMPORTS + ('heapq',),
@@ -41,7 +49,8 @@ RULES = {
         'max_lines': 1260,
         'functions': {'register_custom_decoder': 40, 'create_custom_decoder': 12},
     },
-    'dns_frontend.js': {'max_lines': 7020},
+    'dns_frontend.js': {'max_lines': 6850},
+    'static/domain_verify_view.js': {'max_lines': 340},
     'static/history_view.js': {'max_lines': 150},
     'delivery_health.js': {'max_lines': 360},
     'ai_settings.js': {'max_lines': 290},
@@ -137,6 +146,27 @@ class _ScriptTags(HTMLParser):
                 self.scripts.append(values)
 
 
+# HTML's classic-script check matches a JavaScript MIME essence, not a
+# response Content-Type with parameters (WHATWG MIME Sniffing, §4.6).
+_JAVASCRIPT_TYPES = {
+    'application/ecmascript', 'application/javascript', 'application/x-ecmascript',
+    'application/x-javascript', 'text/ecmascript', 'text/javascript', 'text/jscript',
+    'text/livescript', 'text/x-ecmascript', 'text/x-javascript',
+    *(f'text/javascript1.{minor}' for minor in range(6)),
+}
+
+
+def is_synchronous_classic(entry):
+    if {'async', 'defer', 'nomodule'}.intersection(entry):
+        return False
+    if 'type' in entry:
+        # An empty attribute defaults to JavaScript; whitespace alone does not.
+        kind = (entry['type'] or 'text/javascript').strip(' \t\n\f\r')
+    else:
+        kind = 'text/' + (entry.get('language') or 'javascript')
+    return kind.lower() in _JAVASCRIPT_TYPES
+
+
 def check_script_order(path, dependencies, main):
     """Classic factory definitions must load once, synchronously, before main."""
     parser = _ScriptTags()
@@ -155,7 +185,7 @@ def check_script_order(path, dependencies, main):
             errors.append(f'{Path(path).name}: expected one script for {name}')
             continue
         entry = parser.scripts[names.index(name)]
-        if 'async' in entry or 'defer' in entry or entry.get('type') == 'module':
+        if not is_synchronous_classic(entry):
             errors.append(f'{Path(path).name}: {name} must retain synchronous classic loading')
         if name != main and main in names and names.index(name) >= names.index(main):
             errors.append(f'{Path(path).name}: {name} must load before {main}')
@@ -169,7 +199,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     errors, measurements = check_sources(args.root, RULES)
     errors.extend(check_script_order(args.root / 'dns_frontend.html',
-                                     ['delivery_health.js', 'ai_settings.js', 'static/history_view.js'],
+                                     ['delivery_health.js', 'ai_settings.js', 'static/history_view.js',
+                                      'static/domain_verify_view.js'],
                                      'dns_frontend.js'))
     if args.json:
         print(json.dumps({'measurements': measurements, 'violations': errors}, sort_keys=True, indent=2))

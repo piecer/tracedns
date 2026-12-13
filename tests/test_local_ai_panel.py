@@ -64,6 +64,7 @@ def evidence_fixtures(output, monkeypatch):
         "local_ai/decoder_input.py", "local_ai/facts_summary.py", "local_ai/contracts.py",
         "local_ai/sources.py", "tests/local_ai_presentation_fixture.py", "tests/test_local_ai_sources.py",
         "http_api/relationship_handlers.py", "http_api/relationship_scoring.py", "http_api/relationship_topology.py",
+        "tracedns/relationship_presentation.py",
         "http_api/delivery_diagnostics.py", "http_api/delivery_health.py",
         "monitor/delivery_store.py", "monitor/delivery_runtime.py", "tests/test_local_ai_evidence.py",
         "tests/test_stage3_core_runtime.py", "tests/test_delivery_store_atomic.py", "tests/test_delivery_store_claims.py")

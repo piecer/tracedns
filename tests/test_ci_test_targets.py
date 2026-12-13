@@ -9,7 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 RELATIONSHIP = ("http_api/relationship_handlers.py", "http_api/relationship_scoring.py",
-                "http_api/relationship_topology.py")
+                "http_api/relationship_topology.py", "tracedns/relationship_presentation.py")
 HISTORY_SECURITY = ("history_manager.py", "monitor/ip_history.py", "security/store.py", "security/http.py")
 
 
@@ -103,11 +103,11 @@ def test_reliability_delegates_once_to_the_bounded_runner():
 
 @pytest.mark.parametrize("target", ["botnet-coverage", "botnet-coverage-pr"])
 @pytest.mark.parametrize("uncovered", [None, "http_api/relationship_scoring.py", "http_api/relationship_topology.py",
-                                       "history_manager.py", "monitor/ip_history.py"])
+                                       "tracedns/relationship_presentation.py", "history_manager.py", "monitor/ip_history.py"])
 def test_real_coverage_target_fails_either_floor_and_cleans_up(tmp_path, uncovered, target):
     # Tiny synthetic packages exercise the canonical shell, not the repository suite.
     (tmp_path / "Makefile").write_bytes((ROOT / "Makefile").read_bytes())
-    for package in ("http_api", "monitor", "security", "tests"):
+    for package in ("http_api", "tracedns", "monitor", "security", "tests"):
         (tmp_path / package).mkdir()
         (tmp_path / package / "__init__.py").touch()
     imports = []

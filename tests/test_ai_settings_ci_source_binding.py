@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_settings_evidence_binds_ci_readiness_and_publication_helpers():
     required = {
+        'static/domain_verify_view.js',
         'tests/ai_settings_readiness.py',
         'tests/test_ai_settings_readiness.py',
         'tests/test_privacy_slice_resume.py',

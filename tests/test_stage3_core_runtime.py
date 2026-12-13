@@ -1,10 +1,7 @@
-"""Production core integration with real ledger and no provider/DNS traffic."""
-import json
+"""Shared real-ledger fixtures. Keep this import path for existing test consumers."""
 import sqlite3
 import threading
 from types import SimpleNamespace
-
-import pytest
 
 from monitor import engine
 from monitor.config_service import ConfigService
@@ -61,50 +58,3 @@ def scan(app, monkeypatch, ips, *, status='ok', force=None):
         force_req=force)
     accepted, _ = engine.reconcile_scan(app.cfg, snap, {}, result, None)
     return accepted, result
-
-
-def test_empty_configured_target_first_observation_admits_before_publication(tmp_path, monkeypatch):
-    from monitor import delivery_runtime
-    assert hasattr(delivery_runtime, 'DeliveryRuntime')
-    app = app_factory(tmp_path)
-    try:
-        assert len(rows(app, 'cursor')) == 1
-        assert json.loads(rows(app, 'cursor')[0]['ips']) == []
-        record = app.delivery.store.record_domain
-        def admission(*args):
-            assert app.current['test.example'] == {}
-            assert app.history['test.example']['current'] == {}
-            assert not (tmp_path / 'test.example.json').exists()
-            return record(*args)
-        monkeypatch.setattr(app.delivery.store, 'record_domain', admission)
-        monkeypatch.setattr(engine, 'alert_new_ips', lambda *a, **k: pytest.fail('legacy provider path'))
-        accepted, result = scan(app, monkeypatch, ['1.2.3.4'])
-        assert accepted and set(result) == {'1.2.3.4'}
-        assert len(rows(app, 'receipt')) == 1
-        assert len(rows(app, 'batch')) == 1
-        assert app.current['test.example']['fake']['values'] == ['1.2.3.4']
-        assert json.loads((tmp_path / 'test.example.json').read_text())['current']['fake']['values'] == ['1.2.3.4']
-    finally:
-        app.delivery.stop()
-
-
-def test_source_errors_do_not_advance_absence_or_busy_loop(tmp_path, monkeypatch):
-    app = app_factory(tmp_path, current={'test.example': {'fake': {'values': ['1.2.3.4']}}})
-    try:
-        baseline = rows(app, 'baseline')
-        from monitor.scheduler import MonitorScheduler
-        scheduler = MonitorScheduler(app.cfg, clock=app.clock)
-        for _ in range(3):
-            snap = scheduler.next_scan(block=False)
-            if snap is None:
-                snap = app.cfg.snapshot()
-            accepted, result = scan(app, monkeypatch, [], status='error')
-            scheduler.completed(snap, accepted=accepted)
-            assert accepted, 'completed error cycle must retain ordinary cadence'
-            assert rows(app, 'baseline') == baseline
-            assert rows(app, 'grace') == []
-        assert app.current['test.example'] == {}
-        assert not result.complete
-        assert scheduler.next_scan(block=False) is None
-    finally:
-        app.delivery.stop()

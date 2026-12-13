@@ -10,13 +10,16 @@ per-stage status and verification receipts are recorded separately.
 |---|---|---|
 | HTTP method/path wiring and legacy handler methods | `http_api_handlers.py` | New feature-sized calculations or provider workflows |
 | Validate a target before monitoring | `http_api/domain_precheck.py` | HTTP server creation, Local AI service creation, persistent configuration writes |
+| Domain analysis snapshots, IP roles and AS summaries | `http_api/domain_analysis.py` | Direct provider imports, cache ownership and server creation |
 | Current/history observations to IP rows | `http_api/ip_projection.py` | Locks, snapshot acquisition, caches, providers and wall-clock reads |
 | Relationship similarity/gating/evidence assessment | `http_api/relationship_scoring.py` | HTTP, jobs, VirusTotal, persistence and AI services |
 | IP-list parsing, enrichment and hints | `tracedns/ip_list.py` | HTTP body reads, global provider selection or cache ownership |
 | Candidate buckets, work limits, connectivity and ranked pair display | `http_api/relationship_topology.py` | HTTP, external lookups and score policy |
+| Cluster hints and graph nodes/edges for display | `tracedns/relationship_presentation.py` | Scoring, HTTP, jobs and external lookups |
 | Relationship feature extraction, enrichment, jobs and response orchestration | `http_api/relationship_handlers.py` | A second implementation of the scoring rules |
 | TXT custom decoder creation and registration | `txt_decoder.py` | Independent copies of the DSL interpreter for preview and registration |
 | History selection, requests, pages and lazy raw details | `static/history_view.js` | Authentication policy and global navigation |
+| Domain Verify summary and paged evidence panels | `static/domain_verify_view.js` | Request ownership, authentication and result storage |
 | Delivery health UI | `delivery_health.js` | Delivery resend/diagnostics mutations, global auth policy |
 | AI provider settings panel | `ai_settings.js` | Main settings/configuration draft, automatic credential retry/rebase |
 | Navigation, shared screen state and composition | `dns_frontend.js` | New self-contained feature lifecycles |
@@ -46,7 +49,7 @@ publication or lock acquisition merely to make a file shorter. In particular:
 
 ## Pure computation and compatibility adapters
 
-The relationship scoring, topology and IP projection modules are leaf computations. They
+The relationship scoring, topology, presentation and IP projection modules are leaf computations. They
 must not import server, provider, worker, clock or persistence modules. Local AI
 facts/evidence consumers import scoring directly; they must not obtain a pure
 calculation by importing the HTTP/job orchestration module.
@@ -55,9 +58,9 @@ The old relationship helper names remain available through the handler module fo
 compatibility. New consumers should use the leaf module. Keep scoring weights,
 family caps, evidence ordering and missing-value semantics in that one place.
 
-The domain-precheck adapter retains the established provider patch points in
-`http_api_handlers`. Dependencies must be captured at invocation time, not frozen
-when a handler is created. Otherwise an existing injection or test can change a
+The domain precheck and analysis adapters retain the established provider patch points in
+`http_api_handlers`. Resolve replaceable dependencies at use time, not when
+a handler is created. Otherwise an existing injection or test can change a
 provider without affecting the function actually called. New focused tests may
 call the feature module with explicit dependencies and a minimal context; they
 should not instantiate a complete HTTP/AI service just to exercise parsing.
@@ -77,7 +80,8 @@ policy. A generic cross-decoder framework is deliberately not part of this refac
 ## Frontend composition
 
 The UI continues to use classic scripts without a bundler. `delivery_health.js`,
-`static/history_view.js` and `ai_settings.js` define factories; loading a file must not start timers,
+`static/history_view.js`, `static/domain_verify_view.js` and `ai_settings.js`
+define factories; loading a file must not start timers,
 requests or mutations. `dns_frontend.js` explicitly creates each component at its
 existing initialization point. The HTML loads these definitions once, synchronously,
 before the main script.
@@ -90,6 +94,9 @@ Keep each component's state, request ownership and lifecycle together:
 - AI settings owns revision/draft/key generations and its read/write lifetimes.
   A late response cannot overwrite a newer draft; auth recovery makes explicit
   Load possible instead of automatically fetching or saving credentials.
+- Domain Verify renders one evidence page at a time from the caller's result.
+  Opening a panel or turning a page does not run a lookup. Applying a decoder
+  calls the existing validation action. The main script retains cancellation.
 - Components use the existing auth-wrapped fetch behavior. Do not replace it with
   an unwrapped native fetch or a new generic client during a file extraction.
 - Do not move CSS with JavaScript unless the cascade and real browser layout are
@@ -139,8 +146,8 @@ npm run test:e2e -- --reporter=line,junit
 ```
 
 `make lint` runs Ruff and the structural contracts, propagating failure from either.
-The relationship branch-coverage floor includes orchestration, topology and
-scoring; moving code must not remove it from coverage accounting.
+The relationship branch-coverage floor includes orchestration, topology,
+scoring and presentation; moving code must not remove it from coverage accounting.
 
 For isolated checks, install dependencies outside the network boundary, then use
 `scripts/ci/loopback_only.sh`. Bind `PYTHON`, a private `HOME`/`TMPDIR`, the installed

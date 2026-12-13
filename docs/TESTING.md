@@ -53,6 +53,11 @@ Python test modules there; `test-integration` ignores exactly those files.
 To inspect either selection without executing tests, prefix the wrapper with
 `PYTEST_ADDOPTS=--collect-only`.
 
+For delivery regressions, run `tests/test_delivery_observation_admission.py`
+for publication order and source failures, and `tests/test_delivery_teams_batches.py`
+for wire limits and timestamps. The original `test_stage3_core_runtime` and
+`test_delivery_review_components` imports remain shared fixtures, not test selections.
+
 ## Full checks
 
 Use Node 24 and the locked npm dependencies. Install Chromium **before** entering
@@ -96,7 +101,7 @@ roots. A second round never replaces a failed result. All events retain four dep
 the isolated security corpus on each combination. The instrumented run on
 either path enforces two independent **80%** branch-enabled aggregate gates:
 
-- `http_api/relationship_handlers.py`, `http_api/relationship_scoring.py` and `http_api/relationship_topology.py`;
+- `http_api/relationship_handlers.py`, `http_api/relationship_scoring.py`, `http_api/relationship_topology.py` and `tracedns/relationship_presentation.py`;
 - `history_manager.py`, `monitor/ip_history.py`, `security/store.py` and `security/http.py`.
 
 Neither group's score can compensate for the other. The reports appear in the
