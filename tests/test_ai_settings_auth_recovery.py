@@ -64,12 +64,13 @@ def test_ai_settings_auth_recovery(app, tmp_path):
             command = ['node', str(BROWSER), 'browser', str(ROOT),
                        f'http://127.0.0.1:{app.client.port}', str(tmp_path),
                        f'http://127.0.0.1:{observer.server_port}']
-            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=80)
-            (tmp_path / 'execution.json').write_text(json.dumps({
-                'command': command, 'exit': result.returncode, 'origins': origins,
-                'stdout': result.stdout, 'stderr': result.stderr,
-            }, indent=2))
-            assert result.returncode == 0, result.stdout + result.stderr
+            with readiness.browser_cpu_scope():
+                result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=80)
+                (tmp_path / 'execution.json').write_text(json.dumps({
+                    'command': command, 'exit': result.returncode, 'origins': origins,
+                    'stdout': result.stdout, 'stderr': result.stderr,
+                }, indent=2))
+                assert result.returncode == 0, result.stdout + result.stderr
             assert not observer_failures, sorted(observer_failures)
             state = readiness.snapshot()
             assert state['begun'] == state['resumed'] == 2

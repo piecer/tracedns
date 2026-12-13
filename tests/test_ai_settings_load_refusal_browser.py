@@ -133,12 +133,19 @@ def test_actual_ai_settings_load_refusal_browser(app, tmp_path, phase):
         server = ObserverServer(('127.0.0.1', 0), Observer)
         thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01})
         thread.start()
-        result = subprocess.run(['node', 'tests/ai_settings_load_refusal_browser.js',
-                                 f'http://127.0.0.1:{app.client.port}',
-                                 f'http://127.0.0.1:{server.server_port}', url + '/v1',
-                                 phase, str(tmp_path)], cwd=ROOT,
-                                capture_output=True, text=True, timeout=100)
-        assert result.returncode == 0, 'actual Chromium Load refusal acceptance failed'
+        with ready.browser_cpu_scope():
+            result = subprocess.run(['node', 'tests/ai_settings_load_refusal_browser.js',
+                                     f'http://127.0.0.1:{app.client.port}',
+                                     f'http://127.0.0.1:{server.server_port}', url + '/v1',
+                                     phase, str(tmp_path)], cwd=ROOT,
+                                    capture_output=True, text=True, timeout=100)
+            # tmp_path is not uploaded by CI. Keep the bounded native counters in
+            # JUnit too, so an earlier refusal cannot be mistaken for this control.
+            assert result.returncode == 0, (
+                f'actual Chromium Load refusal acceptance failed: observer_failed={observer_failed.is_set()} '
+                f'builders={refusal.record["builders"]} fired={refusal.record["fired"]} '
+                f'waits={refusal.record["waits"]} writes={refusal.record["writes"]}'
+            )
         assert not observer_failed.is_set(), 'private Load observer failed'
         receipt = json.loads((tmp_path / 'load-refusal-browser.json').read_text())
         assert receipt == {

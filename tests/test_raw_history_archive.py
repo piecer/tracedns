@@ -294,7 +294,10 @@ def test_archive_frees_one_full_journal_slot_without_evicting_active_receipt(sto
     with monkeypatch.context() as m:
         m.setattr(os, 'open', read_only)
         for name in ('write', 'pwrite', 'copy_file_range', 'sendfile', 'link', 'unlink', 'rename', 'replace'):
-            m.setattr(os, name, lambda *a, **kw: pytest.fail('archive attempted a write or move fallback'))
+            # Some Linux Python builds omit copy_file_range. Install the same
+            # failing guard even there, without relaxing the other bindings.
+            m.setattr(os, name, lambda *a, **kw: pytest.fail('archive attempted a write or move fallback'),
+                      raising=name != 'copy_file_range')
         result = operator.archive(history, dest, apply=True)
     assert result == {'status': 'archived', 'records': 2, 'eligible': 1, 'archived': 1}
     with files.vault(history, key) as (_, fd):
