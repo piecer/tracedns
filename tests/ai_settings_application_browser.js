@@ -72,7 +72,7 @@ async function provenance(page,result){
       pendingBodies.push(body);
     }
   };
-  try{
+  async function openPage(){
     context=await browser.newContext();
     deadline=setTimeout(()=>void browser.close().catch(remember),80000);
     context.on('request',r=>requests.push({path:new URL(r.url()).pathname,url:r.url(),method:r.method()}));
@@ -82,6 +82,9 @@ async function provenance(page,result){
     await expect(page.locator('#login-submit')).toBeEnabled();
     await page.locator('#username').fill('fixture');await page.locator('#password').fill('fixture-only-password');
     await page.locator('#login-submit').click();await page.waitForURL('**/dns_frontend.html');await page.waitForLoadState('load');
+    return page;
+  }
+  async function exerciseSettings(page){
     await loaded(async()=>{
       await page.goto(origin+'/dns_frontend.html#settings-ai');await expect(page.locator('#aiSettingsStatus')).toContainText('Loaded');
     });
@@ -164,7 +167,19 @@ async function provenance(page,result){
         }
       }
     }
+  }
+  try{
+    const page=await openPage();
+    if(scenario==='body-retirement'){
+      // Exercise the same collector before and after its first drain without
+      // requiring a settings commit, a privacy receipt or a provider job.
+      const status=await page.evaluate(()=>TraceAuth.readJSON('/ai/status'));
+      assert.equal(status.provider_state,'disabled');
+    }else await exerciseSettings(page);
     await Promise.all(pendingBodies);assert.deepEqual(pageErrors,[]);
+    if(scenario==='body-retirement'){
+      assert.deepEqual(responses.map(r=>[r.path,r.status]),[['/ai/status',200]]);
+    }
     const exposed=await page.evaluate(()=>JSON.stringify({text:document.body.innerText,local:Object.entries(localStorage),session:Object.entries(sessionStorage),url:location.href,
       attrs:[...document.querySelectorAll('*')].flatMap(n=>[...n.attributes].map(a=>a.value))}));
     assert(!exposed.includes(KEY));assert(messages.every(m=>!m.includes(KEY)));assert(requests.every(r=>!r.url.includes(KEY)));
@@ -178,7 +193,8 @@ async function provenance(page,result){
     }
     await page.screenshot({path:path.join(output,'result.png'),fullPage:true});
     fs.writeFileSync(path.join(output,'acceptance.json'),JSON.stringify({scope:'authenticated-real-api-controlled-provider',scenario,page_errors:pageErrors,
-      settings_schedule:process.env.AI_SETTINGS_NATIVE_SCHEDULE==='1'?'native-unarranged':'controlled-success-precondition',
+      settings_schedule:scenario==='body-retirement'?'status-only':
+        process.env.AI_SETTINGS_NATIVE_SCHEDULE==='1'?'native-unarranged':'controlled-success-precondition',
       settings_gets:requests.filter(r=>r.path==='/ai/settings'&&r.method==='GET').length,read_scopes:readScopes,
       settings_posts:requests.filter(r=>r.path==='/ai/settings'&&r.method==='POST').length,
       job_posts:requests.filter(r=>r.path==='/ai/jobs'&&r.method==='POST').length,observed:await observe()},null,2));

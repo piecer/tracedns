@@ -168,7 +168,7 @@ class SettingsPrivacyRefusal:
     returns a fabricated privacy result or grants a continuation/retry.
     """
     def __init__(self, app, phase):
-        assert phase in ('initial', 'final')
+        assert phase in ('initial', 'final', 'final-key')
         self.app, self.phase = app, phase
         self._patch = pytest.MonkeyPatch()
         self._local = threading.local()
@@ -184,7 +184,11 @@ class SettingsPrivacyRefusal:
         from http_api import ai_settings, local_ai
         from local_ai import privacy
         from security import derived_redaction as native
-        encode, create, roots = ai_settings.encode_receipt, privacy.Builder, native.Builder.roots
+        encode, create = ai_settings.encode_receipt, privacy.Builder
+        # Expiry during key copying in the final fence raises _SliceFull,
+        # unlike the Reject raised by the deadline check in roots().
+        method = 'own_key' if self.phase == 'final-key' else 'roots'
+        original = getattr(native.Builder, method)
         write = local_ai._write
 
         def write_observed(handler, wire, status):
@@ -220,13 +224,13 @@ class SettingsPrivacyRefusal:
                 self._builders.append(owner)
             return owner
 
-        def roots_observed(owner, *args, **kwargs):
+        def pause_once(owner, *args, **kwargs):
             index = 0 if self.phase == 'initial' else 1
             selected = (getattr(self._local, 'selected', False)
                         and len(self._builders) > index and owner is self._builders[index]
                         and not self.record['fired'])
             if not selected:
-                return roots(owner, *args, **kwargs)
+                return original(owner, *args, **kwargs)
             self.record['fired'] += 1
             self.record['same_owners'] = (owner.config is self.app.config
                                           and owner.lock is self.app.core.cfg.lock
@@ -241,16 +245,18 @@ class SettingsPrivacyRefusal:
             self.record['whole_remaining_positive'] = time.monotonic() < deadline
             assert time.monotonic() >= slice_end
             try:
-                return roots(owner, *args, **kwargs)
+                return original(owner, *args, **kwargs)
             except (native.Reject, native._SliceFull) as error:
-                self.record['native_code'] = ('deadline' if type(error) is native._SliceFull
-                                               or error.args == ('deadline',) else 'other')
+                if type(error) is native._SliceFull:
+                    self.record['native_code'] = 'slice_full'
+                else:
+                    self.record['native_code'] = 'deadline' if error.args == ('deadline',) else 'other'
                 raise
 
         try:
             self._patch.setattr(ai_settings, 'encode_receipt', encode_observed)
             self._patch.setattr(privacy, 'Builder', builder)
-            self._patch.setattr(native.Builder, 'roots', roots_observed)
+            self._patch.setattr(native.Builder, method, pause_once)
             self._patch.setattr(local_ai, '_write', write_observed)
         except BaseException:
             self._patch.undo()
@@ -264,7 +270,8 @@ class SettingsPrivacyRefusal:
                                  'receipt_absent': True, 'key_absent': True}
         assert self.record == {
             'phase': self.phase, 'commit_encodes': 1, 'response_encodes': 1,
-            'fired': 1, 'native_code': 'deadline', 'same_owners': True,
+            'fired': 1, 'native_code': 'slice_full' if self.phase == 'final-key' else 'deadline',
+            'same_owners': True,
             'deadline_unchanged': True, 'whole_remaining_positive': True,
         }, self.record
         assert len(self._builders) == (1 if self.phase == 'initial' else 2)

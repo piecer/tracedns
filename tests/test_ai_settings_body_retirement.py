@@ -18,13 +18,18 @@ def test_ai_settings_body_observer_drains_before_retirement(app, tmp_path, monke
     monkeypatch.setenv('AI_BODY_RETIREMENT_EVIDENCE', str(evidence))
     monkeypatch.setenv('AI_BODY_RETIREMENT_MODE', mode)
     if mode == 'success':
-        acceptance.test_actual_ai_settings_application_browser(app, tmp_path, 'rate-error')
+        acceptance.test_actual_ai_settings_application_browser(app, tmp_path, 'body-retirement')
     else:
         message = 'PRIMARY_SCENARIO_CONTROL' if mode == 'primary-and-body' else 'RESPONSE_BODY_CONTROL'
         with pytest.raises(AssertionError, match=message):
-            acceptance.test_actual_ai_settings_application_browser(app, tmp_path, 'rate-error')
+            acceptance.test_actual_ai_settings_application_browser(app, tmp_path, 'body-retirement')
     report = json.loads(evidence.read_text())
     events = report['events']
+    # A response drain cannot depend on a successful settings write or job.
+    assert app.config['config_revision'] == 0
+    assert not app.native_requests and not app.handler.local_ai._jobs
+    assert report['settings_or_jobs'] == 0
+    assert report['initial_status_reads'] == 1
     assert report['intercepted'] == report['body_started'] == (2 if mode == 'mixed-failure' else 1)
     assert report['unhandled'] == 0
     assert report['context_closed'] is True and report['browser_closed'] is True

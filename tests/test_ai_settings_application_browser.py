@@ -49,7 +49,7 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
 
     # Explicit native characterization selects this test's [auth-error] node
     # with AI_SETTINGS_NATIVE_SCHEDULE=1; it is not an extra default CI case.
-    controlled = os.environ.get('AI_SETTINGS_NATIVE_SCHEDULE') != '1'
+    controlled = scenario != 'body-retirement' and os.environ.get('AI_SETTINGS_NATIVE_SCHEDULE') != '1'
     with peer(answer) as (url, requests), (SettingsReadiness(app) if controlled else nullcontext()) as readiness:
         observer_failures = []
         class Observer(BaseHTTPRequestHandler):
@@ -99,8 +99,15 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
             assert result.returncode == 0, result.stdout + result.stderr
             receipt = json.loads((tmp_path / 'acceptance.json').read_text())
             assert receipt['scope'] == 'authenticated-real-api-controlled-provider'
+            assert receipt['scenario'] == scenario
             assert receipt['page_errors'] == []
             assert not observer_failures
+            if scenario == 'body-retirement':
+                assert receipt['settings_schedule'] == 'status-only'
+                assert receipt['settings_gets'] == receipt['settings_posts'] == receipt['read_scopes'] == 0
+                assert receipt['job_posts'] == receipt['observed']['revision'] == 0
+                assert not requests and not app.native_requests
+                return
             assert receipt['settings_schedule'] == ('controlled-success-precondition' if controlled else 'native-unarranged')
             assert receipt['settings_gets'] == 3
             assert receipt['read_scopes'] == (3 if controlled else 0)
@@ -155,7 +162,7 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
                 raise first_error
 
 
-@pytest.mark.parametrize('scenario', ['initial', 'final'])
+@pytest.mark.parametrize('scenario', ['initial', 'final', 'final-key'])
 @settings_evidence
 def test_actual_ai_settings_privacy_refusal_browser(app, tmp_path, scenario):
     """Committed rev1 + native 503/unknown UI, never a successful-save oracle."""

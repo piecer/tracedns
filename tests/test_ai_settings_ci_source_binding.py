@@ -55,7 +55,7 @@ def test_canonical_settings_collection_excludes_unarranged_native_control(tmp_pa
                          'request-error', 'rate-error', 'uncertain', 'reconfigure')
     } | {
         f'{module}::test_actual_ai_settings_privacy_refusal_browser[{scenario}]'
-        for scenario in ('initial', 'final')
+        for scenario in ('initial', 'final', 'final-key')
     }
     env = os.environ.copy()
     # Do not inherit the parent's selection or overwrite its JUnit receipt.
