@@ -114,6 +114,17 @@ once-only faults, alias retirement, budget restoration and subsequent work.
 Ordered regressions execute real faults, the unchanged 1,101-entry workload
 and a measured sentinel. No time budget, coverage core or floor is relaxed.
 
+The [PR and full CI selections](TESTING.md#ci-selection-and-failure-evidence)
+separate Chromium scheduling from coverage on PRs. Each settings receipt and
+each prepared prompt/result check may resume once after an inner wall-clock
+interruption, sharing the existing post-capture fence allowance. Initial job
+admission and source-lease checks remain strict. All checks retain the absolute deadline,
+2 ms slices and cumulative work limits. The controls exercise successful
+recovery, exhausted credit, changed authority and single-commit behavior.
+They demonstrate a possible schedule, not the cause of a particular runner
+preemption. Catalog readiness tests stop at draft editing; the dedicated
+decoder E2E still verifies settings, provider work and registration.
+
 ## Remote and operational gates still required
 
 - Run the pushed candidate on independent GitHub runners. Local workflow

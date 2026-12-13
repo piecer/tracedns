@@ -91,7 +91,7 @@ def test_ci_workflow_has_fail_closed_jobs_and_exact_action_pins():
     assert 'RUNNER_TEMP' in str(jobs["lint"])
 
 
-def test_only_pr_cross_profiles_use_the_fast_lane():
+def test_pr_fast_diagonal_and_full_profiles_remain_independently_guarded():
     import yaml
     job = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']['unit']
     # Positive selection only: unknown event names and future profiles stay full.
@@ -99,16 +99,24 @@ def test_only_pr_cross_profiles_use_the_fast_lane():
         "${{ github.event_name == 'pull_request' && "
         "((matrix.python == '3.11' && matrix.profile == 'ens') || "
         "(matrix.python == '3.12' && matrix.profile == 'base')) }}")
+    assert job['env'].get('PR_SPLIT') == (
+        "${{ github.event_name == 'pull_request' && "
+        "((matrix.python == '3.11' && matrix.profile == 'base') || "
+        "(matrix.python == '3.12' && matrix.profile == 'ens')) }}")
     steps = job['steps']
     full, = [s for s in steps if 'make test ' in s.get('run', '')]
     fast, = [s for s in steps if 'make test-fast' in s.get('run', '')]
+    concurrency, = [s for s in steps if 'make test-concurrency' in s.get('run', '')]
+    integration, = [s for s in steps if 'make test-ci-integration' in s.get('run', '')]
     browser, = [s for s in steps if 'playwright install' in s.get('run', '')]
     corpus, = [s for s in steps if 'make security-regression' in s.get('run', '')]
-    assert full['if'] == browser['if'] == "env.FAST_ONLY != 'true'"
-    assert fast['if'] == "env.FAST_ONLY == 'true'"
-    assert 'loopback_only.sh make test-fast' in fast['run']
-    assert 'if' not in corpus and steps.index(corpus) > max(steps.index(full), steps.index(fast))
+    assert full['if'] == browser['if'] == "env.FAST_ONLY != 'true' && env.PR_SPLIT != 'true'"
+    assert fast['if'] == "env.FAST_ONLY == 'true' || env.PR_SPLIT == 'true'"
+    assert concurrency['if'] == integration['if'] == "env.PR_SPLIT == 'true'"
+    assert steps.index(fast) < steps.index(concurrency) < steps.index(integration)
+    assert 'if' not in corpus and steps.index(corpus) > max(steps.index(full), steps.index(integration))
     assert '--junitxml=artifacts/fast.xml' in fast['env']['PYTEST_ADDOPTS']
+    assert 'make test-browser' not in str(steps)
 
 
 def test_ci_retains_relationship_coverage_gate():
@@ -121,10 +129,14 @@ def test_ci_retains_relationship_coverage_gate():
     assert job['timeout-minutes'] == jobs['unit']['timeout-minutes'] == 35
     assert job['runs-on'] == jobs['unit']['runs-on'] == 'ubuntu-24.04'
     steps = job['steps']
-    coverage = [s for s in steps if 'make botnet-coverage' in s.get('run', '')]
-    assert len(coverage) == 1
-    assert 'loopback_only.sh make botnet-coverage' in coverage[0]['run']
-    assert 'if' not in coverage[0]
+    full, = [s for s in steps if 'make botnet-coverage ' in s.get('run', '')]
+    pr, = [s for s in steps if 'make botnet-coverage-pr ' in s.get('run', '')]
+    browser, = [s for s in steps if 'make test-browser ' in s.get('run', '')]
+    assert full['if'] == "github.event_name != 'pull_request'"
+    assert browser['if'] == pr['if'] == "github.event_name == 'pull_request'"
+    install, = [s for s in steps if 'playwright install' in s.get('run', '')]
+    assert 'if' not in install and steps.index(install) < steps.index(browser) < steps.index(pr)
+    assert 'npm ci' in install['run']
     assert not any('make botnet-coverage' in s.get('run', '') for s in jobs['unit']['steps'])
     python = next(s for s in steps if s.get('uses', '').startswith('actions/setup-python@'))
     assert python['with']['python-version'] == '3.12'
@@ -136,6 +148,43 @@ def test_ci_retains_relationship_coverage_gate():
     assert upload['if'] == 'always()'
     assert upload['with']['name'] == 'relationship-coverage'
     assert upload['with']['path'] == 'artifacts/' and upload['with']['if-no-files-found'] == 'error'
+
+
+def test_ci_pytest_steps_use_loopback_and_isolated_evidence():
+    import yaml
+    jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
+    lanes = {
+        'unit': {'test-fast': 'fast', 'test-concurrency': 'concurrency', 'test-ci-integration': 'integration',
+                 'test': 'unit', 'security-regression': 'security-regression', 'test-reliability': 'reliability'},
+        'relationship-coverage': {'test-browser': 'pytest-browser', 'botnet-coverage-pr': 'pr-coverage',
+                                  'botnet-coverage': 'coverage'},
+    }
+    for name, targets in lanes.items():
+        steps = [step for step in jobs[name]['steps'] if 'make ' in step.get('run', '')]
+        assert len(steps) == len(targets)
+        for target, stem in targets.items():
+            command = f'bash scripts/ci/loopback_only.sh make {target} '
+            step, = [step for step in steps if step['run'].startswith(command)]
+            if target == 'test-reliability':
+                assert step['if'] == ("github.event_name != 'pull_request' && "
+                                      "matrix.python == '3.12' && matrix.profile == 'ens'")
+            if target not in ('test-fast', 'security-regression'):
+                assert step['env']['UI_APP_EVIDENCE'] == f'artifacts/{stem}-local-ai-app'
+                command += 'UI_APP_EVIDENCE="$UI_APP_EVIDENCE" '
+            assert step['run'] == command + f'2>&1 | tee artifacts/{stem}.log'
+            opts = '' if target == 'security-regression' else '-ra '
+            assert step['env']['PYTEST_ADDOPTS'] == opts + f'--junitxml=artifacts/{stem}.xml'
+
+
+def test_ci_summarizes_failed_pytest_jobs_before_unconditional_upload():
+    import yaml
+    jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
+    for name in ('unit', 'relationship-coverage'):
+        summary, upload = jobs[name]['steps'][-2:]
+        assert summary.get('if') == 'failure()'
+        assert summary['run'] == '.venv/bin/python scripts/ci/failure_summary.py artifacts >> "$GITHUB_STEP_SUMMARY"'
+        assert upload['if'] == 'always()' and upload['uses'].startswith('actions/upload-artifact@')
+        assert upload['with']['path'] == 'artifacts/' and upload['with']['if-no-files-found'] == 'error'
 
 
 def test_ci_required_gate_rejects_every_non_success_dependency(tmp_path):

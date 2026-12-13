@@ -29,6 +29,41 @@ test-fast:
 test-integration:
 	$(PYTHON) -m pytest -q tests $(addprefix --ignore=,$(FAST_TESTS))
 
+# PR lanes only. Keep non-Chromium siblings in mixed modules on both profiles.
+# --deselect matches prefixes; the partition test checks actual collected IDs.
+BROWSER_TESTS := tests/test_ai_settings_application_browser.py \
+	tests/test_ai_settings_auth_recovery.py::test_ai_settings_auth_recovery \
+	tests/test_ai_settings_body_retirement.py tests/test_ai_settings_catalog_readiness.py \
+	tests/test_ai_settings_load_refusal_browser.py tests/test_ai_settings_panel.py \
+	tests/test_delivery_diagnostics_integration.py::test_real_producer_browser_render_and_download \
+	tests/test_delivery_progress_browser.py tests/test_domain_vt_application_browser.py \
+	tests/test_domain_vt_cancel_transport.py tests/test_frontend_prepared_views.py \
+	tests/test_local_ai_app_browser.py tests/test_local_ai_initial_admission_refusal_browser.py \
+	tests/test_local_ai_panel.py::test_local_ai_panel \
+	tests/test_session_idle_http.py::test_dashboard_input_and_unattended_refresh_in_chromium \
+	tests/test_teams_test_integration.py::test_browser_button_reaches_real_https_sink
+EXCLUDE_BROWSER := $(addprefix --deselect=,$(BROWSER_TESTS))
+CONCURRENCY_TESTS := tests/test_ai_settings_readiness.py tests/test_http_concurrency.py \
+	tests/test_local_ai_browser_readiness.py tests/test_local_ai_fence_continuation.py \
+	tests/test_lookup_wakeup_progress.py tests/test_privacy_slice_resume.py \
+	tests/test_signal_deferred_wakeup.py tests/test_signal_retirement_schedule.py \
+	tests/test_stage4_redaction_slice_expiry.py
+
+.PHONY: test-browser test-concurrency test-ci-integration test-reliability
+
+test-browser:
+	node -e "const fs = require('node:fs'); fs.accessSync(require('@playwright/test').chromium.executablePath(), fs.constants.X_OK)"
+	$(PYTHON) -m pytest -q $(BROWSER_TESTS)
+
+test-concurrency:
+	$(PYTHON) -m pytest -q $(CONCURRENCY_TESTS)
+
+test-ci-integration:
+	$(PYTHON) -m pytest -q tests $(addprefix --ignore=,$(FAST_TESTS) $(CONCURRENCY_TESTS)) $(EXCLUDE_BROWSER)
+
+test-reliability:
+	$(PYTHON) scripts/ci/reliability.py
+
 # Replay version-controlled evidence only: no live DNS/RPC/MISP/Teams required.
 # CI executes this inside scripts/ci/loopback_only.sh to enforce that boundary.
 security-regression:
@@ -43,12 +78,15 @@ security-regression:
 # One instrumented pass, two separate floors: neither group can mask a
 # regression in the other. Keep the original target for CI and local callers.
 COVERAGE_SOURCES := http_api.relationship_handlers,http_api.relationship_scoring,http_api.relationship_topology,history_manager,monitor.ip_history,security.store,security.http
-botnet-coverage:
+.PHONY: botnet-coverage-pr
+botnet-coverage: COVERAGE_TESTS := tests
+botnet-coverage-pr: COVERAGE_TESTS := tests $(EXCLUDE_BROWSER)
+botnet-coverage botnet-coverage-pr:
 	@set -eu; \
 	COVERAGE_FILE=.coverage.botnet; \
 	export COVERAGE_FILE; \
 	trap '$(PYTHON) -c '"'"'import os; p = os.environ.get("COVERAGE_FILE"); p and os.path.exists(p) and os.unlink(p)'"'"'' EXIT; \
-	$(PYTHON) -m coverage run --branch --source=$(COVERAGE_SOURCES) -m pytest -q tests; \
+	$(PYTHON) -m coverage run --branch --source=$(COVERAGE_SOURCES) -m pytest -q $(COVERAGE_TESTS); \
 	$(PYTHON) -m coverage report --fail-under=80 http_api/relationship_handlers.py http_api/relationship_scoring.py http_api/relationship_topology.py; \
 	$(PYTHON) -m coverage report --fail-under=80 history_manager.py monitor/ip_history.py security/store.py security/http.py
 
