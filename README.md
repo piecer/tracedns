@@ -470,7 +470,7 @@ and tooling environments, plus Node.js and Chromium for the frontend tests.
 Node.js is required by `make test` and `make botnet-coverage`, not just `make e2e`.
 Install `requirements-dev.txt` on top of the chosen runtime for pytest and coverage;
 `requirements-ci.txt` supplies Ruff. See [test targets](docs/TESTING.md) for
-`make test-fast` and `make test-integration`. Past plans are [archived](docs/archive/README.md).
+local feedback, PR test selection and failure diagnostics. Past plans are [archived](docs/archive/README.md).
 Use the candidate Python environment and put Ruff on `PATH`, or pass its path as
 `make lint RUFF=/path/to/tools/bin/ruff`.
 
@@ -486,7 +486,7 @@ bash scripts/ci/loopback_only.sh make botnet-coverage
 `make test` runs the Python suite and its frontend contract tests.
 `make security-regression` replays preserved evidence without querying live
 indicators. `make botnet-coverage` measures coverage with branch tracking enabled
-and enforces an 80% minimum for the relationship-analysis module.
+and enforces separate 80% floors for relationship analysis and history/security.
 
 For browser tests, `make e2e` combines npm/browser installation and Playwright
 execution. To keep downloads separate from test traffic, install the dependencies

@@ -30,13 +30,16 @@ jobs:
     name: unit (Python ${{ matrix.python }}, ${{ matrix.profile }})
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    # PRs keep both Python minors and both profiles in the full suite. The
-    # remaining combinations still resolve dependencies and replay security.
+    # Opt in only known PR combinations. Other events keep a single full run.
     env:
       FAST_ONLY: >-
         ${{ github.event_name == 'pull_request' &&
         ((matrix.python == '3.11' && matrix.profile == 'ens') ||
         (matrix.python == '3.12' && matrix.profile == 'base')) }}
+      PR_SPLIT: >-
+        ${{ github.event_name == 'pull_request' &&
+        ((matrix.python == '3.11' && matrix.profile == 'base') ||
+        (matrix.python == '3.12' && matrix.profile == 'ens')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +74,7 @@ jobs:
           .venv/bin/python -VV
           echo "PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
       - name: Install browser fixtures (network allowed)
-        if: env.FAST_ONLY != 'true'
+        if: env.FAST_ONLY != 'true' && env.PR_SPLIT != 'true'
         run: |
           exec > >(tee artifacts/browser-install.log) 2>&1
           node --version
@@ -79,12 +82,24 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
       - name: Cross-profile fast tests (loopback only)
-        if: env.FAST_ONLY == 'true'
+        if: env.FAST_ONLY == 'true' || env.PR_SPLIT == 'true'
         env:
           PYTEST_ADDOPTS: -ra --junitxml=artifacts/fast.xml
         run: bash scripts/ci/loopback_only.sh make test-fast 2>&1 | tee artifacts/fast.log
+      - name: Deterministic concurrency (loopback only)
+        if: env.PR_SPLIT == 'true'
+        env:
+          PYTEST_ADDOPTS: -ra --junitxml=artifacts/concurrency.xml
+          UI_APP_EVIDENCE: artifacts/concurrency-local-ai-app
+        run: bash scripts/ci/loopback_only.sh make test-concurrency UI_APP_EVIDENCE="$UI_APP_EVIDENCE" 2>&1 | tee artifacts/concurrency.log
+      - name: Integration remainder (loopback only)
+        if: env.PR_SPLIT == 'true'
+        env:
+          PYTEST_ADDOPTS: -ra --junitxml=artifacts/integration.xml
+          UI_APP_EVIDENCE: artifacts/integration-local-ai-app
+        run: bash scripts/ci/loopback_only.sh make test-ci-integration UI_APP_EVIDENCE="$UI_APP_EVIDENCE" 2>&1 | tee artifacts/integration.log
       - name: Canonical unit tests (loopback only)
-        if: env.FAST_ONLY != 'true'
+        if: env.FAST_ONLY != 'true' && env.PR_SPLIT != 'true'
         env:
           PYTEST_ADDOPTS: -ra --junitxml=artifacts/unit.xml
           UI_APP_EVIDENCE: artifacts/unit-local-ai-app
@@ -94,6 +109,15 @@ jobs:
         env:
           PYTEST_ADDOPTS: --junitxml=artifacts/security-regression.xml
         run: bash scripts/ci/loopback_only.sh make security-regression 2>&1 | tee artifacts/security-regression.log
+      - name: Bounded reliability (loopback only)
+        if: github.event_name != 'pull_request' && matrix.python == '3.12' && matrix.profile == 'ens'
+        env:
+          PYTEST_ADDOPTS: -ra --junitxml=artifacts/reliability.xml
+          UI_APP_EVIDENCE: artifacts/reliability-local-ai-app
+        run: bash scripts/ci/loopback_only.sh make test-reliability UI_APP_EVIDENCE="$UI_APP_EVIDENCE" 2>&1 | tee artifacts/reliability.log
+      - name: Summarize failures
+        if: failure()
+        run: .venv/bin/python scripts/ci/failure_summary.py artifacts >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve results and skip reasons
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -103,7 +127,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Keep both plain and instrumented full suites, with independent job budgets.
+  # PRs run pytest Chromium once here, outside instrumentation. Other events
+  # keep the complete coverage pass independent of the plain matrix.
   relationship-coverage:
     name: relationship coverage (Python 3.12, ens)
     runs-on: ubuntu-24.04
@@ -135,11 +160,27 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
           echo "PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
+      - name: Pytest Chromium (loopback only)
+        if: github.event_name == 'pull_request'
+        env:
+          PYTEST_ADDOPTS: -ra --junitxml=artifacts/pytest-browser.xml
+          UI_APP_EVIDENCE: artifacts/pytest-browser-local-ai-app
+        run: bash scripts/ci/loopback_only.sh make test-browser UI_APP_EVIDENCE="$UI_APP_EVIDENCE" 2>&1 | tee artifacts/pytest-browser.log
+      - name: PR non-browser coverage floors (loopback only)
+        if: github.event_name == 'pull_request'
+        env:
+          PYTEST_ADDOPTS: -ra --junitxml=artifacts/pr-coverage.xml
+          UI_APP_EVIDENCE: artifacts/pr-coverage-local-ai-app
+        run: bash scripts/ci/loopback_only.sh make botnet-coverage-pr UI_APP_EVIDENCE="$UI_APP_EVIDENCE" 2>&1 | tee artifacts/pr-coverage.log
       - name: Relationship coverage floor (loopback only)
+        if: github.event_name != 'pull_request'
         env:
           PYTEST_ADDOPTS: -ra --junitxml=artifacts/coverage.xml
           UI_APP_EVIDENCE: artifacts/coverage-local-ai-app
         run: bash scripts/ci/loopback_only.sh make botnet-coverage UI_APP_EVIDENCE="$UI_APP_EVIDENCE" 2>&1 | tee artifacts/coverage.log
+      - name: Summarize failures
+        if: failure()
+        run: .venv/bin/python scripts/ci/failure_summary.py artifacts >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve coverage results and skip reasons
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
