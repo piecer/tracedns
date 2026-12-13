@@ -222,7 +222,8 @@ class PreparedTask:
         result = {key: payload[key] for key in ('snapshot', 'snapshot_digest', 'source_revision')}
         result.update(fields)
         bounded_json(result, MAX_RESULT_BYTES)
-        result_bytes = secret_free(ctx, result, deadline, max_bytes=MAX_RESULT_BYTES)
+        result_bytes = secret_free(ctx, result, deadline, max_bytes=MAX_RESULT_BYTES,
+                                   allow_slice_resume=True)
         self.check(deadline)
         with self._lock:
             if self._disposed:
@@ -243,7 +244,7 @@ class PreparedTask:
         messages = prompt(project_examples(payload['snapshot']), schema,
                           prompt_mode=payload.get('prompt_mode', 'native'))
         checked_bundle = secret_free(ctx, {'messages': messages, 'schema': schema}, deadline,
-                                     max_bytes=MAX_PROMPT_BYTES)
+                                     max_bytes=MAX_PROMPT_BYTES, allow_slice_resume=True)
         result['model_input'] = build_model_input(payload['snapshot'], digest, messages, schema, checked_bundle)
         self.check(deadline)
         reply = generate_once(generate, messages, schema, deadline)
@@ -268,7 +269,8 @@ class PreparedTask:
         schema = explanation_schema(kind, language, digest, ids)
         messages = prompt(snapshot, schema, prompt_mode=payload.get('prompt_mode', 'native'))
         # Privacy applies to the entire outgoing messages/schema too.
-        secret_free(ctx, {'messages': messages, 'schema': schema}, deadline, max_bytes=MAX_PROMPT_BYTES)
+        secret_free(ctx, {'messages': messages, 'schema': schema}, deadline,
+                    max_bytes=MAX_PROMPT_BYTES, allow_slice_resume=True)
         self.check(deadline)
         reply = generate_once(generate, messages, schema, deadline)
         self.check(deadline)

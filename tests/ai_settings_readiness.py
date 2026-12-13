@@ -221,9 +221,8 @@ class SettingsReadiness:
 class SettingsPrivacyRefusal:
     """One real-clock strict response refusal, after the native commit encode.
 
-    The wait is deliberately *inside* the selected native 2ms slice. Unlike
-    readiness, this negative control must consume that original clock; it never
-    returns a fabricated privacy result or grants a continuation/retry.
+    Expire the original and one resumed 2ms slice. Neither a clock nor the
+    refusal is fabricated. The single POST must still commit only once.
     """
     def __init__(self, app, phase):
         assert phase in ('initial', 'final', 'final-key')
@@ -232,6 +231,7 @@ class SettingsPrivacyRefusal:
         self._local = threading.local()
         self._builders = []
         self._budget = None
+        self._deadline = None
         self.record = {'phase': phase, 'commit_encodes': 0, 'response_encodes': 0,
                        'fired': 0, 'native_code': None, 'same_owners': False,
                        'deadline_unchanged': False, 'whole_remaining_positive': False}
@@ -282,18 +282,21 @@ class SettingsPrivacyRefusal:
                 self._builders.append(owner)
             return owner
 
-        def pause_once(owner, *args, **kwargs):
+        def exhaust_slices(owner, *args, **kwargs):
             index = 0 if self.phase == 'initial' else 1
             selected = (getattr(self._local, 'selected', False)
                         and len(self._builders) > index and owner is self._builders[index]
-                        and not self.record['fired'])
+                        and self.record['fired'] < 2)
             if not selected:
                 return original(owner, *args, **kwargs)
             self.record['fired'] += 1
             self.record['same_owners'] = (owner.config is self.app.config
                                           and owner.lock is self.app.core.cfg.lock
                                           and owner.model is self.app.core.service.read_model)
-            self._budget = owner.budget
+            if self.record['fired'] == 1:
+                self._budget = owner.budget
+                self._deadline = owner.budget.deadline
+            assert self._budget is owner.budget and self._deadline == owner.budget.deadline
             deadline = owner.budget.deadline
             slice_end = owner.slice_end
             assert native.SLICE == .002 and slice_end <= deadline
@@ -314,7 +317,7 @@ class SettingsPrivacyRefusal:
         try:
             self._patch.setattr(ai_settings, 'encode_receipt', encode_observed)
             self._patch.setattr(privacy, 'Builder', builder)
-            self._patch.setattr(native.Builder, method, pause_once)
+            self._patch.setattr(native.Builder, method, exhaust_slices)
             self._patch.setattr(local_ai, '_write', write_observed)
         except BaseException:
             self._patch.undo()
@@ -328,7 +331,7 @@ class SettingsPrivacyRefusal:
                                  'receipt_absent': True, 'key_absent': True}
         assert self.record == {
             'phase': self.phase, 'commit_encodes': 1, 'response_encodes': 1,
-            'fired': 1, 'native_code': 'slice_full' if self.phase == 'final-key' else 'deadline',
+            'fired': 2, 'native_code': 'slice_full' if self.phase == 'final-key' else 'deadline',
             'same_owners': True,
             'deadline_unchanged': True, 'whole_remaining_positive': True,
         }, self.record

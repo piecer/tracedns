@@ -1,7 +1,7 @@
 """One native GET capture refusal, not a historical scheduler reproduction.
 
 Use OUTSIDE SettingsReadiness. Only the selected request's initial/final real
-Builder spends one original slice at walk_locked entry. No clock, owner, limit,
+Builder exhausts both slices at walk_locked entry. No clock, owner, limit,
 exception or response is replaced. Public evidence is bounded metadata only.
 An incomplete encode/write retains this private patch owner and fails closed.
 """
@@ -141,7 +141,7 @@ class SettingsLoadPrivacyRefusal:
             selected = (getattr(self._local, 'selected', False)
                         and threading.current_thread() is self._request_thread
                         and len(self._builders) > index and owner is self._builders[index]
-                        and not self.record['fired'])
+                        and self.record['fired'] < 2)
             if not selected:
                 return walk(owner)
             self._count('fired')
@@ -167,7 +167,7 @@ class SettingsLoadPrivacyRefusal:
                      and self._slice_end < deadline)
             if valid:
                 self._count('waits')
-                # One bounded real wait, not a poll, retry or whole-budget extension.
+                # One bounded wait per admitted slice, never a second request.
                 self._pause.wait(max(0, self._slice_end - clock()) + .003)
             else:
                 self._observation_failed = True
@@ -185,6 +185,10 @@ class SettingsLoadPrivacyRefusal:
                 slice_expired=now > self._slice_end,
                 walk_returned_no_progress=bool(owner.frames) and owner._progress == progress,
             )
+            if not all(self.record[k] for k in ('deadline_unchanged', 'slice_end_unchanged',
+                       'limits_unchanged', 'whole_remaining_positive', 'slice_expired',
+                       'walk_returned_no_progress')):
+                self._observation_failed = True
             return result
 
         def written(handler, wire, status):
@@ -256,8 +260,10 @@ class SettingsLoadPrivacyRefusal:
         assert not self._observation_failed, 'Load refusal observation incomplete'
         assert self.response == {'status': 503, 'code': 'privacy_unavailable',
                                  'receipt_absent': True, 'closed_error_envelope': True}
-        for name in ('load_encodes', 'fired', 'waits', 'native_walk_calls', 'writes'):
+        for name in ('load_encodes', 'writes'):
             assert self.record[name] == 1, self.record
+        for name in ('fired', 'waits', 'native_walk_calls'):
+            assert self.record[name] == 2, self.record
         assert self.record['commit_encodes'] == self.record['post_response_encodes'] == 0
         assert self.record['builders'] == len(self._builders) == (1 if self.phase == 'initial' else 2)
         for name in ('same_owners', 'request_thread', 'catalog_token_frames_present',

@@ -114,6 +114,13 @@ def test_actual_ai_settings_application_browser(app, tmp_path, scenario):
             assert receipt['read_scopes'] == (3 if controlled else 0)
             assert receipt['settings_posts'] == (3 if scenario == 'reconfigure' else
                                                  2 if scenario in ('auth-error', 'request-error', 'rate-error', 'uncertain') else 1)
+            if scenario == 'decoder':
+                # Only this end-to-end scenario submits a decoder job and
+                # registers the result. Catalog readiness stops at the draft.
+                assert receipt['job_posts'] == 1
+                assert receipt['observed']['compatible_calls'] == 1 and receipt['observed']['native_calls'] == 0
+                assert receipt['observed']['revision'] == 2
+                assert receipt['observed']['custom_names'] == ['compatible_manual']
             if readiness is not None:
                 state = readiness.snapshot()
                 assert state['begun'] == state['resumed'] == receipt['read_scopes'] + receipt['settings_posts']

@@ -125,7 +125,7 @@ def _ordered(value, budget):
     return value
 
 
-def _check(payload, config, config_lock, read_model, deadline, max_bytes):
+def _check(payload, config, config_lock, read_model, deadline, max_bytes, *, allow_slice_resume=False):
     if type(max_bytes) is not int or not 1 <= max_bytes <= 32768:
         raise PrivacyError()
     if type(deadline) is not int and type(deadline) is not float:
@@ -137,7 +137,7 @@ def _check(payload, config, config_lock, read_model, deadline, max_bytes):
     if type(config_lock) is not _LOCK and type(config_lock) is not _RLOCK:
         raise PrivacyError()
     with ExitStack() as stack:
-        budget = RedactionBudget(deadline=deadline)
+        budget = RedactionBudget(deadline=deadline, allow_slice_resume=allow_slice_resume)
         _register(stack, budget)
         # Conservative simultaneous control/sort/copy/chunk/detachment charge.
         # Input is already caller-owned; this is not raw source capture.
@@ -161,10 +161,15 @@ def _check(payload, config, config_lock, read_model, deadline, max_bytes):
         after.close()
         # Reuse the real builder's locked key validation and authority checks,
         # not unchecked config lookups or an invented model/service base class.
-        # One slice is enough to read authority; no second secret plan is minted.
+        # Require a complete locked authority read, not just a 'more' status.
+        # Only a pause consumed here can require another slice on this owner.
         fence = Builder(config, config_lock, read_model, budget=budget)
         _register(stack, fence, operation=True)
-        if fence.slice() not in ('more', 'captured') or fence.token != plan.value.authority:
+        available = budget._resume_available
+        status = fence.slice()
+        if status == 'more' and available and not budget._resume_available:
+            status = fence.slice()
+        if status not in ('more', 'captured') or plan.value is None or fence.token != plan.value.authority:
             raise PrivacyError()
         budget.check()
     if time.monotonic() >= deadline:
@@ -172,13 +177,16 @@ def _check(payload, config, config_lock, read_model, deadline, max_bytes):
     return result
 
 
-def require_secret_free(payload, config, config_lock, read_model, deadline, *, max_bytes=8192):
+def require_secret_free(payload, config, config_lock, read_model, deadline, *, max_bytes=8192,
+                        allow_slice_resume=False):
     """Return detached compact, sorted-key UTF8 JSON, or fail without repair.
 
     Accept exact JSON builtins only, at most 4096 nodes (including object keys),
     depth 32, finite numbers and integers of at most 128 bits. ``max_bytes`` is
     an integer from 1 through 32768, measured after JSON escaping and UTF8.
     The shared foundation's discovery/work limits can refuse a check too.
+    Settings receipts and prepared prompt/result checks opt into one cooperative
+    wall-clock pause per ledger. No provider, HTTP or storage call is replayed.
 
     ``sensitive_input`` means the configured-secret projection changed bytes;
     all other ordinary refusals use ``privacy_failed`` without source details.
@@ -192,7 +200,8 @@ def require_secret_free(payload, config, config_lock, read_model, deadline, *, m
     """
     code = None
     try:
-        return _check(payload, config, config_lock, read_model, deadline, max_bytes)
+        return _check(payload, config, config_lock, read_model, deadline, max_bytes,
+                      allow_slice_resume=allow_slice_resume)
     except Exception as exc:
         code = exc.code if type(exc) is PrivacyError else 'privacy_failed'
         exc.__traceback__ = exc.__context__ = exc.__cause__ = None

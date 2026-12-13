@@ -15,6 +15,10 @@ def test_settings_evidence_binds_ci_readiness_and_publication_helpers():
     required = {
         'tests/ai_settings_readiness.py',
         'tests/test_ai_settings_readiness.py',
+        'tests/test_privacy_slice_resume.py',
+        'tests/ai_settings_stability.py',
+        'tests/ai_settings_decoder_draft.cjs',
+        'scripts/ci/reliability.py',
         'tests/ai_settings_privacy_refusal_browser.js',
         'tests/local_ai_publication_diagnostics.py',
         'tests/test_local_ai_publication_diagnostics.py',

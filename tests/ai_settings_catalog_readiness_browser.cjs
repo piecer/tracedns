@@ -1,21 +1,17 @@
 'use strict';
-// Test-only scheduling of real Responses in the unchanged browser entrypoint.
-// No route mocks, altered payloads, fake revisions, sleeps or deadline changes.
+// Catalog-to-draft only. No route mocks, altered payloads, fake revisions or sleeps.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {chromium} = require('@playwright/test');
-const mode = process.env.AI_CATALOG_GATE;
+const {chromium, expect} = require('@playwright/test');
+const [origin, mode, evidence] = process.argv.slice(2);
 assert(['startup', 'reload'].includes(mode));
-const report = {mode, pages: [], capture_errors: [], process_exit: null};
-const installed = new WeakSet();
+const {openDecoderDraft, success} = require('./ai_settings_decoder_draft.cjs');
 
-function installGate(target) {
+function installGate({target, success}) {
   window.addEventListener('load', () => {
-    const success = 'Catalog reloaded; draft retained — review it before saving.';
     const state = window.__catalogReadiness = {
       events: [], dropped: 0, reads: 0, held: false, released: false,
       startupDone: false, reloadDone: false, handlerDone: false,
-      startupRead: false, completionWait: false,
     };
     state.snapshot = () => ({revision: decoderRevision, reads: state.reads,
       held: state.held, released: state.released, startupDone: state.startupDone,
@@ -36,22 +32,11 @@ function installGate(target) {
         release();
       }
     };
-    state.observedRead = value => {
-      if (target === 'startup' && value === null && decoderRevision === null && !state.startupRead) {
-        state.startupRead = true;
-        state.record('startup-read-null');
-        state.maybeRelease();
-      }
-      if (target === 'reload' && value === 1 && state.reads === 2)
-        state.record('same-revision-read');
-    };
+    const preview = document.getElementById('customPreviewResult');
     state.observedWait = () => {
-      if (state.reads === 2 && !state.completionWait) {
-        state.completionWait = true;
-        state.record('completion-wait', {markerPresent:
-          document.getElementById('customPreviewResult').textContent === success});
-        state.maybeRelease();
-      }
+      state.completionWait = true;
+      state.record('completion-wait', {markerPresent: preview.textContent === success});
+      state.maybeRelease();
     };
     let caller = null;
     const fetch = window.fetch;
@@ -90,105 +75,106 @@ function installGate(target) {
       });
     };
     new MutationObserver(() => {
-      if (document.getElementById('customPreviewResult').textContent === success && !state.handlerDone) {
+      if (preview.textContent === success && !state.handlerDone) {
         state.handlerDone = true;
         state.record('handler-completed');
       }
-    }).observe(document.getElementById('customPreviewResult'), {childList: true, characterData: true, subtree: true});
+    }).observe(preview, {childList: true, characterData: true, subtree: true});
+    // Observe the real actions independently of the driver waits below.
+    for (const [id, event, label] of [['reloadCustom', 'click', 'reload-attempt'],
+      ['custom_decoder_type', 'input', 'draft-attempt'], ['decoderLocalAI', 'click', 'panel-attempt']]) {
+      document.getElementById(id).addEventListener(event, () => state.record(label), {capture: true});
+    }
   }, {once: true});
 }
 
-const launch = chromium.launch;
-chromium.launch = async function(...args) {
-  const browser = await launch.apply(this, args);
-  const newContext = browser.newContext;
-  browser.newContext = async function(...args) {
-    const context = await newContext.apply(this, args);
-    const newPage = context.newPage;
-    context.newPage = async function(...args) {
-      const page = await newPage.apply(this, args);
-      const evaluate = page.evaluate.bind(page), reload = page.reload.bind(page);
-      let armed = false;
-      page.reload = async function(...args) {
-        assert(!armed, 'gate covers the single post-settings page reload');
-        armed = true;
-        await page.addInitScript(installGate, mode);
-        const response = await reload(...args);
-        // This control deliberately establishes startup-before-explicit-reload.
-        // The other mode holds startup and tests that ordering independently.
-        if (mode === 'reload') await page.waitForFunction(() => window.__catalogReadiness?.startupDone);
-        return response;
-      };
-      page.evaluate = async function(...args) {
-        const value = await evaluate(...args);
-        if (armed && (value === null || value === 1))
-          await evaluate(value => window.__catalogReadiness.observedRead(value), value);
-        return value; // Never substitute the value actually read by expect.poll.
-      };
-      const snapshot = label => evaluate(label => {
-        const s = window.__catalogReadiness;
-        s.record(label);
-        return s.snapshot();
-      }, label);
-      const prototype = Object.getPrototypeOf(page.locator('html'));
-      assert(!installed.has(prototype), 'one application page owns this probe');
-      installed.add(prototype);
-      const click = prototype.click, select = prototype.selectOption, expect = prototype._expect;
-      prototype.click = async function(...args) {
-        const selector = this.toString();
-        if (selector.includes('#reloadCustom')) {
-          if (mode === 'startup') await page.waitForFunction(() => window.__catalogReadiness.held);
-          const state = await snapshot('reload-attempt');
-          assert(state.startupDone, 'startup catalog must apply before explicit Reload');
-        }
-        if (selector.includes('#decoderLocalAI')) {
-          const state = await snapshot('panel-attempt');
-          assert(state.handlerDone, 'Reload handler must complete before opening the AI panel');
-        }
-        const adding = selector.includes('Add sample');
-        if (adding) await snapshot('before-add');
-        const value = await click.apply(this, args);
-        if (adding) await snapshot('after-add');
-        return value;
-      };
-      prototype.selectOption = async function(...args) {
-        if (this.toString().includes('#custom_decoder_type')) {
-          if (mode === 'reload') await page.waitForFunction(() => window.__catalogReadiness.held);
-          const state = await snapshot('draft-attempt');
-          assert(state.reloadDone && state.handlerDone,
-            'explicit Reload handler must complete before decoder draft editing');
-        }
-        return select.apply(this, args);
-      };
-      prototype._expect = async function(expression, options) {
-        const pending = expect.call(this, expression, options);
-        // Observe the real native matcher entering its wait, not its eventual
-        // result. Releasing at an edit would deadlock the corrected test.
-        void pending.catch(() => {});
-        if (armed && expression === 'to.have.text' && this.toString().includes('#customPreviewResult'))
-          await evaluate(() => window.__catalogReadiness.observedWait());
-        return pending;
-      };
-      return page;
-    };
-    const close = context.close;
-    context.close = async function(...args) {
-      for (const page of this.pages()) {
-        try {
-          const data = await page.evaluate(() => {
-            const s = window.__catalogReadiness;
-            return s ? {events: s.events, dropped: s.dropped, final: s.snapshot()} : null;
-          });
-          if (data) report.pages.push(data);
-        } catch (_) { report.capture_errors.push('final-snapshot-failed'); }
+async function exercise(page) {
+  await page.goto(origin + '/login.html');
+  await page.evaluate(() => TraceAuth.ready);
+  await expect(page.locator('#login-submit')).toBeEnabled();
+  await page.locator('#username').fill('fixture');
+  await page.locator('#password').fill('fixture-only-password');
+  // Arm before the authenticated navigation, not after an AI settings Save.
+  await page.addInitScript(installGate, {target: mode, success});
+  await page.locator('#login-submit').click();
+  await page.waitForURL(origin + '/dns_frontend.html');
+  await page.waitForLoadState('load');
+  await page.locator('#menuSettings').click();
+  await openDecoderDraft(page, 0, 'catalog_draft', {
+    startupPending: () => page.evaluate(() => {
+      const s = window.__catalogReadiness;
+      if (!s.startupRead) {
+        s.startupRead = true;
+        s.record('startup-read-null');
+        s.maybeRelease();
       }
-      return close.apply(this, args);
-    };
-    return context;
-  };
-  return browser;
-};
-process.once('exit', code => {
-  report.process_exit = code;
-  fs.writeFileSync(process.env.AI_CATALOG_EVIDENCE, JSON.stringify(report, null, 2) + '\n', {flag: 'wx'});
-});
+    }),
+    observeReload(preview) {
+      if (mode !== 'reload') return;
+      // Release only on entry to the shared driver's native text matcher.
+      const match = preview._expect.bind(preview);
+      preview._expect = async (expression, options) => {
+        assert.equal(expression, 'to.have.text');
+        const [result] = await Promise.all([match(expression, options),
+          page.evaluate(() => window.__catalogReadiness.observedWait())]);
+        return result;
+      };
+    },
+  });
+  const panel = page.locator('#decoderLocalAIPanel .local-ai');
+  await expect(panel).toBeVisible();
+  const samples = panel.locator('[data-ai="sample"]');
+  const expected = 'Expected IPv4 (comma or space separated)';
+  await samples.first().getByLabel(expected, {exact: true}).fill('192.0.2.1');
+  await page.evaluate(() => window.__catalogReadiness.record('before-add'));
+  await panel.getByRole('button', {name: 'Add sample', exact: true}).click();
+  await page.evaluate(() => window.__catalogReadiness.record('after-add'));
+  await expect(samples).toHaveCount(2);
+  await expect(samples.first().getByLabel('Raw data', {exact: true})).toHaveValue('MTkyLjAuMi4x');
+  await expect(samples.first().getByLabel(expected, {exact: true})).toHaveValue('192.0.2.1');
+  await samples.nth(1).getByLabel('Usage', {exact: true}).selectOption('validation');
+  await expect(page.locator('#custom_name')).toHaveValue('catalog_draft');
+}
+
+(async () => {
+  const http = {login_ok: 0, catalog_gets: 0, catalog_ok: 0, other_decoder_requests: 0, ai_requests: 0, off_origin: 0};
+  const report = {scope: 'authenticated-catalog-draft-only', mode, http, page_errors: 0,
+    context_closed: false, browser_closed: false};
+  const browser = await chromium.launch({headless: true});
+  let context, failure;
+  const remember = error => { failure ??= error; };
+  const deadline = setTimeout(() => {
+    remember(new Error('catalog readiness browser deadline'));
+    void browser.close().catch(remember);
+  }, 80000);
+  try {
+    context = await browser.newContext();
+    context.on('request', request => {
+      const url = new URL(request.url());
+      if (url.origin !== origin) http.off_origin++;
+      const path = url.pathname.replace(/^\/api\/v1\//, '/');
+      if (path.startsWith('/ai/')) http.ai_requests++;
+      if (path === '/decoders' && request.method() === 'GET') http.catalog_gets++;
+      else if (path.startsWith('/decoders')) http.other_decoder_requests++;
+    });
+    context.on('response', response => {
+      if (response.status() !== 200) return;
+      if (response.url() === origin + '/auth/login' && response.request().method() === 'POST') http.login_ok++;
+      if (response.url() === origin + '/decoders' && response.request().method() === 'GET') http.catalog_ok++;
+    });
+    const page = await context.newPage();
+    page.on('pageerror', () => report.page_errors++);
+    await exercise(page);
+    report.page = await page.evaluate(() => {
+      const s = window.__catalogReadiness;
+      return {events: s.events, dropped: s.dropped, final: s.snapshot()};
+    });
+  } catch (error) { remember(error); }
+  finally {
+    try { if (context) { await context.close(); report.context_closed = true; } } catch (error) { remember(error); }
+    try { await browser.close(); report.browser_closed = true; } catch (error) { remember(error); }
+    clearTimeout(deadline);
+  }
+  if (failure) throw failure;
+  fs.writeFileSync(evidence, JSON.stringify(report, null, 2) + '\n', {flag: 'wx'});
+})().catch(error => { console.error(error); process.exitCode = 1; });
