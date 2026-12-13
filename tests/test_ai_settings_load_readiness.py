@@ -255,7 +255,7 @@ CONTROLLED_CASES = [
                  id=f'{label}-{scenario}-{read}-{fault}-{cleanup}')
     for label, driver, scenarios, reads in (
         ('application', APPLICATION, SCENARIOS, READS),
-        ('refusal', REFUSAL, ('initial', 'final'), ('initial',)),
+        ('refusal', REFUSAL, ('initial', 'final', 'final-key'), ('initial',)),
     )
     for scenario in scenarios
     for read in reads
@@ -310,7 +310,7 @@ def test_original_load_oracles_and_acceptance_bounds_are_retained():
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     for name, scenarios in (
         ('test_actual_ai_settings_application_browser', SCENARIOS),
-        ('test_actual_ai_settings_privacy_refusal_browser', ('initial', 'final')),
+        ('test_actual_ai_settings_privacy_refusal_browser', ('initial', 'final', 'final-key')),
     ):
         function = functions[name]
         parameters = [node for node in function.decorator_list

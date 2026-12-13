@@ -9,7 +9,8 @@ const mode=process.env.AI_BODY_RETIREMENT_MODE;
 assert(output && ['success','body-failure','primary-and-body','mixed-failure'].includes(mode));
 const expectedBodies=mode==='mixed-failure'?2:1;
 const events=[];
-const state={mode,intercepted:0,body_started:0,unhandled:0,target_closed_unhandled:false,context_closed:false,browser_closed:false};
+const state={mode,intercepted:0,body_started:0,initial_status_reads:0,settings_or_jobs:0,
+  unhandled:0,target_closed_unhandled:false,context_closed:false,browser_closed:false};
 function record(event){assert(events.length<32);events.push(event);}
 function deferred(){let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};}
 const release=deferred(), started=deferred();
@@ -34,8 +35,17 @@ chromium.launch=async(...args)=>{
   browser.newContext=async(...contextArgs)=>{
     const context=await newContext(...contextArgs);
     const remove=context.removeListener.bind(context), close=context.close.bind(context), newPage=context.newPage.bind(context);
+    context.on('request',request=>{
+      if(/^\/ai\/(settings|jobs)(?:\/|$)/.test(new URL(request.url()).pathname))state.settings_or_jobs++;
+    });
     function mark(response){
-      if(!armed || state.intercepted>=expectedBodies || new URL(response.url()).pathname!=='/ai/status')return;
+      if(new URL(response.url()).pathname!=='/ai/status')return;
+      if(!armed){
+        const text=response.text.bind(response);
+        response.text=async()=>{const wire=await text();state.initial_status_reads++;return wire;};
+        return;
+      }
+      if(state.intercepted>=expectedBodies)return;
       const index=++state.intercepted;
       const text=response.text.bind(response);
       response.text=async()=>{
