@@ -24,7 +24,6 @@ except Exception:  # optional dependency
 
 
 ENS_REGISTRY_ADDRESS = "0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e"
-# ENS deployment, not the malformed literal in the incident report.
 # https://docs.ens.domains/resolvers/universal/
 UNIVERSAL_RESOLVER = '0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe'
 
@@ -344,7 +343,7 @@ def _fetch_ens_text_record(
 def _universal_watch_text(w3, name, node, text_key, block):
     """One ENSIP-23 fallback through the same provider. No off-chain gateways."""
     checkpoint()
-    # This profile admits only two canonical ASCII names (no DNS compression).
+    # ens_watch_target bounds each ASCII label before the first provider call.
     wire = b''.join(bytes([len(label)]) + label.encode('ascii') for label in name.lower().split('.')) + b'\0'
     try:
         text = w3.eth.contract(abi=RESOLVER_ABI).encode_abi('text', args=[node, text_key])

@@ -11,7 +11,7 @@ import tempfile
 from urllib.parse import quote, unquote
 
 from monitor.diagnostics import diagnostic_reason
-from monitor.ens_watch import valid_watch_attempt, valid_watch_evidence
+from monitor.ens_watch import normalize_loaded_watch, valid_watch_attempt, valid_watch_evidence
 
 logger = logging.getLogger(__name__)
 MAX_HISTORY_EVENTS = 1000
@@ -103,6 +103,7 @@ def _check_snapshot(snapshot, target, *, event_type=None):
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get('type', ''), str):
         raise ValueError('invalid history snapshot')
     _check_timestamp(snapshot.get('ts', 0))
+    normalize_loaded_watch(target, snapshot)
     if not valid_watch_evidence(target, snapshot, event_type=event_type):
         raise ValueError('inconsistent ENS watch evidence')
     for key in ('values', 'decoded_ips', 'decoded_endpoints'):

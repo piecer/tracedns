@@ -8,14 +8,14 @@ from requests.adapters import HTTPAdapter
 
 from models import DomainSpec
 from monitor.collect import collect_snapshot
-from test_ens_distribution_watch import DISTRIBUTION, CONTROL, SERVER, KEY
+from test_ens_distribution_watch import FIRST, SECOND, SERVER, KEY
 from test_http_auth_integration import app as http_app
 
 app = http_app
 UNIVERSAL = '0xeeeeeeee14d718c2b47d9923deab1335e144eeee'
 NODES = {
-    'infectedchink.eth': 'ce33ebd377009604bead6091bddde31a22c47cfbd38304b3b4f832a736c1267b',
-    'chinkon.eth': '084873fb82ddc35183c987b53a64112d4c8ff6273309607cb4d4ba46c2de998c',
+    'alpha.eth': 'f03ed2dad887771c484b749e449a053ba4de52bd0f259fc50f8ffd5c6c5f5aaf',
+    'bravo.eth': '8f18719481059432716a8e4f4ec42b21e4575b5072c84e0e5bc542a47d4f1822',
 }
 
 
@@ -23,7 +23,7 @@ NODES = {
 def transport(monkeypatch):
     web3 = pytest.importorskip('web3')
     codec = web3.Web3().codec
-    fixture = {'raw': '0x5eadce29', 'chain': '0x1', 'mode': 'direct', 'calls': [], 'urls': []}
+    fixture = {'raw': '0xef788651', 'chain': '0x1', 'mode': 'direct', 'calls': [], 'urls': []}
     fixture.update(heights=[], blocks=[])
     resolver = '0x' + '12' * 20
 
@@ -66,15 +66,15 @@ def transport(monkeypatch):
 
 
 @pytest.mark.parametrize('mode', ['direct', 'missing', 'empty'])
-@pytest.mark.parametrize('target', [DISTRIBUTION, CONTROL])
+@pytest.mark.parametrize('target', [FIRST, SECOND])
 def test_watch_onchain_only_and_exact_wire_identity(transport, mode, target):
     fixture, codec = transport
     fixture['mode'] = mode
-    if target == CONTROL:
-        fixture['raw'] = '0xf83d6b6c'
+    if target == SECOND:
+        fixture['raw'] = '0xee798750'
     result = collect_snapshot(DomainSpec(**target), SERVER)
     assert result.snapshot is not None, result.query.error
-    assert result.snapshot.managed_ips() == ({'185.221.64.112'} if target == DISTRIBUTION else {'31.77.229.53'})
+    assert result.snapshot.managed_ips() == ({'8.8.8.8'} if target == FIRST else {'9.9.9.9'})
     calls = fixture['calls']
     name = target['name']
     node = bytes.fromhex(NODES[name])
@@ -96,10 +96,10 @@ def test_wrong_chain_rejected_before_contracts_and_no_trim(transport, app):
     _, client, config = app
     assert client.login()[0] == 200
     config['ens_rpc_url'] = SERVER
-    request = dict(DISTRIBUTION, domain=DISTRIBUTION['name'], include_vt=False, vt_mode='prepare')
-    for chain, raw in [('0x89', '0x5eadce29'), ('0x1', ' 0x5eadce29')]:
+    request = dict(FIRST, domain=FIRST['name'], include_vt=False, vt_mode='prepare')
+    for chain, raw in [('0x89', '0xef788651'), ('0x1', ' 0xef788651')]:
         fixture.update(chain=chain, raw=raw)
-        assert collect_snapshot(DomainSpec(**DISTRIBUTION), SERVER).snapshot is None
+        assert collect_snapshot(DomainSpec(**FIRST), SERVER).snapshot is None
         code, result = client.call('POST', '/domain-precheck', request)
         assert code == 200 and not result['managed_ips'] and not result['can_add']
         if chain != '0x1':

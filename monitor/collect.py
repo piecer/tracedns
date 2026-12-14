@@ -6,7 +6,8 @@ from typing import List, Optional, Tuple
 
 from a_decoder import decode_a_hidden_ips
 from ens_decoder import (
-    WATCH_METHOD, decode_ens_endpoints, decode_ens_hidden_ips, parse_ens_options, watch_target_from_config,
+    WATCH_METHOD, canonical_ens_method, decode_ens_endpoints, decode_ens_hidden_ips,
+    parse_ens_options, watch_target_from_config,
 )
 from ens_query import EnsQueryError, fetch_ens_text_record
 from lookup_context import checkpoint, lookup_scope, owned_lookup, transport_timeout
@@ -99,7 +100,7 @@ def _collect_snapshot(domain: DomainSpec, server: str, *, cancelled=None) -> Col
     # ENS queries are not DNS queries; handle them before query_dns().
     if rtype == 'ENS':
         ts = int(time.time())
-        ens_decode = (domain.ens_decode or 'ipv6_5to8_xor').strip() or 'ipv6_5to8_xor'
+        ens_decode = canonical_ens_method((domain.ens_decode or 'ipv6_5to8_xor').strip() or 'ipv6_5to8_xor')
         ens_xor_byte = domain.ens_xor_byte
         ens_node = getattr(domain, 'ens_node', None)
         ens_resolver = getattr(domain, 'ens_resolver', None)
@@ -179,7 +180,7 @@ def _collect_snapshot(domain: DomainSpec, server: str, *, cancelled=None) -> Col
         sns_decode = (getattr(domain, 'sns_decode', None) or domain.ens_decode or 'ROL3210_decode').strip() or 'ROL3210_decode'
         sns_options = parse_ens_options(getattr(domain, 'sns_options', None) or getattr(domain, 'ens_options', None), strict=False)
         try:
-            if sns_decode == WATCH_METHOD:
+            if canonical_ens_method(sns_decode) == WATCH_METHOD:
                 raise ValueError('This decoder is ENS-only')
             raw_value = fetch_sns_record(str(server), name, sns_key, timeout=15, verify_tls=True)
             checkpoint()

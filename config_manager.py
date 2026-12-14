@@ -10,7 +10,7 @@ import stat
 import tempfile
 from copy import deepcopy
 
-from ens_decoder import WATCH_METHOD, watch_target_from_config
+from ens_decoder import WATCH_METHOD, canonical_ens_method, watch_target_from_config
 
 
 def _parse_json_object(value):
@@ -268,7 +268,7 @@ def normalize_domains(value):
             ens_xor_byte = it.get('ens_xor_byte')
             ens_node = it.get('ens_node')
             ens_resolver = it.get('ens_resolver')
-            if typ == 'ENS' and str(ens_decode).strip() == WATCH_METHOD:
+            if typ == 'ENS' and canonical_ens_method(str(ens_decode).strip()) == WATCH_METHOD:
                 try:
                     watch_target_from_config(it)
                     ens_options = {}
@@ -339,7 +339,7 @@ def normalize_domains(value):
                 d['ens_options'] = {'xor_byte': str(ens_xor_byte).strip()}
             if typ == 'SNS' and sns_decode is not None and str(sns_decode).strip() != '':
                 d['sns_decode'] = str(sns_decode).strip()
-            elif typ == 'SNS' and str(ens_decode).strip() == WATCH_METHOD:
+            elif typ == 'SNS' and canonical_ens_method(str(ens_decode).strip()) == WATCH_METHOD:
                 # Preserve the forbidden fallback alias for pre-fetch rejection.
                 d['sns_decode'] = WATCH_METHOD
             if typ == 'SNS' and isinstance(sns_options, dict) and sns_options:

@@ -1,43 +1,23 @@
-# ENS distribution watch · be4f66c1
+# ENS IPv4 watch
 
-Use this watch to track changes in the address advertised for a second-stage download, separately from the address advertised for command and control. It does not detect an initial infection or prove that a download occurred.
+1. Install `requirements-ens.txt` and set a trusted Ethereum mainnet **ENS RPC URL** in **Settings → Advanced server configuration**. The RPC provider sees the lookups.
+2. In **Domain Verify**, select **ENS**. Enter the name and case-sensitive **ENS Key**, then select **hex_xor32_ipv4** under **ENS Decode**. Leave **ENS Options** empty. Selecting this decoder switches off optional VT lookups and decoder comparisons; review these before validating.
+3. Click **Validate Domain**. Check the record and candidate address before choosing **Add Verified Domain**. Add each name/key pair separately. A failed check does not enable this button.
+4. Wait for a scheduled scan, or preserve any unsaved edits and use **Settings → Load → Force Resolve**. Registration does not replace an open settings draft.
+5. In **Status → Details**, compare the latest attempt with the retained observation. **History** shows raw text and address changes. Managed-IP history and configured new-IP notifications still apply.
 
-## Enable the watch
+Use an ASCII `.eth` name up to 128 characters with labels of 1–63 letters, digits or internal hyphens. Keys are 1–64 ASCII letters, digits, dots, underscores or hyphens. Node, resolver, XOR and decoder option overrides are not supported. The decoder is ENS-only. For `/domain-precheck`, omit `ens_rpc_url`: the saved provider is shown as `ens:1`. For a read-only CLI check use `ens_ipv6_decoder.py` with an explicit name, `--key`, `--decode-method hex_xor32_ipv4` and `--rpc`.
 
-1. Install `requirements-ens.txt` in the interpreter running TraceDNS. As an administrator, save a trusted Ethereum mainnet endpoint under **Settings → Advanced server configuration → ENS RPC URL**. The RPC provider can see the lookups. Do not use a URL from a sample.
-2. As an operator or administrator, open **Domain Verify** and choose **Payload distribution · infectedchink.eth**. The preset only fills the form. It clears the previous result and switches off optional VT and decoder comparisons.
-3. Click **Validate Domain**. Check the role, address and record before choosing **Add Verified Domain**. Repeat separately for **C2 · chinkon.eth** if needed. A failed validation does not authorize registration through this button.
-4. Wait for a scheduled scan. To request an immediate scan, preserve any unsaved settings edits first, choose **Settings → Load**, wait for the saved targets to appear, then choose **Force Resolve**. Registration does not replace an open settings draft.
-5. Under **Status → Details**, compare the last attempt with the retained observation. Open **History** for changes to the raw record and decoded address. Existing managed-IP history and configured new-IP notifications apply. Review any automatic enrichment and external notification policies before enabling them for unconfirmed indicators.
+## Interpretation and compatibility
 
-For manual configuration, add only the desired entries to the existing `domains` array. Do not replace other targets. This also allows monitoring a temporarily unavailable record without seeding an IP.
+The watch checks the mainnet chain ID and uses one block height per attempt. A missing resolver, empty text or contract revert permits an on-chain Universal Resolver fallback through the same provider. The lookup does not follow off-chain gateways or contact the decoded address.
 
-```json
-[
-  {"name":"infectedchink.eth","type":"ENS","ens_text_key":"your_public_ip","ens_decode":"be4f66c1_ipv4"},
-  {"name":"chinkon.eth","type":"ENS","ens_text_key":"your_public_ip","ens_decode":"be4f66c1_ipv4"}
-]
-```
+The decoder accepts `0x` followed by exactly eight hex digits, applies the default A-record XOR32 transform, and retains only global, non-multicast IPv4 addresses. This is not authentication or a reachability test. The record does not establish a service, port or purpose.
 
-The key is case-sensitive. Do not set a node, resolver, XOR or decoder option override. This profile is not an SNS decoder. For `/domain-precheck`, omit `ens_rpc_url`: this watch only uses the saved provider and displays it as `ens:1`. The read-only CLI uses the same name, `--key your_public_ip`, `--decode-method be4f66c1_ipv4` and an explicit `--rpc`; a CLI observation does not register a monitor.
+Existing entries need no edits. The original decoder ID remains valid in saved settings. History keeps the same name/key storage identity. Older annotations are checked on load and replaced in memory by the source name and exact key (`ens_watch.name`, `ens_watch.text_key`). Loading alone does not rewrite files or create a change event.
 
-## Interpret the evidence
-
-The following are historical observations from the supplied `26.12.14_MALWARE.md`, §§5 and 8 (December 11, 2026 KST, block 26,603,499), **not live results**. The report is not needed at runtime.
-
-| Source | Reported IPv4 | Candidate role from sample code | Report-only TCP ports |
-| --- | --- | --- | --- |
-| `infectedchink.eth` | `185.221.64.112` | Additional payload distribution | 80 |
-| `chinkon.eth` | `31.77.229.53` | Command and control | 38242, 40053, 41409, 43659, 45909 |
-
-The profile checks the configured RPC's mainnet chain ID and reads one block number per attempt. Registry, resolver and fallback calls use that same height. This prevents mixing successive heights; it is not a finality or authenticity guarantee. A missing resolver, empty text or contract revert allows one on-chain fallback via the [official Universal Resolver deployment](https://docs.ens.domains/resolvers/universal/) rather than the malformed address literal in the report. No off-chain gateway, host-header destination or alternate RPC from the sample is used. The watch never connects to a decoded address or downloads files.
-
-Only a `0x` prefix followed by exactly eight hex digits is accepted. The two reported observations share a four-byte transform. A new record is interpreted relative to the reference observation, assuming the transform is unchanged. The output must be a global, non-multicast IPv4 address. There is no authenticity check: a key change or arbitrary record could produce an unrelated public IP. Check independent traffic evidence before blocking or attributing a host. Ports are contextual only and never synthesized into observed endpoints.
-
-Each source is monitored independently. `ens_watch.role` and `candidate_tcp_ports` describe the source hypothesis; `domain_meta` carries `ens_watch_attempt` separately from the last good result. A failed read or invalid value is not a deletion or a fresh positive sighting. `invalid_watch_record` means the value failed format or address checks; `ens_wrong_chain` means the provider is not on mainnet. A retained address may be stale. This is polling, not a backfill of blockchain transactions; changes between scans may be missed.
-
-Changing the configured RPC takes the previous provider's observations out of the live watch. Its saved snapshots remain historical evidence. Protect the local history directory like the configuration: internal snapshots are indexed by provider URL. On restart, inconsistent watch records (such as an IP that does not match its raw value or a role that conflicts with its source) follow the existing corrupt-history quarantine path rather than becoming live indicators.
+`domain_meta.ens_watch_attempt` is separate from the last valid observation. A failed lookup or invalid record is not a withdrawal or a fresh sighting. A retained address may be stale. Changing providers takes the previous observations out of the live view. Protect the local history directory like the configuration: internal snapshots are indexed by provider URL. An invalid source binding or address inconsistent with the record follows the corrupt-history quarantine path.
 
 ## Offline regression
 
-With the ENS dependencies installed, run `make security-regression` and `npm run test:e2e -- tests/e2e/rpc-tracking.spec.js -g 'ENS distribution'` using the [isolated test setup](../TESTING.md). The browser scenario drives the real application against a loopback RPC fixture. Its address rotation and malformed reply are synthetic tests, not new intelligence.
+With ENS dependencies installed, use `make security-regression` and `npm run test:e2e -- tests/e2e/rpc-tracking.spec.js -g 'ENS IPv4'` in the [isolated test setup](../TESTING.md). The browser uses a loopback provider and synthetic records.

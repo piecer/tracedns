@@ -359,7 +359,7 @@ Target and optional flags:
 
 Notable ENS methods:
 
-- `be4f66c1_ipv4`: use the **Domain Verify** presets to monitor a potential payload distribution address separately from a C2 candidate. [Setup, historical evidence and limitations](docs/ens/distribution-watch.md).
+- `hex_xor32_ipv4`: enter an ENS name and case-sensitive text key in **Domain Verify** to monitor changes in a four-byte hex record. Existing entries need no edits. [Setup and limitations](docs/ens/distribution-watch.md).
 - `ipv4_literals`: extract valid plain IPv4 literals from an ENS text record, including values embedded in URLs.
 - `ipv6_5to8_xor`: take IPv6 bytes 5:8 and XOR each byte into an IPv4.
 - `ROL3210_decode`: apply the board-supplied nibble-swap/rotate/key transform. It uses IPv6 bytes 5:8 by default for the existing betavpn `network` cluster.

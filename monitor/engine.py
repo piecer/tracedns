@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from alerts import alert_new_ips, alert_removed_ips
 from config_manager import domain_storage_name
-from ens_decoder import WATCH_METHOD
+from ens_decoder import WATCH_METHOD, canonical_ens_method
 from history_manager import persist_history_entry, trim_history_events
 from models import DomainSpec, coerce_domains, Snapshot
 
@@ -162,7 +162,8 @@ def _domain_storage_name(domain: DomainSpec) -> str:
 
 
 def _is_ens_watch(domain):
-    return str(domain.type).upper() == 'ENS' and str(domain.ens_decode or '').strip() == WATCH_METHOD
+    return (str(domain.type).upper() == 'ENS'
+            and canonical_ens_method(str(domain.ens_decode or '').strip()) == WATCH_METHOD)
 
 
 def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',

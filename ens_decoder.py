@@ -14,18 +14,26 @@ import ipaddress
 import re
 from typing import Any, Callable, Dict, List
 
+from a_decoder import decode_a_xor32_ipv4
+
 
 ENS_DECODE_METHODS: Dict[str, Callable[..., List[str]]] = {}
-WATCH_METHOD = 'be4f66c1_ipv4'
-_WATCH_TARGETS = {
-    'infectedchink.eth': ('distribution', (80,)),
-    'chinkon.eth': ('c2', (38242, 40053, 41409, 43659, 45909)),
-}
+WATCH_METHOD = 'hex_xor32_ipv4'
+# SHA-256 of the retired, sample-derived decoder ID. Match only that exact
+# spelling on input, without advertising it or rewriting saved settings.
+_LEGACY_WATCH_ID = '064c2d4fd161bc958bf7361b72cedc80c7a93a33c2876e45b25e4f02834fab4c'
 _IPV6_CANDIDATE_RE = re.compile(r"[0-9A-Fa-f:]{2,}")
 _IPV4_CANDIDATE_RE = re.compile(
     r"(?<![A-Za-z0-9_.])(?:\d{1,3}\.){3}\d{1,3}(?![A-Za-z0-9_]|\.(?=\d))"
 )
 _COMMON_PORT_RE = re.compile(r"\]\s*:\s*(\d{1,5})\s*$")
+
+
+def canonical_ens_method(method):
+    if (isinstance(method, str) and len(method) == 13 and method.isascii()
+            and hashlib.sha256(method.encode('ascii')).hexdigest() == _LEGACY_WATCH_ID):
+        return WATCH_METHOD
+    return method
 
 
 def ens_decode_register(name: str):
@@ -199,8 +207,8 @@ def decode_ens_endpoints(
     ens_options=None,
 ) -> List[str]:
     """Recover authenticated endpoints or attach a legacy bracketed suffix port."""
-    if str(method or '').strip() == WATCH_METHOD:
-        return []  # The report attributes ports to code paths, not the ENS text.
+    if canonical_ens_method(str(method or '').strip()) == WATCH_METHOD:
+        return []  # Four address bytes contain no port.
     if str(method or '').strip() == 'sha256_hmac_xor':
         options = parse_ens_options(ens_options, strict=False)
         endpoint = _decode_sha256_hmac_xor_endpoint(
@@ -275,37 +283,35 @@ def decode_ens_none(record: str, **kwargs) -> List[str]:
 
 
 def ens_watch_target(domain, text_key, *, node=None, resolver=None, options=None):
-    """Bind the report's hypothesis to its source, never to a returned address."""
+    """Bind the observation to a bounded DNS-wire name and exact text key."""
     if node not in (None, '') or resolver not in (None, '') or strict_decoder_options(options):
-        raise ValueError('be4f66c1_ipv4 does not accept node, resolver or decoder overrides')
+        raise ValueError('ENS IPv4 watch does not accept node, resolver or decoder overrides')
     name = domain.strip().lower() if isinstance(domain, str) and domain.isascii() else ''
-    if name not in _WATCH_TARGETS or text_key != 'your_public_ip':
-        raise ValueError('be4f66c1_ipv4 requires infectedchink.eth or chinkon.eth and your_public_ip')
-    role, ports = _WATCH_TARGETS[name]
-    return {'role': role, 'candidate_tcp_ports': list(ports)}
+    # Keep the escaped history filename bounded and storage delimiters unambiguous.
+    if len(name) > 128 or not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+eth', name):
+        raise ValueError('ENS IPv4 watch requires an ASCII .eth name (up to 128 characters)')
+    if not isinstance(text_key, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', text_key):
+        raise ValueError('ENS IPv4 watch requires a case-sensitive text key (1–64 letters, digits, _, . or -)')
+    return {'name': name, 'text_key': text_key}
 
 
 def watch_target_from_config(domain):
     """Validate a raw source before legacy fallback or coercion."""
     if str(domain.get('type') or '').strip().upper() != 'ENS' or domain.get('ens_xor_byte') not in (None, ''):
-        raise ValueError('be4f66c1_ipv4 requires ENS without an XOR override')
+        raise ValueError('ENS IPv4 watch requires ENS without an XOR override')
     return ens_watch_target(domain.get('name'), domain.get('ens_text_key'), node=domain.get('ens_node'),
                             resolver=domain.get('ens_resolver'), options=domain.get('ens_options'))
 
 
 @ens_decode_register(WATCH_METHOD)
 def decode_watch_ipv4(record: str, *, domain, text_key, ens_options=None) -> List[str]:
-    """Compare four bytes with a known observation, without storing the sample key.
-
-    Both report pairs (2026-12-11 KST) have the same stream prefix. If the
-    stream is reused, the record difference equals the IPv4 difference.
-    This cannot authenticate a record or detect a change of key.
-    """
+    """Apply the standard A-record XOR32 transform; this does not authenticate the record."""
     ens_watch_target(domain, text_key, options=ens_options)
     if not isinstance(record, str) or not re.fullmatch(r'0x[0-9a-fA-F]{8}', record):
         return []
-    delta = int(record, 16) ^ 0x5EADCE29
-    address = ipaddress.IPv4Address(int(ipaddress.IPv4Address('185.221.64.112')) ^ delta)
+    encoded = ipaddress.IPv4Address(int(record, 16))
+    decoded, = decode_a_xor32_ipv4([str(encoded)])
+    address = ipaddress.IPv4Address(decoded)
     return [str(address)] if address.is_global and not address.is_multicast else []
 
 
@@ -469,7 +475,7 @@ def decode_ens_legacy_doc_sample(record: str, **kwargs) -> List[str]:
 
 
 def decode_ens_hidden_ips(record: str, method: str = 'ipv6_5to8_xor', ens_options=None, **kwargs) -> List[str]:
-    selected = str(method or '').strip() or 'ipv6_5to8_xor'
+    selected = canonical_ens_method(str(method or '').strip() or 'ipv6_5to8_xor')
     fn = ENS_DECODE_METHODS.get(selected)
     if not fn:
         return []

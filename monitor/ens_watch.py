@@ -1,10 +1,11 @@
-"""Evidence checks for the report-specific ENS watch. Never perform I/O here."""
+"""Evidence checks for ENS IPv4 observations. Never perform I/O here."""
 import hashlib
+import json
 import re
 from copy import deepcopy
 
 from config_manager import domain_storage_name
-from ens_decoder import WATCH_METHOD, decode_watch_ipv4, ens_watch_target, watch_target_from_config
+from ens_decoder import WATCH_METHOD, canonical_ens_method, decode_watch_ipv4, ens_watch_target, watch_target_from_config
 from .diagnostics import QUERY_REASONS
 
 
@@ -32,7 +33,7 @@ def scope_watch_sources(name, definition, provider, current, history):
     Called under the repository's configuration and state fences, including
     the first configuration after restart. Keep the leased mappings intact.
     """
-    watch = definition.ens_decode == WATCH_METHOD
+    watch = canonical_ens_method(definition.ens_decode) == WATCH_METHOD
     if watch:
         try:
             watch_target_from_config(vars(definition))
@@ -60,13 +61,40 @@ def scope_watch_sources(name, definition, provider, current, history):
     return changed
 
 
+# Only for reading v1 history. These checksums cover each entire retired
+# [lowercase name, exact key, metadata] tuple, not lookup defaults. This
+# keeps swapped or edited annotations invalid without shipping a target list.
+_V1_EVIDENCE = frozenset({
+    'aecfd640fe6dceafeefb82e93c58de3ace3a5289486032c4cd9272c06b3583bf',
+    '540a70b5dc9ed38f521514f127726983f9e590722994feb7cace0871c9a81b89',
+})
+
+
+def normalize_loaded_watch(target, item):
+    """Translate only a validated v1 snapshot in the freshly parsed history.
+
+    The next scan must compare like with like, not report a metadata-only
+    change. The caller still validates the raw value, decoded IP and target.
+    """
+    method = item.get('ens_decode')
+    if method == WATCH_METHOD or canonical_ens_method(method) != WATCH_METHOD:
+        return
+    name = target.partition(' [ENS:')[0]
+    key = item.get('ens_text_key')
+    source = ens_watch_target(name, key)
+    data = json.dumps([source['name'], key, item.get('ens_watch')], sort_keys=True, separators=(',', ':'))
+    if hashlib.sha256(data.encode()).hexdigest() not in _V1_EVIDENCE:
+        raise ValueError('inconsistent legacy ENS evidence')
+    item.update(ens_decode=WATCH_METHOD, ens_watch=source)
+
+
 def valid_watch_evidence(target, item, *, event_type=None):
-    """Do not trust a stored role, port list or candidate independently of its source.
+    """Recompute the source and decoded address before accepting an observation.
 
     History event sides inherit their type from the enclosing event. Other
     decoders may have been used for this same name before the watch was enabled.
     """
-    if item.get('ens_decode') != WATCH_METHOD and 'ens_watch' not in item:
+    if canonical_ens_method(item.get('ens_decode')) != WATCH_METHOD and 'ens_watch' not in item:
         return True
     if (item.get('ens_decode') != WATCH_METHOD or item.get('type', event_type) != 'ENS'
             or event_type not in (None, 'ENS') or item.get('decoded_endpoints', []) != []

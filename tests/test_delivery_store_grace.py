@@ -7,7 +7,7 @@ from test_delivery_store_tracking import projection
 
 
 def test_expired_removals_preserve_ens_only_source_in_receipts(tmp_path):
-    label = domain_storage_name({'name': 'example.eth', 'type': 'ENS', 'ens_text_key': 'your_public_ip'})
+    label = domain_storage_name({'name': 'example.eth', 'type': 'ENS', 'ens_text_key': 'Test_IP'})
     active = {'192.0.2.1': [label], '192.0.2.2': [label, 'example.test']}
     store = store_at(tmp_path)
     try:
