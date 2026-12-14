@@ -2,7 +2,7 @@
 
 Evaluate the complete, unmodified on-disk JS drivers in Node's VM. Only their
 Playwright/observer/process/filesystem dependencies are synthetic. A selected
-Load dispatch (or its original Loaded matcher) throws one fixed object; the
+dispatch, Save completion or UI matcher throws one fixed object; the
 real driver's outer catch must see that same object after releasing readiness.
 No browser, server, provider, response collector or production module runs.
 
@@ -41,7 +41,7 @@ const assert = require('node:assert/strict'), path = require('node:path');
   const cleanup = new Error('SYNTHETIC readiness end failure');
   const origin = 'http://application.invalid', observer = 'http://observer.invalid';
   const endpoint = 'http://provider.invalid/v1', timer = {};
-  let active = false, current = 'login', thrown = false, box;
+  let active = false, current = 'login', thrown = false, box, finishSave;
   const realmJSON = value => vm.runInContext('JSON', box).parse(JSON.stringify(value));
   function failAt(point) {
     if (current === cfg.read && point === cfg.fault) {
@@ -75,7 +75,11 @@ const assert = require('node:assert/strict'), path = require('node:path');
       async check() { assert.equal(selector, '#aiEnabled'); },
       async click() {
         if (selector === '#login-submit') return;
-        if (selector === '#saveAISettings') return dispatch('save');
+        if (selector === '#saveAISettings') {
+          await dispatch('save');
+          if (finishSave) setImmediate(finishSave); // Receipt arrives after click returns.
+          return;
+        }
         assert.equal(selector, '#loadAISettings');
         return dispatch('explicit');
       },
@@ -101,6 +105,7 @@ const assert = require('node:assert/strict'), path = require('node:path');
         assert.equal(value, 'Saved local settings');
         assert.equal(current, 'save');
         events.push(['saved', active]);
+        failAt('saved');
       },
       async toHaveValue(value) {
         assert.equal(node.selector, '#aiApiKey');
@@ -114,6 +119,30 @@ const assert = require('node:assert/strict'), path = require('node:path');
   }
   const page = {
     locator,
+    async waitForResponse(predicate, {timeout}) {
+      assert.equal(timeout, 15000);
+      assert.equal(finishSave, undefined, 'only one Save in this prefix');
+      events.push(['arm-save', active]);
+      await new Promise(resolve => { finishSave = resolve; });
+      const response = (method, url) => ({url: () => url, request: () => ({method: () => method})});
+      const target = origin + '/ai/settings';
+      assert(!await predicate(response('GET', target)));
+      assert(!await predicate(response('POST', origin + '/ai/jobs')));
+      assert(!await predicate(response('POST', observer + '/ai/settings')));
+      const post = {...response('POST', target), status: () => {
+          if (cfg.fault !== 'status') return 200;
+          thrown = true;
+          return 503;
+        },
+        async finished() {
+          await new Promise(resolve => setImmediate(resolve));
+          events.push(['finished', active]);
+          failAt('receipt');
+          return null;
+        }};
+      assert(await predicate(post));
+      return post;
+    },
     on(name) { assert(['pageerror', 'console'].includes(name)); },
     async goto(url) {
       if (url === origin + '/login.html') return;
@@ -186,7 +215,9 @@ const assert = require('node:assert/strict'), path = require('node:path');
     },
     console: {error(error, ...rest) {
       assert.equal(rest.length, 0);
-      events.push(['outer-error', error === primary]);
+      events.push(['outer-error', cfg.fault === 'status'
+        ? error.code === 'ERR_ASSERTION' && error.actual === 503 && error.expected === 200
+        : error === primary]);
     }},
     setTimeout(callback, milliseconds) {
       assert.equal(typeof callback, 'function');
@@ -231,12 +262,18 @@ def _expected(read, fault, end_failure=False, *, native=False):
     for boundary in ('initial', 'save', 'explicit', 'reload'):
         if not native:
             events.append(['begin'])
+        if boundary == 'save':
+            events.append(['arm-save', not native])
         events.append(['action', boundary, not native])
         selected = boundary == read
-        if not (selected and fault == 'action'):
-            events.append(['saved', not native] if boundary == 'save'
-                          else ['loaded', boundary, not native])
-        if selected:
+        if not (selected and fault in ('action', 'status')):
+            if boundary == 'save':
+                events.append(['finished', not native])
+                if not (selected and fault == 'receipt'):
+                    events.append(['saved', not native])
+            else:
+                events.append(['loaded', boundary, not native])
+        if selected and fault != 'status':
             events.append(['throw-primary', fault])
         if not native:
             events.append(['end'])
@@ -269,6 +306,11 @@ def test_load_scope_releases_and_preserves_primary(driver, scenario, read, fault
     """Exact trace requires begin/action/Loaded/end, no replay or lost primary."""
     assert _trace(driver, scenario, read, fault, end_failure) == _expected(
         read, fault, end_failure)
+
+
+@pytest.mark.parametrize('fault', ['action', 'status', 'receipt', 'saved'])
+def test_save_waits_for_its_post_before_matching_and_preserves_primary(fault):
+    assert _trace(APPLICATION, 'delivery-ko', 'save', fault, True) == _expected('save', fault, True)
 
 
 @pytest.mark.parametrize('read,fault', [
