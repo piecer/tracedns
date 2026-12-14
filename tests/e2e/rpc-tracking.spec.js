@@ -49,15 +49,15 @@ async function stop(server) {
   expect(result, server.errors()).toEqual({code:0, signal:null});
 }
 
-test('ENS distribution watch: verify, register, rotate, keep last good and distinguish C2', async ({page}) => {
+test('ENS IPv4 watch: manually register independent names, rotate and retain last good', async ({page}) => {
   test.setTimeout(90000);
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tracedns-ens-watch-'));
-  const source = 'infectedchink.eth', control = 'chinkon.eth';
+  const source = 'alpha.eth', control = 'bravo.eth';
   const nodes = new Map([
-    ['ce33ebd377009604bead6091bddde31a22c47cfbd38304b3b4f832a736c1267b', source],
-    ['084873fb82ddc35183c987b53a64112d4c8ff6273309607cb4d4ba46c2de998c', control],
+    ['f03ed2dad887771c484b749e449a053ba4de52bd0f259fc50f8ffd5c6c5f5aaf', source],
+    ['8f18719481059432716a8e4f4ec42b21e4575b5072c84e0e5bc542a47d4f1822', control],
   ]);
-  const values = new Map([[source, '0x5eadce29'], [control, '0xf83d6b6c']]);
+  const values = new Map([[source, '0xef788651'], [control, '0xee798750']]);
   const errors = [], reads = [];
   page.on('pageerror', error => errors.push(error.message));
   const word = n => n.toString(16).padStart(64, '0');
@@ -72,7 +72,7 @@ test('ENS distribution watch: verify, register, rotate, keep last good and disti
         if(!name) throw Error('unexpected ENS node');
         if(data.startsWith('0x0178b8bf')) result = '0x' + '00'.repeat(12) + '12'.repeat(20);
         else {
-          if(!data.startsWith('0x59d1d43c') || !data.endsWith(Buffer.from('your_public_ip').toString('hex').padEnd(64, '0'))) throw Error('unexpected key');
+          if(!data.startsWith('0x59d1d43c') || !data.endsWith(Buffer.from('Test_IP').toString('hex').padEnd(64, '0'))) throw Error('unexpected key');
           reads.push(name);
           const value = Buffer.from(values.get(name));
           result = '0x' + word(32) + word(value.length) + value.toString('hex').padEnd(64, '0');
@@ -92,17 +92,22 @@ test('ENS distribution watch: verify, register, rotate, keep last good and disti
     await page.route('**/*', route=>new URL(route.request().url()).origin === server.origin ? route.continue() : route.abort());
     await loginView(page, server.origin, undefined, undefined, false);
     await page.click('#menuDomainVerify');
-    await expect(page.locator('#verifySnsDecode option[value="be4f66c1_ipv4"]')).toHaveCount(0);
-    for(const [name, role, ip] of [[source, 'Payload distribution', '185.221.64.112'], [control, 'C2', '31.77.229.53']]) {
-      await page.getByRole('button', {name:`${role} · ${name}`, exact:true}).click();
+    await expect(page.locator('#verifySnsDecode option[value="hex_xor32_ipv4"]')).toHaveCount(0);
+    await expect(page.locator('#domainverify [data-ens-name]')).toHaveCount(0);
+    await page.selectOption('#verifyDomainType', 'ENS');
+    await page.selectOption('#verifyEnsDecode', 'hex_xor32_ipv4');
+    await page.fill('#verifyEnsTextKey', 'Test_IP');
+    for(const [name, ip] of [[source, '8.8.8.8'], [control, '9.9.9.9']]) {
+      await page.fill('#verifyDomainName', name);
       await expect(page.locator('#verifyDomainName')).toHaveValue(name);
-      await expect(page.locator('#verifyEnsTextKey')).toHaveValue('your_public_ip');
-      await expect(page.locator('#verifyEnsDecode')).toHaveValue('be4f66c1_ipv4');
+      await expect(page.locator('#verifyEnsTextKey')).toHaveValue('Test_IP');
+      await expect(page.locator('#verifyEnsDecode')).toHaveValue('hex_xor32_ipv4');
       await expect(page.locator('#verifyIncludeVt')).not.toBeChecked();
+      await expect(page.locator('#verifyAnalyzeDecoders')).not.toBeChecked();
       await expect(page.locator('#addVerifiedDomainBtn')).toBeDisabled();
       if(name === source) expect(reads).toEqual([]);
       await page.click('#runDomainVerifyBtn');
-      await expect(page.locator('#domainVerifySummary')).toContainText(`${role} candidate`);
+      await expect(page.locator('#domainVerifySummary')).toContainText('Candidate IPv4');
       await expect(page.locator('#domainVerifySummary')).toContainText(ip);
       await page.click('#addVerifiedDomainBtn');
       await expect(page.locator('#domainVerifyStatus')).toContainText('Added domain');
@@ -115,48 +120,57 @@ test('ENS distribution watch: verify, register, rotate, keep last good and disti
     for(const name of [source, control]) {
       const card = cards.filter({hasText:name});
       await expect(card.locator('.domain-name')).toHaveValue(name);
-      await expect(card.locator('.ens-decode')).toHaveValue('be4f66c1_ipv4');
+      await expect(card.locator('.ens-text-key')).toHaveValue('Test_IP');
+      await expect(card.locator('.ens-decode')).toHaveValue('hex_xor32_ipv4');
     }
     const editor = cards.filter({hasText:source});
     await editor.locator('summary').click();
     const type = editor.locator('.domain-type'), decoder = editor.locator('.ens-decode');
     await type.selectOption('SNS');
-    await expect(decoder.locator('option[value="be4f66c1_ipv4"][disabled][hidden]')).toHaveCount(1);
+    await expect(decoder.locator('option[value="hex_xor32_ipv4"][disabled][hidden]')).toHaveCount(1);
     await expect(decoder).toHaveValue('ROL3210_decode');
     await type.selectOption('ENS');
-    await expect(decoder).toHaveValue('be4f66c1_ipv4');
+    await expect(decoder).toHaveValue('hex_xor32_ipv4');
     await decoder.selectOption('none');
     await type.selectOption('SNS');
     await decoder.selectOption('ROL3210_decode');
     await type.selectOption('ENS');
     await expect(decoder).toHaveValue('none');
-    await decoder.selectOption('be4f66c1_ipv4');
+    await decoder.selectOption('hex_xor32_ipv4');
+    const save = page.waitForResponse(r=>r.url().endsWith('/config') && r.request().method() === 'POST');
+    await page.click('#save');
+    const response = await save;
+    expect(response.status()).toBe(200);
+    expect((await response.json()).config.domains).toEqual([source, control].map(name=>({
+      name, type:'ENS', ens_text_key:'Test_IP', ens_decode:'hex_xor32_ipv4'
+    })));
+    await expect(page.locator('#domainSettingsStatus')).toContainText('Settings saved');
     const force = async () => {
       await page.click('#menuSettings');
       await page.click('#force');
       await expect(page.locator('#forceResolveStatus')).toContainText('Resolve request admitted');
       await page.click('#menuStatus');
     };
-    const row = name => page.locator(`#resultsTable tbody tr[data-domain="${name} [ENS:your_public_ip]"]`);
+    const row = name => page.locator(`#resultsTable tbody tr[data-domain="${name} [ENS:Test_IP]"]`);
     await force();
-    await expect(row(source)).toContainText('Payload distribution candidate', {timeout:15000});
-    await expect(row(source).locator('.managed-summary')).toHaveText('185.221.64.112');
-    await expect(row(control)).toContainText('C2 candidate', {timeout:15000});
-    await expect(row(control).locator('.managed-summary')).toHaveText('31.77.229.53');
+    await expect(row(source)).toContainText('ENS IPv4 watch', {timeout:15000});
+    await expect(row(source).locator('.managed-summary')).toHaveText('8.8.8.8');
+    await expect(row(control)).toContainText('ENS IPv4 watch', {timeout:15000});
+    await expect(row(control).locator('.managed-summary')).toHaveText('9.9.9.9');
     await expect(page.locator('#metricDecoded')).toHaveText('2');
-    values.set(source, '0x5eadce28'); await force();
-    await expect(row(source)).toContainText('185.221.64.113', {timeout:15000});
+    values.set(source, '0xef788650'); await force();
+    await expect(row(source)).toContainText('8.8.8.9', {timeout:15000});
     await row(source).getByRole('button', {name:'Details'}).click();
     await page.click('#targetEvidence > summary');
-    await expect(page.locator('#targetEvidence .wrap-cell')).toHaveText(['185.221.64.113', '0x5eadce28']);
-    await expect(page.locator('#targetEvidence')).toContainText('TCP 80');
+    await expect(page.locator('#targetEvidence .wrap-cell')).toHaveText(['8.8.8.9', '0xef788650']);
+    await expect(page.locator('#targetEvidence')).not.toContainText('TCP');
     await page.click('#targetHistory');
     await page.locator('#historyBox .history-event summary').first().click();
-    await expect(page.locator('#historyBox')).toContainText('185.221.64.112 → 185.221.64.113');
-    await expect(page.locator('#historyBox')).toContainText('0x5eadce29');
+    await expect(page.locator('#historyBox')).toContainText('8.8.8.8 → 8.8.8.9');
+    await expect(page.locator('#historyBox')).toContainText('0xef788651');
     values.set(source, 'bad'); await force();
     await expect(row(source)).toContainText('invalid_watch_record', {timeout:15000});
-    await expect(row(source).locator('.managed-summary')).toHaveText('185.221.64.113');
+    await expect(row(source).locator('.managed-summary')).toHaveText('8.8.8.9');
     await expect(page.locator('#metricDecoded')).toHaveText('2');
     await expect(row(control)).not.toContainText('invalid_watch_record');
     expect(errors).toEqual([]);

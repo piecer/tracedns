@@ -724,22 +724,7 @@ function formatJsonObjectCompact(value){
   }
 }
 
-const ENS_WATCH_METHOD = 'be4f66c1_ipv4';
-
-function fillEnsWatchPreset(name){
-  const decoder = document.getElementById('verifyEnsDecode');
-  if(!includeOption(decoder, ENS_WATCH_METHOD)) return;
-  cancelDomainVerify();
-  document.getElementById('verifyDomainType').value = 'ENS';
-  document.getElementById('verifyDomainName').value = name;
-  document.getElementById('verifyEnsTextKey').value = 'your_public_ip';
-  document.getElementById('verifyEnsOptions').value = '';
-  decoder.value = ENS_WATCH_METHOD;
-  document.getElementById('verifyIncludeVt').checked = false;
-  document.getElementById('verifyAnalyzeDecoders').checked = false;
-  updateDomainVerifyInputMode();
-  setDomainVerifyStatus('Preset filled. Validate to read ENS before adding this target.', '');
-}
+const ENS_WATCH_METHOD = 'hex_xor32_ipv4';
 
 function syncDomainVerifyDecoderOptions(){
   const txtFallback = ['cafebabe_xor_base64','plain_base64','btea_variant','xor_ipstring_base64_fixedkey','ROT13_XOR0x30'];
@@ -770,8 +755,7 @@ function syncDomainVerifyDecoderOptions(){
   fillSelectWithOptions(aSel, aNames, (aSel || {}).value || 'none');
   fillSelectWithOptions(ensSel, ensNames, (ensSel || {}).value || 'ipv6_5to8_xor');
   fillSelectWithOptions(snsSel, ensNames.filter(name=>name !== ENS_WATCH_METHOD), (snsSel || {}).value || 'ROL3210_decode');
-  const presets = document.getElementById('ensWatchPresets');
-  if(presets) presets.hidden = !ensNames.includes(ENS_WATCH_METHOD);
+
   if(aSel && !aSel.value) aSel.value = 'none';
   if(ensSel && !ensSel.value) ensSel.value = 'ipv6_5to8_xor';
   if(snsSel && !snsSel.value) snsSel.value = 'ROL3210_decode';
@@ -831,11 +815,14 @@ function initDomainVerifyUi(){
   const form = document.getElementById('domainverify');
   if(form && !form._verifyBound){
     form._verifyBound = true;
-    form.querySelectorAll('#ensWatchPresets button').forEach(button=>{
-      button.onclick = ()=>fillEnsWatchPreset(button.dataset.ensName);
-    });
     const edited = event=>{
       if(!event.target.matches('input, select, textarea')) return;
+      if(event.target.matches('#verifyEnsDecode, #verifyDomainType') &&
+         document.getElementById('verifyDomainType').value === 'ENS' &&
+         document.getElementById('verifyEnsDecode').value === ENS_WATCH_METHOD){
+        document.getElementById('verifyIncludeVt').checked = false;
+        document.getElementById('verifyAnalyzeDecoders').checked = false;
+      }
       cancelDomainVerify();
       setDomainVerifyStatus('Inputs changed — validate again before adding.', '');
     };
@@ -3195,6 +3182,7 @@ function addDomainRow(obj, metadata){
     ? (configuredType === 'SNS' ? obj.sns_decode : obj.ens_decode)
     : '';
   const defaultDecode = configuredType === 'SNS' ? 'ROL3210_decode' : 'ipv6_5to8_xor';
+  const ensOnlyOptions = [];
   if(configuredDecode && !ensDecs.includes(configuredDecode)){
     ensDecs.push(configuredDecode);
   }
@@ -3202,6 +3190,9 @@ function addDomainRow(obj, metadata){
     const o = document.createElement('option');
     o.value = t;
     o.text = (t === 'none') ? 'None' : t;
+    // A retired ID may still be saved on this ENS row. Keep its value for
+    // round trips, but never offer it as a new SNS decoder.
+    if(t === ENS_WATCH_METHOD || (configuredType === 'ENS' && !ensDecsRaw.includes(t))) ensOnlyOptions.push(o);
     selEnsDecode.appendChild(o);
   });
   if(configuredDecode && ensDecs.includes(configuredDecode)){
@@ -3312,10 +3303,9 @@ function addDomainRow(obj, metadata){
       selEnsDecode.value = decoderDrafts[typ];
       decoderOwner = typ;
     }
-    const watchOption = selEnsDecode.querySelector(`option[value="${ENS_WATCH_METHOD}"]`);
-    if(watchOption){
-      watchOption.disabled = watchOption.hidden = !isENS;
-      if(isSNS && selEnsDecode.value === ENS_WATCH_METHOD) selEnsDecode.value = 'ROL3210_decode';
+    for(const option of ensOnlyOptions){
+      option.disabled = option.hidden = !isENS;
+      if(isSNS && option.selected) selEnsDecode.value = 'ROL3210_decode';
     }
     inpEnsOptions.disabled = !(isENS || isSNS);
     inpEnsNode.disabled = !isENS;
@@ -4059,10 +4049,8 @@ function lazyViewDetails(title, build, id){
 function statusObservation(info, meta){
   const watch = info.ens_watch, attempt = meta.ens_watch_attempt;
   if(watch || attempt){
-    const role = watch?.role === 'distribution' ? 'Payload distribution candidate' :
-      watch?.role === 'c2' ? 'C2 candidate' : 'ENS watch';
-    if(attempt?.status === 'error') return `${role} · ${attempt.reason || 'lookup failed'} · ${info.ts ? 'previous data retained' : 'no valid record'}`;
-    return `${role} · recorded only, not verified traffic`;
+    if(attempt?.status === 'error') return `ENS IPv4 watch · ${attempt.reason || 'lookup failed'} · ${info.ts ? 'previous data retained' : 'no valid record'}`;
+    return 'ENS IPv4 watch · unauthenticated record';
   }
   const dht = meta.dht_observation, rpc = meta.rpc_observation;
   if(dht) return `DHT: ${dht.status || 'unknown'} · ${info.ts ? 'last-confirmed retained' : 'no confirmed record'} · bounded coverage`;
@@ -4103,9 +4091,7 @@ function openTargetDetail(domain, opener, focus = true){
     body.appendChild(viewNode('h5', 'Observed values'));
     const raw = viewNode('div'); renderPreparedValues(raw, info.values); body.appendChild(raw);
     body.appendChild(viewNode('p', 'Decoder: '+(info.method_summary || 'not reported')));
-    if(info.ens_watch && Array.isArray(info.ens_watch.candidate_tcp_ports)){
-      body.appendChild(viewNode('p', `Report only: TCP ${info.ens_watch.candidate_tcp_ports.join(', ')}. ENS supplies an address, not a port. No connection or transfer verified.`));
-    }
+
     if(selection.meta.ens_watch_attempt) body.appendChild(viewNode('p', 'Last ENS attempt: '+formatUnixTsLocal(selection.meta.ens_watch_attempt.observed_at)));
     body.appendChild(viewNode('pre', 'Servers: '+(info.servers || []).join('\n')));
     if(selection.meta.dht_observation || info.type === 'DHT'){

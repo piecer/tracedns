@@ -8,7 +8,7 @@ import ipaddress
 import json
 from typing import Callable, Mapping, Sequence
 
-from ens_decoder import WATCH_METHOD, ens_watch_target
+from ens_decoder import WATCH_METHOD, canonical_ens_method, ens_watch_target
 
 
 @dataclass(frozen=True)
@@ -107,7 +107,7 @@ def _parse_request(handler, data, deps):
     ens_text_key = str(data.get('ens_text_key') or 'ipv6').strip() or 'ipv6'
     ens_node = str(data.get('ens_node') or '').strip()
     ens_resolver = str(data.get('ens_resolver') or '').strip()
-    ens_decode = str(data.get('ens_decode') or 'ipv6_5to8_xor').strip() or 'ipv6_5to8_xor'
+    ens_decode = canonical_ens_method(str(data.get('ens_decode') or 'ipv6_5to8_xor').strip() or 'ipv6_5to8_xor')
     sns_decode = str(data.get('sns_decode') or 'ROL3210_decode').strip() or 'ROL3210_decode'
     ens_xor_byte = str(data.get('ens_xor_byte') or '').strip()
     ens_options_raw = data.get('ens_options')
@@ -788,9 +788,7 @@ def _build_response(request, observations, selected, servers, ens_rpc_url, deps)
     watch = None
     if selected.selected_type == 'ENS' and request.ens_decode == WATCH_METHOD:
         watch = ens_watch_target(request.domain, request.ens_text_key)
-        role = 'Payload distribution' if watch['role'] == 'distribution' else 'C2'
-        ports = ', '.join(map(str, watch['candidate_tcp_ports']))
-        notes.append(f'{role} candidate · TCP {ports} from the report only. No connection or transfer verified.')
+        notes.append('Only an IPv4 address is decoded. The record is not authenticated.')
     return {
         **({'ens_watch': watch} if watch else {}),
         'status': 'ok',

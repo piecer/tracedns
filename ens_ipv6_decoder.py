@@ -5,7 +5,7 @@ import argparse
 import json
 import sys
 
-from ens_decoder import WATCH_METHOD, decode_ens_hidden_ips, ens_watch_target, parse_ens_options
+from ens_decoder import WATCH_METHOD, canonical_ens_method, decode_ens_hidden_ips, ens_watch_target, parse_ens_options
 from ens_query import EnsQueryError, fetch_ens_text_record, format_ens_error
 from monitor.diagnostics import diagnostic_reason
 
@@ -62,12 +62,11 @@ def main() -> int:
         parser.error("an explicit ens_name or --ens-node is required")
 
     try:
-        watch = args.decode_method.strip() == WATCH_METHOD
+        watch = canonical_ens_method(args.decode_method.strip()) == WATCH_METHOD
         if watch:
             if args.xor_byte is not None or args.ens_options:
                 raise ValueError('This watch does not accept decoder overrides')
-            target = ens_watch_target(args.ens_name, args.key, node=args.ens_node, resolver=args.ens_resolver)
-            print(f"[+] Report role   : {target['role']} candidate (unverified)")
+            ens_watch_target(args.ens_name, args.key, node=args.ens_node, resolver=args.ens_resolver)
             ens_options = {}
         elif args.ens_options:
             try:

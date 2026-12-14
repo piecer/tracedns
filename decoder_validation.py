@@ -7,7 +7,7 @@ compatibility path. Neither path rewrites caller-owned objects.
 import ipaddress
 import re
 
-from ens_decoder import WATCH_METHOD, strict_decoder_options, watch_target_from_config
+from ens_decoder import WATCH_METHOD, canonical_ens_method, strict_decoder_options, watch_target_from_config
 
 
 _BUILTIN_FIELDS = {
@@ -91,7 +91,7 @@ def validate_domain_decoder_options(domain):
     if type(method) is not str:
         raise ValueError(f'invalid {prefix}_decode')
     method = method.strip() or default
-    if method == WATCH_METHOD:
+    if canonical_ens_method(method) == WATCH_METHOD:
         watch_target_from_config(domain)
         return {}
     fields = _BUILTIN_FIELDS.get(method)
@@ -196,10 +196,10 @@ def prepare_domain_decoders(domains, previous=()):
             return (selected.strip() or default) if type(selected) is str else selected
 
         values = {key: domain[key] for key in fields if key in domain}
-        # The watch has no legacy definitions. Normalized identities discard
-        # details (such as trailing dots) that its source binding must check.
+        # Always check the raw source, including for a saved method alias.
+        # Normalized identities discard details such as trailing dots.
         selected = method(domain)
-        if selected != WATCH_METHOD and any(
+        if canonical_ens_method(selected) != WATCH_METHOD and any(
                 isinstance(old, dict) and same_decoder_value(method(old), selected)
                 and same_decoder_value({key: old[key] for key in fields if key in old}, values)
                 for old in old_entries):

@@ -20,8 +20,8 @@ from monitor.repository import normalized_domain_specs
 from tests.test_config_revision import context, request
 
 
-WATCH = {'type': 'ENS', 'name': 'chinkon.eth', 'ens_text_key': 'your_public_ip',
-         'ens_decode': 'be4f66c1_ipv4'}
+WATCH = {'type': 'ENS', 'name': 'bravo.eth', 'ens_text_key': 'Test_IP',
+         'ens_decode': 'hex_xor32_ipv4'}
 
 
 @pytest.fixture(autouse=True)
@@ -71,8 +71,8 @@ def test_unknown_builtin_option_rejected_before_cas_persistence(tmp_path, kind, 
 
 
 @pytest.mark.parametrize('saved,incoming', [
-    (WATCH, dict(WATCH, name='chinkon.eth.')),
-    (WATCH, dict(WATCH, ens_text_key='your_public_ip ')),
+    (WATCH, dict(WATCH, name='bravo.eth.')),
+    (WATCH, dict(WATCH, ens_text_key='Test_IP ')),
     (dict(WATCH, ens_options='[]'), dict(WATCH, ens_options='[]')),
 ])
 def test_watch_always_revalidates_raw_target_before_save(tmp_path, saved, incoming):
@@ -84,12 +84,12 @@ def test_watch_always_revalidates_raw_target_before_save(tmp_path, saved, incomi
 @pytest.mark.parametrize('normalized', [False, True], ids=['direct', 'saved'])
 @pytest.mark.parametrize('invalid', [
     *({'ens_options': value} for value in ([], False, 0, 'null', '[]', '{bad')),
-    {'ens_text_key': 'your_public_ip '}, {'ens_xor_byte': ' '},
+    {'ens_text_key': 'Test_IP '}, {'ens_xor_byte': ' '},
 ])
 def test_invalid_watch_never_reaches_provider(normalized, invalid):
     target = {**WATCH, **invalid}
     spec = normalized_domain_specs([target])[0] if normalized else DomainSpec(**target)
-    with patch('monitor.collect.fetch_ens_text_record', return_value='0xf83d6b6c') as fetch:
+    with patch('monitor.collect.fetch_ens_text_record', return_value='0xee798750') as fetch:
         result = collect_snapshot(spec, 'https://rpc.invalid')
     fetch.assert_not_called()
     assert result.query.status == 'error' and result.snapshot is None
@@ -98,11 +98,11 @@ def test_invalid_watch_never_reaches_provider(normalized, invalid):
 def test_repaired_watch_reaches_provider_with_bound_source():
     repaired = prepare_domain_decoders([dict(WATCH, ens_options='{}')], [dict(WATCH, ens_options='[]')])
     target, = normalized_domain_specs(repaired)
-    with patch('monitor.collect.fetch_ens_text_record', return_value='0xf83d6b6c') as fetch:
+    with patch('monitor.collect.fetch_ens_text_record', return_value='0xee798750') as fetch:
         snap = collect_snapshot(target, 'https://rpc.invalid').snapshot
     fetch.assert_called_once_with('https://rpc.invalid', WATCH['name'], WATCH['ens_text_key'],
                                   ens_node=None, resolver_address=None, watch_profile=True)
-    assert snap is not None and snap.decoded_ips == ['31.77.229.53']
+    assert snap is not None and snap.decoded_ips == ['9.9.9.9']
 
 
 def test_saved_sns_watch_alias_cannot_fall_back_to_another_decoder():
@@ -135,8 +135,8 @@ def test_saved_watch_rejection_does_not_change_legacy_collection():
 ])
 def test_standalone_watch_does_not_merge_options_into_source(options):
     source = {'domain': WATCH['name'], 'text_key': WATCH['ens_text_key']}
-    record, method = '0xf83d6b6c', WATCH['ens_decode']
-    assert decode_ens_hidden_ips(record, method, {}, **source) == ['31.77.229.53']
+    record, method = '0xee798750', WATCH['ens_decode']
+    assert decode_ens_hidden_ips(record, method, {}, **source) == ['9.9.9.9']
     assert decode_ens_hidden_ips(record, method, options) == []
     assert decode_ens_hidden_ips(record, method, options, **source) == []
 

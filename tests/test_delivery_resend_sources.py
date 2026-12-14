@@ -49,7 +49,7 @@ def test_all_source_types_use_canonical_identity_and_configured_provider_only(tm
 
 @pytest.mark.parametrize('fail_again', [False, True])
 def test_retained_ens_resend_fences_provider_failures(tmp_path, fail_again):
-    definition = {'name': 'example.eth', 'type': 'ENS', 'ens_text_key': 'your_public_ip'}
+    definition = {'name': 'example.eth', 'type': 'ENS', 'ens_text_key': 'Test_IP'}
     storage, provider = domain_storage_name(definition), 'fixture-ens'
     config = {'domains': [definition], 'servers': [], 'ens_rpc_url': provider,
               'alerts': TEAMS, 'config_revision': 0}
