@@ -5,8 +5,9 @@ mutations and previews are closed; unchanged saved definitions have an explicit
 compatibility path. Neither path rewrites caller-owned objects.
 """
 import ipaddress
-import json
 import re
+
+from ens_decoder import WATCH_METHOD, strict_decoder_options, watch_target_from_config
 
 
 _BUILTIN_FIELDS = {
@@ -28,21 +29,6 @@ _STEP_FIELDS = {
     'extract_ip_prefix': {'op'},
     'ascii': {'op'},
 }
-
-
-def _options(value):
-    # Historical empty form controls mean no options. JSON text must actually
-    # encode an object: notably the text "null" is not an empty form control.
-    if value is None or (type(value) is str and not value.strip()):
-        return {}
-    if type(value) is str:
-        try:
-            value = json.loads(value)
-        except (ValueError, RecursionError):
-            raise ValueError('decoder options must be a JSON object') from None
-    if type(value) is not dict:
-        raise ValueError('decoder options must be a JSON object')
-    return dict(value)
 
 
 def _number(value, mode):
@@ -105,12 +91,15 @@ def validate_domain_decoder_options(domain):
     if type(method) is not str:
         raise ValueError(f'invalid {prefix}_decode')
     method = method.strip() or default
+    if method == WATCH_METHOD:
+        watch_target_from_config(domain)
+        return {}
     fields = _BUILTIN_FIELDS.get(method)
     if fields is None:
         raise ValueError(f'unknown {prefix}_decode')
     if kind == 'ENS' and method != 'sha256_hmac_xor':
         fields = fields | {'suffix_is_port'}
-    options = _options(domain.get(f'{prefix}_options'))
+    options = strict_decoder_options(domain.get(f'{prefix}_options'))
     if kind == 'ENS':
         legacy = domain.get('ens_xor_byte')
         if legacy is not None and not (type(legacy) is str and not legacy.strip()):
@@ -207,9 +196,13 @@ def prepare_domain_decoders(domains, previous=()):
             return (selected.strip() or default) if type(selected) is str else selected
 
         values = {key: domain[key] for key in fields if key in domain}
-        if any(isinstance(old, dict) and same_decoder_value(method(old), method(domain))
-               and same_decoder_value({key: old[key] for key in fields if key in old}, values)
-               for old in old_entries):
+        # The watch has no legacy definitions. Normalized identities discard
+        # details (such as trailing dots) that its source binding must check.
+        selected = method(domain)
+        if selected != WATCH_METHOD and any(
+                isinstance(old, dict) and same_decoder_value(method(old), selected)
+                and same_decoder_value({key: old[key] for key in fields if key in old}, values)
+                for old in old_entries):
             if first:
                 preserved[identity] = values
         else:

@@ -39,9 +39,7 @@ EXPECTED_LINES = {
         104: 'out, err = process.communicate(timeout=5)',
     },
     'monitor/lookup_runtime.py': {288: 'work.error = error', 289: "work.kwargs['cycle_quality'].append(False)"},
-    'monitor/repository.py': {197: 'with self._coord, state_lock():', 198: 'root_sizes = (len(self.current), len(self.history))'},
     'monitor/signal_stop.py': {33: 'self.requested = True', 47: 'self._stop()'},
-    'dns_monitor.py': {322: 'query_fail_counts = {}', 354: 'shutdown_deadline = time.monotonic() + 3'},
 }
 
 
@@ -80,15 +78,29 @@ def source_check():
         text = (ROOT / path).read_text().splitlines()
         for number, expected in lines.items():
             assert text[number - 1].strip() == expected, (path, number)
-    path = ROOT / 'monitor/scheduler.py'
-    tree = ast.parse(path.read_text())
-    active = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'active_force')
-    def select(statement):
-        hits = [n.lineno for n in ast.walk(active) if isinstance(n, ast.stmt) and ast.unparse(n) == statement]
+    # Imports and unrelated methods may move the traced statements. Resolve
+    # each marker in its actual owner and refuse missing or ambiguous matches.
+    def owner(path, name):
+        tree = ast.parse((ROOT / path).read_text())
+        node, = (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
+        return node
+
+    def select(function, statement):
+        hits = [n.lineno for n in ast.walk(function) if isinstance(n, ast.stmt) and ast.unparse(n) == statement]
         assert len(hits) == 1, (statement, hits)
         return hits[0]
-    lines = {'dequeue': select('job = self._dequeue()'),
-             'snapshot': select('snapshot = self.store._snapshot_locked()')}
+
+    active = owner('monitor/scheduler.py', 'active_force')
+    main = owner('dns_monitor.py', 'main')
+    capture = owner('monitor/repository.py', 'capture')
+    lock, = (n for n in capture.body if isinstance(n, ast.With)
+             and ast.unparse(n).splitlines()[0] == 'with self._coord, state_lock():')
+    assert ast.unparse(lock.body[0]) == 'root_sizes = (len(self.current), len(self.history))'
+    lines = {'dequeue': select(active, 'job = self._dequeue()'),
+             'snapshot': select(active, 'snapshot = self.store._snapshot_locked()'),
+             'capture_entry': lock.lineno, 'capture_acquired': lock.body[0].lineno,
+             'before_scan': select(main, 'query_fail_counts = {}'),
+             'cleanup': select(main, 'shutdown_deadline = time.monotonic() + 3')}
     retire = [n for n in active.body if isinstance(n, ast.Expr)
               and ast.unparse(n) == "finish_force(job, 'failure')"]
     if retire:
@@ -243,9 +255,9 @@ class Observer:
             elif event == 'line' and line == 289:
                 self.emit('controller_work_error_assigned', exception_type=type(frame.f_locals['work'].error).__name__)
         elif name == 'capture' and main and self.gated_main:
-            if event == 'line' and line == 197:
+            if event == 'line' and line == LINES['capture_entry']:
                 self.emit('main_capture_lock_entry')
-            elif event == 'line' and line == 198:
+            elif event == 'line' and line == LINES['capture_acquired']:
                 self.emit('main_capture_lock_acquired')
         elif name == '_request' and event in ('call', 'return'):
             self.emit('bridge_request_' + event)
@@ -256,9 +268,9 @@ class Observer:
         elif name == 'stop' and event in ('call', 'return'):
             self.emit('scheduler_stop_' + event)
         elif name == 'main' and event == 'line':
-            if line == 322 and 'origins_before_scan' not in self.seen:
+            if line == LINES['before_scan'] and 'origins_before_scan' not in self.seen:
                 self.origins('origins_before_scan')
-            elif line == 354:
+            elif line == LINES['cleanup']:
                 self.emit('actual_cleanup_entry', primary_exception_type=type(frame.f_locals.get('primary_error')).__name__)
 
 

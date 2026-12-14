@@ -5,7 +5,8 @@ from copy import deepcopy
 import hashlib
 import re
 
-from ens_decoder import ens_options_signature
+from ens_decoder import WATCH_METHOD, ens_options_signature
+from monitor.ens_watch import valid_watch_attempt, valid_watch_evidence
 from monitor.runtime_state import get_state_version, snapshot_results_inputs
 
 from .context import HttpContext
@@ -41,7 +42,8 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
 
     sources = dict(current_results)
     for domain, meta in (history_meta_map or {}).items():
-        if isinstance(meta, dict) and any(isinstance(meta.get(key), dict) for key in ('dht_observation', 'rpc_observation')):
+        if isinstance(meta, dict) and (valid_watch_attempt(meta) or any(
+                isinstance(meta.get(key), dict) for key in ('dht_observation', 'rpc_observation'))):
             sources.setdefault(domain, {})
     for d, m in sources.items():
         if include_raw:
@@ -70,6 +72,8 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
         }
 
         for srv, info in m.items():
+            if not valid_watch_evidence(d, info):
+                continue
             rtype = str(info.get('type') or 'A').upper()
             values = [str(v) for v in (info.get('values', []) or []) if str(v or '').strip()]
             decoded_ips = [str(v) for v in (info.get('decoded_ips', []) or []) if str(v or '').strip()]
@@ -109,6 +113,8 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
             if rtype == 'ENS' and info.get('ens_decode'):
                 if entry is not None:
                     entry['ens_decode'] = info.get('ens_decode')
+                    if info['ens_decode'] == WATCH_METHOD and isinstance(info.get('ens_watch'), dict):
+                        entry['ens_watch'] = deepcopy(info['ens_watch'])
                 agg_entry['ens_decodes'].add(str(info.get('ens_decode')))
             if rtype == 'ENS' and info.get('ens_xor_byte') is not None and str(info.get('ens_xor_byte')).strip() != '':
                 if entry is not None:
@@ -168,6 +174,8 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
                 pass
 
         meta = (history_meta_map or {}).get(d) or {}
+        if not agg_entry['record_types'] and valid_watch_attempt(meta):
+            agg_entry['record_types'].add('ENS')
         if not agg_entry['record_types'] and isinstance(meta.get('rpc_observation'), dict):
             agg_entry['record_types'].add('RPC')
         if not agg_entry['record_types'] and isinstance(meta.get('dht_observation'), dict):
@@ -234,6 +242,12 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
             'sns_options': sorted(list(agg_entry['sns_options'])),
             'method_summary': ' / '.join(method_parts) if method_parts else '-',
         }
+        if domain_type == 'ENS' and agg_entry['ens_decodes'] == {WATCH_METHOD}:
+            # Don't attribute other providers' older, differently decoded IPs.
+            watch = next(iter(m.values())).get('ens_watch')
+            if isinstance(watch, dict) and all(s.get('ens_decode') == WATCH_METHOD and s.get('ens_watch') == watch
+                                               for s in m.values()):
+                data_agg[d]['ens_watch'] = deepcopy(watch)
         if 'DHT' in record_types:
             for key in ('dht_public_keys', 'dht_targets', 'dht_sequences'):
                 data_agg[d][key] = sorted(agg_entry[key])
@@ -263,6 +277,8 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
             domain_meta[d]['dht_observation'] = deepcopy(meta['dht_observation'])
         if isinstance(meta.get('rpc_observation'), dict):
             domain_meta[d]['rpc_observation'] = deepcopy(meta['rpc_observation'])
+        if valid_watch_attempt(meta):
+            domain_meta[d]['ens_watch_attempt'] = deepcopy(meta['ens_watch_attempt'])
 
     payload = {'results_agg': data_agg, 'domain_meta': domain_meta}
     if include_raw:

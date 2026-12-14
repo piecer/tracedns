@@ -4,6 +4,8 @@ import threading
 from copy import deepcopy
 from typing import Any, Dict, Tuple
 
+from .ens_watch import watch_provider_id
+
 
 _STATE_LOCK = threading.RLock()
 _STATE_VERSION = 1
@@ -47,7 +49,7 @@ def clone_snapshot(snapshot_obj: Any) -> Dict[str, Any]:
     sns_options = snapshot_obj.get('sns_options')
     if isinstance(sns_options, dict) and sns_options:
         out['sns_options'] = dict(sns_options)
-    for key in ('dht_public_key', 'dht_options', 'dht_record', 'rpc_profile', 'rpc_record'):
+    for key in ('dht_public_key', 'dht_options', 'dht_record', 'rpc_profile', 'rpc_record', 'ens_watch'):
         if key in snapshot_obj and snapshot_obj[key] is not None:
             out[key] = deepcopy(snapshot_obj[key])
     return out
@@ -68,7 +70,7 @@ def clone_current_results(current_results: Dict[str, Any]) -> Dict[str, Dict[str
 
 def _clone_meta(meta):
     out = dict(meta) if isinstance(meta, dict) else {}
-    for key in ('dht_state', 'dht_observation', 'rpc_observation'):
+    for key in ('dht_state', 'dht_observation', 'rpc_observation', 'ens_watch_attempt'):
         if key in out:
             out[key] = deepcopy(out[key])
     return out
@@ -129,7 +131,12 @@ def snapshot_history_meta_only(history: Dict[str, Any]) -> Tuple[int, Dict[str, 
 
 def snapshot_history_domain(history: Dict[str, Any], domain: str) -> Tuple[int, Dict[str, Any]]:
     with _STATE_LOCK:
-        return int(_STATE_VERSION), clone_history_entry(history.get(domain))
+        version, entry = int(_STATE_VERSION), clone_history_entry(history.get(domain))
+    # Redaction based only on the current configuration misses retired URLs.
+    entry['meta'].pop('ens_watch_source', None)
+    entry['current'] = {watch_provider_id(key) if 'ens_watch' in value else key: value
+                        for key, value in entry['current'].items()}
+    return version, entry
 
 
 def snapshot_current_and_history_events(

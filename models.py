@@ -63,6 +63,7 @@ class Snapshot:
     dht_record: Optional[Dict[str, Any]] = None
     rpc_profile: Optional[str] = None
     rpc_record: Optional[Dict[str, Any]] = None
+    ens_watch: Optional[Dict[str, Any]] = None
 
     def managed_ips(self) -> Set[str]:
         r = str(self.type or '').upper()
@@ -106,7 +107,7 @@ class Snapshot:
             out['sns_decode'] = self.sns_decode
         if isinstance(self.sns_options, dict) and self.sns_options:
             out['sns_options'] = self.sns_options
-        for key in ('dht_public_key', 'dht_options', 'dht_record', 'rpc_profile', 'rpc_record'):
+        for key in ('dht_public_key', 'dht_options', 'dht_record', 'rpc_profile', 'rpc_record', 'ens_watch'):
             if d.get(key) is not None:
                 out[key] = d[key]
         return out
@@ -138,6 +139,7 @@ class Snapshot:
             dht_record=deepcopy(obj.get('dht_record')),
             rpc_profile=obj.get('rpc_profile'),
             rpc_record=deepcopy(obj.get('rpc_record')),
+            ens_watch=deepcopy(obj.get('ens_watch')),
         )
         return snap
 

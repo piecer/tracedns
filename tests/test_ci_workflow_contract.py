@@ -6,7 +6,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 SECURITY_FILES = (
     "test_ens_decoder.py", "test_ens_static_mapping.py", "test_ens_sha256_hmac_xor.py",
-    "test_ens_authenticated_integration.py", "test_dht_protocol_regressions.py",
+    "test_ens_authenticated_integration.py", "test_ens_distribution_watch.py", "test_ens_watch_rpc.py",
+    "test_dht_protocol_regressions.py",
     "test_dht_monitor.py", "test_dht_state_regressions.py", "test_ip_removal_grace.py",
     "test_reappearance_suppression.py", "test_regex_safety.py", "test_ip_list_external_lookup_policy.py",
 )

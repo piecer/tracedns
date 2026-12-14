@@ -1,7 +1,25 @@
+import json
 import sqlite3
 
+from config_manager import domain_storage_name
 from test_delivery_store_atomic import AUTH, BINDINGS, obs, rows, store_at
 from test_delivery_store_tracking import projection
+
+
+def test_expired_removals_preserve_ens_only_source_in_receipts(tmp_path):
+    label = domain_storage_name({'name': 'example.eth', 'type': 'ENS', 'ens_text_key': 'your_public_ip'})
+    active = {'192.0.2.1': [label], '192.0.2.2': [label, 'example.test']}
+    store = store_at(tmp_path)
+    try:
+        assert store.bootstrap({}, {}, AUTH)['ready']
+        store.reconcile_full(AUTH, active, 50, BINDINGS)
+        store.reconcile_full(AUTH, {}, 100, BINDINGS)
+        assert store.reconcile_full(AUTH, {}, 86500, BINDINGS)['admitted_receipts'] == 2
+        assert sorted(json.loads(row['payload'])['entries'][0] for row in rows(tmp_path, 'receipt')
+                      if row['action'] == 'Removed') == [
+            ['192.0.2.1', label, 'ENS'], ['192.0.2.2', label + ', example.test', 'A']]
+    finally:
+        store.close(clean=True)
 
 
 def test_completed_baseline_independent_of_domain_and_exact_clean_grace(tmp_path):

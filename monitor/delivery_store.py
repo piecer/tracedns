@@ -16,6 +16,7 @@ import sqlite3
 import threading
 import time
 from .delivery_progress import counter, elapsed, finite
+from .removal_grace import removal_source_type
 import uuid
 
 from monitor.delivery_types import CHANNELS, DEFAULT_LIMITS, MAX_COUNTER, encode, size, valid_binding, provider_result as normalize_result
@@ -1398,7 +1399,7 @@ class DeliveryStore:
             expiry = max(row["missing_since"] + 86400, row["not_before"])
             if now >= expiry:
                 labels = json.loads(row["labels"])
-                entry = [row["ip"], ", ".join(labels), "A"]
+                entry = [row["ip"], ", ".join(labels), removal_source_type(labels)]
                 eligible = [b for b in bindings if b["channel"] != "misp" or b["allow_removed"]]
                 if recovering:
                     counts = {c: sum(b["enabled"] and b["channel"] == c for b in eligible) for c in CHANNELS}

@@ -615,13 +615,21 @@ function domainConfigIdentity(domainObj){
 
 function domainStorageName(target){
   const name = String(typeof target === 'string' ? target : (target && target.name) || '').trim();
-  if(target && String(target.type || '').toUpperCase() === 'RPC'){
+  const type = String(target?.type || '').trim().toUpperCase();
+  if(type === 'RPC'){
     return `${name} [RPC:${target.rpc_profile ?? 'polygon_aes_gcm_v1'}]`;
   }
-  if(target && String(target.type || '').toUpperCase() === 'DHT'){
+  if(type === 'DHT'){
     return `${name} [DHT:${String(target.dht_public_key || '').toLowerCase()}]`;
   }
-  return name;
+  const storageName = name.replace(/\.+$/, '');
+  if(type === 'ENS' || type === 'SNS'){
+    const key = String(target.ens_text_key || '').trim() || (type === 'ENS' ? 'ipv6' : 'TXT');
+    const node = type === 'ENS' && String(target.ens_node || '').trim();
+    const resolver = type === 'ENS' && String(target.ens_resolver || '').trim();
+    return `${storageName} [${type}:${key}${node ? ' node:'+node : ''}${resolver ? ' resolver:'+resolver : ''}]`;
+  }
+  return storageName;
 }
 
 function buildDecoderNameList(baseList, customList, includeNoneFirst){
@@ -716,6 +724,23 @@ function formatJsonObjectCompact(value){
   }
 }
 
+const ENS_WATCH_METHOD = 'be4f66c1_ipv4';
+
+function fillEnsWatchPreset(name){
+  const decoder = document.getElementById('verifyEnsDecode');
+  if(!includeOption(decoder, ENS_WATCH_METHOD)) return;
+  cancelDomainVerify();
+  document.getElementById('verifyDomainType').value = 'ENS';
+  document.getElementById('verifyDomainName').value = name;
+  document.getElementById('verifyEnsTextKey').value = 'your_public_ip';
+  document.getElementById('verifyEnsOptions').value = '';
+  decoder.value = ENS_WATCH_METHOD;
+  document.getElementById('verifyIncludeVt').checked = false;
+  document.getElementById('verifyAnalyzeDecoders').checked = false;
+  updateDomainVerifyInputMode();
+  setDomainVerifyStatus('Preset filled. Validate to read ENS before adding this target.', '');
+}
+
 function syncDomainVerifyDecoderOptions(){
   const txtFallback = ['cafebabe_xor_base64','plain_base64','btea_variant','xor_ipstring_base64_fixedkey','ROT13_XOR0x30'];
   const aFallback = ['none','xor32_ipv4','2byte_swap','ipv4_1423'];
@@ -744,7 +769,9 @@ function syncDomainVerifyDecoderOptions(){
   fillSelectWithOptions(txtSel, txtNames, (txtSel || {}).value || 'cafebabe_xor_base64');
   fillSelectWithOptions(aSel, aNames, (aSel || {}).value || 'none');
   fillSelectWithOptions(ensSel, ensNames, (ensSel || {}).value || 'ipv6_5to8_xor');
-  fillSelectWithOptions(snsSel, ensNames, (snsSel || {}).value || 'ROL3210_decode');
+  fillSelectWithOptions(snsSel, ensNames.filter(name=>name !== ENS_WATCH_METHOD), (snsSel || {}).value || 'ROL3210_decode');
+  const presets = document.getElementById('ensWatchPresets');
+  if(presets) presets.hidden = !ensNames.includes(ENS_WATCH_METHOD);
   if(aSel && !aSel.value) aSel.value = 'none';
   if(ensSel && !ensSel.value) ensSel.value = 'ipv6_5to8_xor';
   if(snsSel && !snsSel.value) snsSel.value = 'ROL3210_decode';
@@ -804,6 +831,9 @@ function initDomainVerifyUi(){
   const form = document.getElementById('domainverify');
   if(form && !form._verifyBound){
     form._verifyBound = true;
+    form.querySelectorAll('#ensWatchPresets button').forEach(button=>{
+      button.onclick = ()=>fillEnsWatchPreset(button.dataset.ensName);
+    });
     const edited = event=>{
       if(!event.target.matches('input, select, textarea')) return;
       cancelDomainVerify();
@@ -1846,13 +1876,16 @@ async function removeDomainsFromConfig(domainNames, successMessage){
     if(!Array.isArray(cfg?.domains) || !Number.isSafeInteger(cfg.revision) || cfg.revision<0) throw new Error('Invalid configuration receipt');
     const currentDomains = Array.isArray(cfg.domains) ? cfg.domains : [];
     const removeSet = new Set(names);
+    const matched = new Set();
     const nextDomains = currentDomains.filter(item=>{
       const name = domainStorageName(item);
-      return name && !removeSet.has(name);
+      if(!removeSet.has(name)) return true;
+      matched.add(name);
+      return false;
     });
     const removedCount = currentDomains.length - nextDomains.length;
-    if(removedCount <= 0){
-      setDomainRemoveStatus('No matching domains found in config', 'err');
+    if(matched.size !== names.length || removedCount !== matched.size){
+      setDomainRemoveStatus('Missing or ambiguous targets in config. Reload before removing.', 'err');
       return false;
     }
 
@@ -3253,6 +3286,8 @@ function addDomainRow(obj, metadata){
   rpcHelp.textContent = 'Read-only Polygon eth_call → AES-128-GCM → C2 IP:port. Fixed public RPC fallback; no ENS RPC setting required. Relay, download and mining roles are not C2. No C2 contact.';
 
   // Toggle decoder fields by record type
+  const decoderDrafts = {ENS:'ipv6_5to8_xor', SNS:'ROL3210_decode'};
+  let decoderOwner = configuredType;
   const toggleDecodeInputs = function(){
     const typ = (sel.value || 'A').toUpperCase();
     const isTXT = typ === 'TXT';
@@ -3271,6 +3306,17 @@ function addDomainRow(obj, metadata){
     inpAKey.disabled = !isA;
     inpEnsKey.disabled = !(isENS || isSNS);
     selEnsDecode.disabled = !(isENS || isSNS);
+    // The shared select must not replace an ENS draft with the SNS fallback.
+    if((isENS || isSNS) && typ !== decoderOwner){
+      if(decoderOwner === 'ENS' || decoderOwner === 'SNS') decoderDrafts[decoderOwner] = selEnsDecode.value;
+      selEnsDecode.value = decoderDrafts[typ];
+      decoderOwner = typ;
+    }
+    const watchOption = selEnsDecode.querySelector(`option[value="${ENS_WATCH_METHOD}"]`);
+    if(watchOption){
+      watchOption.disabled = watchOption.hidden = !isENS;
+      if(isSNS && selEnsDecode.value === ENS_WATCH_METHOD) selEnsDecode.value = 'ROL3210_decode';
+    }
     inpEnsOptions.disabled = !(isENS || isSNS);
     inpEnsNode.disabled = !isENS;
     inpEnsResolver.disabled = !isENS;
@@ -3761,7 +3807,9 @@ function managedIpsForResult(info){
   const values = Array.isArray(info.values) ? info.values : [];
   const decoded = Array.isArray(info.decoded_ips) ? info.decoded_ips : [];
   const type = String(info.type || 'A').toUpperCase();
-  if(type === 'DHT' || type === 'TXT' || type === 'RPC') return decoded;
+  if(['DHT', 'TXT', 'RPC', 'ENS', 'SNS'].includes(type)) return decoded;
+  // Mixed aggregates do not retain which raw values came from text records.
+  if(info.record_types?.includes('ENS') || info.record_types?.includes('SNS')) return decoded;
   return type === 'A' ? values : values.concat(decoded);
 }
 
@@ -4009,6 +4057,13 @@ function lazyViewDetails(title, build, id){
   return disclosure;
 }
 function statusObservation(info, meta){
+  const watch = info.ens_watch, attempt = meta.ens_watch_attempt;
+  if(watch || attempt){
+    const role = watch?.role === 'distribution' ? 'Payload distribution candidate' :
+      watch?.role === 'c2' ? 'C2 candidate' : 'ENS watch';
+    if(attempt?.status === 'error') return `${role} · ${attempt.reason || 'lookup failed'} · ${info.ts ? 'previous data retained' : 'no valid record'}`;
+    return `${role} · recorded only, not verified traffic`;
+  }
   const dht = meta.dht_observation, rpc = meta.rpc_observation;
   if(dht) return `DHT: ${dht.status || 'unknown'} · ${info.ts ? 'last-confirmed retained' : 'no confirmed record'} · bounded coverage`;
   if(rpc) return `RPC: ${rpc.status || 'unknown'}${rpc.reason ? ' · '+rpc.reason : ''} · ${info.ts ? 'last-authenticated retained' : 'no authenticated record'}`;
@@ -4048,6 +4103,10 @@ function openTargetDetail(domain, opener, focus = true){
     body.appendChild(viewNode('h5', 'Observed values'));
     const raw = viewNode('div'); renderPreparedValues(raw, info.values); body.appendChild(raw);
     body.appendChild(viewNode('p', 'Decoder: '+(info.method_summary || 'not reported')));
+    if(info.ens_watch && Array.isArray(info.ens_watch.candidate_tcp_ports)){
+      body.appendChild(viewNode('p', `Report only: TCP ${info.ens_watch.candidate_tcp_ports.join(', ')}. ENS supplies an address, not a port. No connection or transfer verified.`));
+    }
+    if(selection.meta.ens_watch_attempt) body.appendChild(viewNode('p', 'Last ENS attempt: '+formatUnixTsLocal(selection.meta.ens_watch_attempt.observed_at)));
     body.appendChild(viewNode('pre', 'Servers: '+(info.servers || []).join('\n')));
     if(selection.meta.dht_observation || info.type === 'DHT'){
       const evidence = viewNode('div'); renderDhtEvidence(evidence, info, selection.meta.dht_observation, domain); body.appendChild(evidence);
