@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
@@ -11,6 +12,12 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_IP_REMOVAL_GRACE_SECONDS = 24 * 60 * 60
 IP_REMOVAL_GRACE_STATE_FILENAME = "ip_removal_grace_state"
+_ENS_LABEL = re.compile(r"[^\s,\[\]]+ \[ENS:[^\s\[\]][^\[\]\r\n]*\]")
+
+
+def removal_source_type(labels: List[str]) -> str:
+    """Grace stores domain_storage_name labels; keep the legacy type for mixed or unknown sources."""
+    return "ENS" if labels and all(_ENS_LABEL.fullmatch(label) for label in labels) else "A"
 
 
 def _labels(value: Any) -> List[str]:
@@ -145,7 +152,7 @@ class IpRemovalGraceTracker:
             if (now - missing_since) < self.grace_seconds:
                 continue
             labels = _labels(item.get("labels"))
-            expired.append((ip, ",".join(labels) if labels else "unknown", "A"))
+            expired.append((ip, ",".join(labels) if labels else "unknown", removal_source_type(labels)))
             self._pending.pop(ip, None)
             changed = True
 

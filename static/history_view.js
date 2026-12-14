@@ -33,6 +33,14 @@
     function historyEventText(h){
       const t = formatUnixTsLocal(h.ts);
       if(h.new && h.old){
+        if(h.type === 'ENS' && (h.new.ens_watch || h.old.ens_watch)){
+          const role = side => side.ens_watch?.role === 'distribution' ? 'Payload distribution candidate' :
+            side.ens_watch?.role === 'c2' ? 'C2 candidate' : 'Other decoder';
+          const label = role(h.old) === role(h.new) ? role(h.new) : `${role(h.old)} → ${role(h.new)}`;
+          const ips = side => (side.decoded_ips || []).join(', ') || '(none)';
+          return `${t} [${h.server}] (ENS) ${label}: ${ips(h.old)} → ${ips(h.new)}\n` +
+            `  Raw text: ${(h.old.values || []).join(', ')} → ${(h.new.values || []).join(', ')}`;
+        }
         if(String(h.type).toUpperCase() === 'RPC'){
           const lines = [`${t} [${h.server}] (${h.type}) C2 ${(h.old.decoded_endpoints||[]).join(',') || '(none)'} -> ${(h.new.decoded_endpoints||[]).join(',') || '(none)'}`];
           for(const side of ['old','new']){

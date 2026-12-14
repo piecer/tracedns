@@ -8,11 +8,13 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from alerts import alert_new_ips, alert_removed_ips
 from config_manager import domain_storage_name
+from ens_decoder import WATCH_METHOD
 from history_manager import persist_history_entry, trim_history_events
 from models import DomainSpec, coerce_domains, Snapshot
 
 from .collect import collect_snapshot
 from .diagnostics import diagnostic_reason, provider_label
+from .ens_watch import watch_provider_id
 from .ip_history import record_sightings
 from .lifecycle import update_nxdomain_lifecycle
 from .removal_grace import IpRemovalGraceTracker
@@ -84,7 +86,7 @@ def _snapshot_dict(snap: Snapshot) -> Dict[str, Any]:
 _HISTORY_DECODER_KEYS = (
     'txt_decode', 'a_decode', 'a_xor_key',
     'ens_text_key', 'ens_decode', 'ens_xor_byte',
-    'ens_node', 'ens_resolver', 'ens_options',
+    'ens_node', 'ens_resolver', 'ens_options', 'ens_watch',
     'sns_decode', 'sns_options',
     'dht_public_key', 'dht_options', 'dht_record',
     'rpc_profile', 'rpc_record',
@@ -159,6 +161,10 @@ def _domain_storage_name(domain: DomainSpec) -> str:
     })
 
 
+def _is_ens_watch(domain):
+    return str(domain.type).upper() == 'ENS' and str(domain.ens_decode or '').strip() == WATCH_METHOD
+
+
 def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
                      cycle_quality=None, positive_observations=None, lookup_runtime=None,
                      target_deadline=None, owned_dht_token=None, dht_finish_out=None,
@@ -179,7 +185,7 @@ def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
             args['target_complete'] = False
             if error is None:
                 args['eligible'] = lambda ticket=ticket: not lookup_runtime.cancelled(ticket)
-            elif str(kwargs['domain'].type).upper() == 'RPC':
+            elif str(kwargs['domain'].type).upper() == 'RPC' or _is_ens_watch(kwargs['domain']):
                 # A started failure may outlive its provider budget, not the
                 # target/owner authority. Never extend success-ticket authority.
                 args['eligible'] = lambda ticket=ticket: (
@@ -386,6 +392,9 @@ def _collect_domain_cycle(
     """
     query_name = domain.name
     rtype = str(domain.type or 'A').upper()
+    watch = _is_ens_watch(domain)
+    if watch:
+        retain_last_good = True  # A failed candidate decode is not a withdrawal.
     name = _domain_storage_name(domain)
     if not query_name or not name:
         return []
@@ -436,12 +445,34 @@ def _collect_domain_cycle(
     domain_success_count = 0
     domain_nxdomain_count = 0
     domain_error_count = 0
+    attempt_dirty = False
 
     results = (collected_results if collected_results is not None else
                _parallel_results(servers, collect_owned, max_workers))
     try:
         for submitted_server, collected, exc in results:
             domain_query_total += 1
+            if rtype == 'ENS':
+                # Store attempt quality separately from the last valid candidate.
+                with _STATE_LOCK:
+                    if not state_repository.valid(target_lease):
+                        return []
+                    meta = history[name].setdefault('meta', {})
+                    if watch:
+                        ok = (exc is None and collected is not None and collected.snapshot is not None
+                              and collected.query.status == 'ok')
+                        error = exc if exc is not None or collected is None else collected.query.error
+                        meta['ens_watch_source'] = watch_provider_id(submitted_server)
+                        meta['ens_watch_attempt'] = {
+                            'status': 'ok' if ok else 'error', 'observed_at': int(time.time()),
+                            'reason': None if ok else diagnostic_reason(error),
+                        }
+                        attempt_dirty = True
+                        bump_state_version()
+                    elif meta.pop('ens_watch_attempt', None) is not None:
+                        meta.pop('ens_watch_source', None)
+                        attempt_dirty = True
+                        bump_state_version()
             if exc is not None:
                 domain_error_count += 1
                 if cycle_quality is not None:
@@ -592,7 +623,7 @@ def _collect_domain_cycle(
                 hist_to_persist = None
                 ev = {
                     'ts': ts,
-                    'server': srv,
+                    'server': watch_provider_id(srv) if watch else srv,
                     'type': rtype,
                     'old': _history_snapshot(prev_obj if isinstance(prev_obj, dict) else prev),
                     'new': _history_snapshot(snap),
@@ -649,9 +680,11 @@ def _collect_domain_cycle(
                 # Even default lifecycle fields admit a new domain_meta projection.
                 if lifecycle_changed or (not had_meta and bool(history[name].get('meta'))):
                     bump_state_version()
-                if lifecycle_changed:
+                # Compatibility cycles have no separate admitted-state writer.
+                # A repeated failure may change only the attempt, not lifecycle.
+                if lifecycle_changed or attempt_dirty:
                     hist_to_persist = clone_history_entry(history.get(name))
-            if lifecycle_changed:
+            if hist_to_persist is not None:
                 try:
                     persist_owned(hist_to_persist)
                 except Exception:

@@ -40,6 +40,23 @@ class TestIpRemovalGrace(unittest.TestCase):
         )
         self.assertEqual(tracker.pending_ips(), set())
 
+    def test_only_unambiguous_ens_labels_change_removal_type(self):
+        tracker = IpRemovalGraceTracker(grace_seconds=0)
+        first = 'example.eth [ENS:Host]'
+        second = 'example.eth [ENS:ipv6 node:fixture resolver:fixture]'
+        expired = tracker.reconcile({
+            '192.0.2.1': [second, first],
+            '192.0.2.2': [first, 'other.test'],
+            '192.0.2.3': [first + ' [RPC:fixture]'],
+            '192.0.2.4': [],
+        }, {})
+        self.assertEqual(expired, [
+            ('192.0.2.1', first + ',' + second, 'ENS'),
+            ('192.0.2.2', first + ',other.test', 'A'),
+            ('192.0.2.3', first + ' [RPC:fixture]', 'A'),
+            ('192.0.2.4', 'unknown', 'A'),
+        ])
+
     def test_reappearance_cancels_removal_and_suppresses_addition(self):
         clock = [2_000]
         tracker = IpRemovalGraceTracker(grace_seconds=86_400, now_fn=lambda: clock[0])

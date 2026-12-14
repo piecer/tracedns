@@ -23,6 +23,7 @@ from sns_query import DEFAULT_SOLAR_PROXY_HOSTS
 from history_manager import ensure_history_dir, load_history_files
 from http_server import ThreadingHTTPServer, make_handler
 from monitor.diagnostics import diagnostic_reason
+from monitor.ens_watch import valid_watch_evidence
 from monitor.engine import (
     clear_query_failure as _clear_query_failure_impl,
     drop_snapshot_for_failed_target as _drop_snapshot_for_failed_target_impl,
@@ -121,7 +122,7 @@ def restore_current_results(history):
             continue
         snapshots = {}
         for server, snapshot in current.items():
-            if not isinstance(snapshot, dict):
+            if not isinstance(snapshot, dict) or not valid_watch_evidence(domain, snapshot):
                 continue
             restored = clone_snapshot(snapshot)
             if str(snapshot.get('type')).upper() == 'DHT':

@@ -10,6 +10,8 @@ import stat
 import tempfile
 from copy import deepcopy
 
+from ens_decoder import WATCH_METHOD, watch_target_from_config
+
 
 def _parse_json_object(value):
     """Best-effort parse for JSON-object style settings fields."""
@@ -266,7 +268,17 @@ def normalize_domains(value):
             ens_xor_byte = it.get('ens_xor_byte')
             ens_node = it.get('ens_node')
             ens_resolver = it.get('ens_resolver')
-            ens_options = _parse_json_object(it.get('ens_options'))
+            if typ == 'ENS' and str(ens_decode).strip() == WATCH_METHOD:
+                try:
+                    watch_target_from_config(it)
+                    ens_options = {}
+                except ValueError:
+                    # DomainSpec retains only dict options. Keep a rejection
+                    # marker through normalization, without breaking other
+                    # targets or preventing repair of a malformed saved watch.
+                    ens_options = {'_invalid_watch': True}
+            else:
+                ens_options = _parse_json_object(it.get('ens_options'))
             sns_decode = it.get('sns_decode')
             sns_options = _parse_json_object(it.get('sns_options'))
             if ens_options is None and ens_xor_byte is not None and str(ens_xor_byte).strip() != '':
@@ -296,7 +308,7 @@ def normalize_domains(value):
             continue
         if not name:
             continue
-        d = {'name': name, 'type': typ}
+        d: dict[str, object] = {'name': name, 'type': typ}
         if typ == 'RPC':
             from rpc_query import PROFILE
             d['rpc_profile'] = it.get('rpc_profile', PROFILE)
@@ -327,6 +339,9 @@ def normalize_domains(value):
                 d['ens_options'] = {'xor_byte': str(ens_xor_byte).strip()}
             if typ == 'SNS' and sns_decode is not None and str(sns_decode).strip() != '':
                 d['sns_decode'] = str(sns_decode).strip()
+            elif typ == 'SNS' and str(ens_decode).strip() == WATCH_METHOD:
+                # Preserve the forbidden fallback alias for pre-fetch rejection.
+                d['sns_decode'] = WATCH_METHOD
             if typ == 'SNS' and isinstance(sns_options, dict) and sns_options:
                 d['sns_options'] = sns_options
         ident = domain_identity(d)

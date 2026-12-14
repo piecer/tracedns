@@ -26,6 +26,22 @@ def test_rpc_alone_refuses_before_fetch(monkeypatch, capsys):
     assert 'ens_name or --ens-node' in capsys.readouterr().err
 
 
+@pytest.mark.parametrize('flags,options,expected', [
+    (['--xor-byte', '0x00', '--ens-options', '{}'], {'xor_byte': '0x00'}, '18.52.86.120'),
+    (['--xor-byte', '0x00', '--ens-options', '{"xor_byte":"0xA5"}'], {'xor_byte': '0xA5'}, '183.145.243.221'),
+    (['--ens-options', '{}'], {}, '183.145.243.221'),
+    ([], {'xor_byte': '0xA5'}, '183.145.243.221'),
+])
+def test_legacy_xor_byte_fills_only_missing_options(monkeypatch, capsys, flags, options, expected):
+    monkeypatch.setattr(sys, 'argv', ['ens_ipv6_decoder.py', 'fixture.example', '--rpc', 'http://127.0.0.1:1', *flags])
+    monkeypatch.setattr(cli, 'fetch_ens_text_record', lambda *a, **kw: '2001:db8:1234:5678::1')
+    assert cli.main() == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1] == expected
+    printed = [json.loads(line.split(': ', 1)[1]) for line in lines if 'Decode options:' in line]
+    assert printed == ([options] if options else [])
+
+
 @pytest.fixture
 def rpc_server():
     calls = []

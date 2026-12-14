@@ -11,6 +11,7 @@ import tempfile
 from urllib.parse import quote, unquote
 
 from monitor.diagnostics import diagnostic_reason
+from monitor.ens_watch import valid_watch_attempt, valid_watch_evidence
 
 logger = logging.getLogger(__name__)
 MAX_HISTORY_EVENTS = 1000
@@ -98,17 +99,19 @@ def _check_timestamp(ts):
         raise ValueError('invalid timestamp')
 
 
-def _check_snapshot(snapshot):
+def _check_snapshot(snapshot, target, *, event_type=None):
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get('type', ''), str):
         raise ValueError('invalid history snapshot')
     _check_timestamp(snapshot.get('ts', 0))
+    if not valid_watch_evidence(target, snapshot, event_type=event_type):
+        raise ValueError('inconsistent ENS watch evidence')
     for key in ('values', 'decoded_ips', 'decoded_endpoints'):
         values = snapshot.get(key, [])
         if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
             raise ValueError('invalid record list')
 
 
-def _decode_history(data):
+def _decode_history(data, target):
     _check_json_values(data)
     if isinstance(data, dict):
         if data.keys() - {'current', 'meta', 'events'}:
@@ -117,6 +120,8 @@ def _decode_history(data):
         meta = data.get('meta', {})
         if not isinstance(meta, dict) or not isinstance(current, dict):
             raise ValueError('invalid history state')
+        if ('ens_watch_attempt' in meta or 'ens_watch_source' in meta) and not valid_watch_attempt(meta):
+            raise ValueError('invalid ENS watch attempt')
         for field in ('first_seen', 'last_changed'):
             if field in meta:
                 _check_timestamp(meta[field])
@@ -124,17 +129,17 @@ def _decode_history(data):
         if type(count) is not int or count < 0:
             raise ValueError('invalid discard count')
         for snapshot in current.values():
-            _check_snapshot(snapshot)
+            _check_snapshot(snapshot, target)
         events = data.get('events')
     else:
         events = data  # legacy list
     if not isinstance(events, list):
         raise ValueError('invalid history format')
     for event in events:
-        _check_snapshot(event)
+        _check_snapshot(event, target)
         for key in ('old', 'new'):
             if key in event:
-                _check_snapshot(event[key])
+                _check_snapshot(event[key], target, event_type=event.get('type'))
     return history_document(data)
 
 
@@ -187,7 +192,7 @@ def load_history_files(history_dir):
                 if not os.path.samestat(expected, os.fstat(stream.fileno())):
                     raise OSError('History file changed during startup')
                 entry = _decode_history(json.load(stream, object_pairs_hook=_unique_object,
-                                                  parse_constant=_reject_constant))
+                                                  parse_constant=_reject_constant), target)
         except (ValueError, RecursionError):
             _quarantine(history_dir, filename)
             continue

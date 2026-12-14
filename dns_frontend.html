@@ -272,6 +272,12 @@
 <div id="domainverify" class="section">
   <h3>🧪 Domain Verify &amp; Add</h3>
   <p style="color:#5b6a77;margin-bottom:10px;">Validate DNS behavior first, review type/IP/VT results, then add to monitoring config.</p>
+  <div id="ensWatchPresets" role="group" aria-label="ENS watch presets" hidden>
+    <strong>ENS watch · be4f66c1</strong>
+    <button type="button" data-ens-name="infectedchink.eth">Payload distribution · infectedchink.eth</button>
+    <button type="button" data-ens-name="chinkon.eth">C2 · chinkon.eth</button>
+    <p class="field-help">Fill the form only. Validate reads your Ethereum mainnet RPC; it does not contact the candidate. The report describes possible roles, not confirmed traffic.</p>
+  </div>
   <div class="domain-verify-grid">
     <label>Domain / DHT or RPC display label
       <input id="verifyDomainName" type="text" placeholder="example.com" />

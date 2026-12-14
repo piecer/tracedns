@@ -70,6 +70,7 @@ security-regression:
 	$(PYTHON) -m pytest -v -ra \
 		tests/test_ens_decoder.py tests/test_ens_static_mapping.py \
 		tests/test_ens_sha256_hmac_xor.py tests/test_ens_authenticated_integration.py \
+		tests/test_ens_distribution_watch.py tests/test_ens_watch_rpc.py \
 		tests/test_dht_protocol_regressions.py tests/test_dht_monitor.py \
 		tests/test_dht_state_regressions.py tests/test_ip_removal_grace.py \
 		tests/test_reappearance_suppression.py tests/test_regex_safety.py \

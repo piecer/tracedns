@@ -539,6 +539,9 @@ tbody tr:hover{background:#f0f8fb;}
   align-items:end;
 }
 .domain-verify-grid label[hidden]{display:none;}
+#ensWatchPresets:not([hidden]){display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0;}
+#ensWatchPresets button{max-width:100%;white-space:normal;overflow-wrap:anywhere;}
+#ensWatchPresets .field-help{flex-basis:100%;margin:0;}
 .domain-verify-grid .dht-public-key,.domain-verify-grid .dht-options{min-width:0;max-width:100%;box-sizing:border-box;resize:vertical;}
 #domainVerifySummary{
   font-family:var(--font-mono);

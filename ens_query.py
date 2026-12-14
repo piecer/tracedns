@@ -4,13 +4,14 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from time import monotonic
 from typing import Dict, List
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
 
-from ens_decoder import decode_ens_hidden_ips
-from lookup_context import checkpoint, owned_lookup, transport_timeout
+from ens_decoder import decode_ens_hidden_ips, ens_watch_target
+from lookup_context import checkpoint, lookup_scope, owned_lookup, transport_timeout
 
 try:
     from web3 import Web3
@@ -23,6 +24,9 @@ except Exception:  # optional dependency
 
 
 ENS_REGISTRY_ADDRESS = "0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e"
+# ENS deployment, not the malformed literal in the incident report.
+# https://docs.ens.domains/resolvers/universal/
+UNIVERSAL_RESOLVER = '0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe'
 
 ENS_REGISTRY_ABI = [
     {
@@ -242,17 +246,26 @@ def fetch_ens_text_record(
     timeout_sec: int = 8,
     ens_node: str | None = None,
     resolver_address: str | None = None,
+    *, watch_profile: bool = False,
 ) -> str:
-    with (_DeadlineSession() if owned_lookup() else nullcontext(None)) as session:
+    # Precheck has no monitor ticket. Give both on-chain paths one shared
+    # deadline there; never replace a worker's own cancellation/deadline.
+    scope = nullcontext()
+    if watch_profile:
+        ens_watch_target(ens_name, key, node=ens_node, resolver=resolver_address)
+        if not owned_lookup():
+            deadline = monotonic() + timeout_sec
+            scope = lookup_scope(lambda: False, lambda: deadline - monotonic())
+    with scope, (_DeadlineSession() if owned_lookup() else nullcontext(None)) as session:
         checkpoint()
         result = _fetch_ens_text_record(rpc_url, ens_name, key, timeout_sec,
-                                       ens_node, resolver_address, session=session)
+                                       ens_node, resolver_address, session=session, watch_profile=watch_profile)
         checkpoint()
         return result
 
 
 def _fetch_ens_text_record(
-    rpc_url, ens_name, key, timeout_sec, ens_node, resolver_address, *, session,
+    rpc_url, ens_name, key, timeout_sec, ens_node, resolver_address, *, session, watch_profile=False,
 ):
     rpc = str(rpc_url or '').strip()
     name = str(ens_name or '').strip()
@@ -300,13 +313,67 @@ def _fetch_ens_text_record(
     if not connected:
         raise EnsQueryError('rpc_not_connected', 'failed to connect to Ethereum RPC', rpc_url=rpc, ens_name=name, key=text_key, ens_node=node_hint, resolver_address=resolver_hint)
 
+    block = None
+    if watch_profile:
+        try:
+            chain = w3.eth.chain_id
+        except Exception as exc:
+            raise EnsQueryError('rpc_connect_check_failed', 'Cannot verify Ethereum mainnet') from exc
+        checkpoint()
+        if type(chain) is not int or chain != 1:
+            raise EnsQueryError('ens_wrong_chain', 'Ethereum mainnet is required')
+        # A resolver may rotate between requests. Read one height per attempt,
+        # including the fallback, rather than resolving each call at latest.
+        try:
+            block = w3.eth.block_number
+        except Exception as exc:
+            checkpoint()
+            raise EnsQueryError('rpc_connect_check_failed', 'Cannot read mainnet height') from exc
+        checkpoint()
+        if type(block) is not int or block < 0:
+            raise EnsQueryError('rpc_connect_check_failed', 'Invalid mainnet height')
+    try:
+        return _direct_text(w3, rpc, name, node, text_key, node_hint, resolver_hint, resolver_text, block)
+    except EnsQueryError as error:
+        if not watch_profile or error.code not in {
+                'resolver_missing', 'record_empty', 'resolver_lookup_reverted', 'resolver_text_reverted'}:
+            raise
+    return _universal_watch_text(w3, name, node, text_key, block)
+
+
+def _universal_watch_text(w3, name, node, text_key, block):
+    """One ENSIP-23 fallback through the same provider. No off-chain gateways."""
+    checkpoint()
+    # This profile admits only two canonical ASCII names (no DNS compression).
+    wire = b''.join(bytes([len(label)]) + label.encode('ascii') for label in name.lower().split('.')) + b'\0'
+    try:
+        text = w3.eth.contract(abi=RESOLVER_ABI).encode_abi('text', args=[node, text_key])
+        calldata = w3.keccak(text='resolve(bytes,bytes)')[:4] + w3.codec.encode(
+            ['bytes', 'bytes'], [wire, bytes.fromhex(text[2:])])
+        raw = w3.eth.call({'to': UNIVERSAL_RESOLVER, 'data': calldata},
+                          block_identifier=block, ccip_read_enabled=False)
+        checkpoint()
+        result, resolver = w3.codec.decode(['bytes', 'address'], raw)
+        if not int(resolver, 16):
+            raise ValueError('missing resolver')
+        value, = w3.codec.decode(['string'], result)
+    except Exception as exc:
+        checkpoint()
+        raise EnsQueryError('resolver_text_failed', 'On-chain Universal Resolver failed') from exc
+    if not value:
+        raise EnsQueryError('record_empty', 'On-chain text record is empty')
+    return value
+
+
+def _direct_text(w3, rpc, name, node, text_key, node_hint, resolver_hint, resolver_text, block):
+    call_options = {'block_identifier': block} if block is not None else {}
     if not resolver_text:
         try:
-            registry = w3.eth.contract(address=Web3.to_checksum_address(ENS_REGISTRY_ADDRESS), abi=ENS_REGISTRY_ABI)
+            registry = w3.eth.contract(address=w3.to_checksum_address(ENS_REGISTRY_ADDRESS), abi=ENS_REGISTRY_ABI)
         except Exception as e:
             raise EnsQueryError('registry_init_failed', 'failed to initialize ENS registry contract', rpc_url=rpc, ens_name=name, key=text_key, ens_node=node_hint, resolver_address=resolver_hint, cause=e) from e
         try:
-            resolver_addr = registry.functions.resolver(node).call()
+            resolver_addr = registry.functions.resolver(node).call(**call_options)
             checkpoint()
         except Exception as e:
             code = 'resolver_lookup_reverted' if isinstance(e, ContractLogicError) else 'resolver_lookup_failed'
@@ -326,17 +393,17 @@ def _fetch_ens_text_record(
         raise EnsQueryError('resolver_invalid', f'invalid resolver address: {resolver_text}', rpc_url=rpc, ens_name=name, key=text_key, ens_node=node_hint, resolver_address=resolver_hint, cause=e) from e
 
     try:
-        resolver = w3.eth.contract(address=Web3.to_checksum_address(resolver_text), abi=RESOLVER_ABI)
+        resolver = w3.eth.contract(address=w3.to_checksum_address(resolver_text), abi=RESOLVER_ABI)
     except Exception as e:
         raise EnsQueryError('resolver_contract_init_failed', 'failed to initialize resolver contract', rpc_url=rpc, ens_name=name, key=text_key, ens_node=node_hint, resolver_address=resolver_text, cause=e) from e
     try:
-        value = resolver.functions.text(node, text_key).call()
+        value = resolver.functions.text(node, text_key).call(**call_options)
         checkpoint()
     except Exception as e:
         code = 'resolver_text_reverted' if isinstance(e, ContractLogicError) else 'resolver_text_failed'
         raise EnsQueryError(code, 'failed to fetch ENS text record', rpc_url=rpc, ens_name=name, key=text_key, ens_node=node_hint, resolver_address=resolver_text, cause=e) from e
 
-    out = str(value or '').strip()
+    out = str(value or '') if block is not None else str(value or '').strip()
     if not out:
         target = node_hint or name
         raise EnsQueryError('record_empty', f"text record '{text_key}' is empty for {target}", rpc_url=rpc, ens_name=name, key=text_key, ens_node=node_hint, resolver_address=resolver_text)

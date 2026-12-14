@@ -1,7 +1,10 @@
 """Canonical target identity and managed-only source projections."""
+import json
+
 import pytest
 
 from config_manager import domain_identity, domain_storage_name
+from monitor import engine
 from test_delivery_review_components import MISP, TEAMS, Transport, rows
 from test_stage3_core_runtime import app_factory
 
@@ -41,4 +44,45 @@ def test_all_source_types_use_canonical_identity_and_configured_provider_only(tm
         assert app.delivery.store.health_snapshot()['acked_total'] == 2
         assert any('/attributes/add/' in call['url'] for call in transport.calls)
     finally:
+        app.delivery.stop()
+
+
+@pytest.mark.parametrize('fail_again', [False, True])
+def test_retained_ens_resend_fences_provider_failures(tmp_path, fail_again):
+    definition = {'name': 'example.eth', 'type': 'ENS', 'ens_text_key': 'your_public_ip'}
+    storage, provider = domain_storage_name(definition), 'fixture-ens'
+    config = {'domains': [definition], 'servers': [], 'ens_rpc_url': provider,
+              'alerts': TEAMS, 'config_revision': 0}
+    current = {storage: {provider: {'type': 'ENS', 'decoded_ips': ['192.0.2.1'], 'ts': 123}}}
+    app = app_factory(tmp_path, config=config, current=current, transport=Transport())
+    store = app.delivery.store
+    try:
+        lease = app.repo.capture()[storage]
+        app.repo.lookup_target_progress(lease, complete=True, accepted=True, successful=True)
+        engine.run_domain_cycle(domain=lease.target.definition, servers=[provider], state_repository=app.repo,
+            target_lease=lease, current_results=app.current, history=app.history, history_dir=app.repo.history_dir,
+            query_fail_counts={}, collected_results=[(provider, None, TimeoutError())], summarize=False)
+        key = (storage, provider, 'ENS')
+        assert lease.target.failures == {key: 1}
+        preview = app.delivery.preview_resend(domain_identity(definition), ['teams'], 0, actor_id='actor')
+        assert preview['status'] == 'ready', preview
+        assert preview['retained'] and preview['ips'] == ['192.0.2.1'] and preview['observed_at'] == 123
+
+        def change_count(point):
+            if point == 'before_commit':
+                engine.mark_query_failure(lease.target.failures, key)
+        if fail_again:
+            store._fault = change_count
+        result = app.delivery.resend_target(preview['request_id'], actor_id='actor')
+        if fail_again:
+            assert lease.target.failures == {key: 2}
+            assert (result['status'], result['reason']) == ('not_queued', 'snapshot_changed')
+            assert not rows(store, 'manual_resend') and not rows(store, 'receipt')
+        else:
+            assert result['status'] == 'queued'
+            receipt, = rows(store, 'receipt')
+            assert json.loads(receipt['payload'])['entries'] == [['192.0.2.1', storage, 'ENS']]
+            assert provider not in rows(store, 'manual_resend')[0]['source']
+    finally:
+        store._fault = lambda point: None
         app.delivery.stop()

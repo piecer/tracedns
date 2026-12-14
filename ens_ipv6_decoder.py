@@ -5,13 +5,14 @@ import argparse
 import json
 import sys
 
-from ens_decoder import decode_ens_hidden_ips, parse_ens_options
+from ens_decoder import WATCH_METHOD, decode_ens_hidden_ips, ens_watch_target, parse_ens_options
 from ens_query import EnsQueryError, fetch_ens_text_record, format_ens_error
+from monitor.diagnostics import diagnostic_reason
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Fetch ENS text record and decode embedded C2 IPv4s."
+        description="Fetch an ENS text record and decode IPv4 indicators."
     )
     parser.add_argument(
         "ens_name",
@@ -37,7 +38,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--xor-byte",
-        default="0xA5",
+        default=None,
         help="XOR byte for xor-based methods (default: 0xA5)",
     )
     parser.add_argument(
@@ -61,21 +62,40 @@ def main() -> int:
         parser.error("an explicit ens_name or --ens-node is required")
 
     try:
-        if args.ens_options:
+        watch = args.decode_method.strip() == WATCH_METHOD
+        if watch:
+            if args.xor_byte is not None or args.ens_options:
+                raise ValueError('This watch does not accept decoder overrides')
+            target = ens_watch_target(args.ens_name, args.key, node=args.ens_node, resolver=args.ens_resolver)
+            print(f"[+] Report role   : {target['role']} candidate (unverified)")
+            ens_options = {}
+        elif args.ens_options:
             try:
-                ens_options = parse_ens_options(args.ens_options, strict=True)
+                ens_options = parse_ens_options(args.ens_options, legacy_xor_byte=args.xor_byte, strict=True)
             except Exception as exc:
                 raise ValueError(f"invalid --ens-options: {exc}") from exc
         else:
-            ens_options = parse_ens_options(None, legacy_xor_byte=args.xor_byte, strict=False)
+            ens_options = parse_ens_options(None, legacy_xor_byte='0xA5' if args.xor_byte is None else args.xor_byte)
 
-        raw_value = fetch_ens_text_record(
-            args.rpc,
-            args.ens_name,
-            args.key,
-            ens_node=args.ens_node or None,
-            resolver_address=args.ens_resolver or None,
-        )
+        try:
+            raw_value = fetch_ens_text_record(
+                args.rpc,
+                args.ens_name,
+                args.key,
+                ens_node=args.ens_node or None,
+                resolver_address=args.ens_resolver or None,
+                **({'watch_profile': True} if watch else {}),
+            )
+        except Exception as exc:
+            if not watch:
+                raise
+            print(f"[!] ENS query error: {diagnostic_reason(exc)}", file=sys.stderr)
+            return 1
+        ips = [] if args.raw_only else decode_ens_hidden_ips(
+            raw_value, method=args.decode_method, ens_options=ens_options,
+            **({'domain': args.ens_name, 'text_key': args.key} if watch else {}))
+        if watch and not args.raw_only and not ips:
+            raise ValueError('No valid public IPv4 candidate in this record')
         print(f"[+] ENS name      : {args.ens_name}")
         if args.ens_node:
             print(f"[+] ENS node      : {args.ens_node}")
@@ -90,7 +110,7 @@ def main() -> int:
             return 0
 
         print("[+] Decoded IPv4s :")
-        for ip in decode_ens_hidden_ips(raw_value, method=args.decode_method, ens_options=ens_options):
+        for ip in ips:
             print(ip)
 
         return 0

@@ -10,6 +10,7 @@ import threading
 from config_manager import domain_storage_name, normalize_domains
 from history_manager import history_file_path
 from models import DomainSpec, coerce_domains
+from .ens_watch import scope_watch_sources
 from .runtime_state import bump_state_version, state_lock
 
 
@@ -162,7 +163,14 @@ class MonitorStateRepository:
                 self.current.pop(name, None)
                 self.history.pop(name, None)
                 self._pending_cleanup.add(name)
-            if retired or changed_providers:
+            scoped = False
+            provider = str(providers.get('ens_rpc_url') or '').strip()
+            for name, definition in definitions.items():
+                if definition.type == 'ENS' and (name in self.current or name in self.history):
+                    if scope_watch_sources(name, definition, provider, self.current.get(name, {}),
+                                           self.history.get(name, {})):
+                        scoped = True
+            if retired or changed_providers or scoped:
                 bump_state_version()
             return self.retry_cleanup()
 

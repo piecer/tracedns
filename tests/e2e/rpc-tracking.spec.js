@@ -3,6 +3,8 @@ const {spawn} = require('node:child_process');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
+const {loginView} = require('./view-helpers');
 
 async function start(root) {
   const env = {...process.env}; delete env.PYTHONPATH;
@@ -46,6 +48,125 @@ async function stop(server) {
   await server.exited;
   expect(result, server.errors()).toEqual({code:0, signal:null});
 }
+
+test('ENS distribution watch: verify, register, rotate, keep last good and distinguish C2', async ({page}) => {
+  test.setTimeout(90000);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tracedns-ens-watch-'));
+  const source = 'infectedchink.eth', control = 'chinkon.eth';
+  const nodes = new Map([
+    ['ce33ebd377009604bead6091bddde31a22c47cfbd38304b3b4f832a736c1267b', source],
+    ['084873fb82ddc35183c987b53a64112d4c8ff6273309607cb4d4ba46c2de998c', control],
+  ]);
+  const values = new Map([[source, '0x5eadce29'], [control, '0xf83d6b6c']]);
+  const errors = [], reads = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const word = n => n.toString(16).padStart(64, '0');
+  const rpc = http.createServer(async (req, res) => {
+    try {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const {id, method, params} = JSON.parse(raw);
+      let result = {web3_clientVersion:'fixture', eth_chainId:'0x1', eth_blockNumber:'0x1234'}[method];
+      if(method === 'eth_call') {
+        const data = params[0].data, name = nodes.get(data.slice(10,74));
+        if(!name) throw Error('unexpected ENS node');
+        if(data.startsWith('0x0178b8bf')) result = '0x' + '00'.repeat(12) + '12'.repeat(20);
+        else {
+          if(!data.startsWith('0x59d1d43c') || !data.endsWith(Buffer.from('your_public_ip').toString('hex').padEnd(64, '0'))) throw Error('unexpected key');
+          reads.push(name);
+          const value = Buffer.from(values.get(name));
+          result = '0x' + word(32) + word(value.length) + value.toString('hex').padEnd(64, '0');
+        }
+      }
+      if(!result) throw Error('unexpected RPC method');
+      res.writeHead(200, {'Content-Type':'application/json'});
+      res.end(JSON.stringify({jsonrpc:'2.0', id, result}));
+    } catch (error) { errors.push(error.message); res.writeHead(400); res.end(); }
+  });
+  let server;
+  await new Promise(resolve => rpc.listen(0, '127.0.0.1', resolve));
+  try {
+    await fs.writeFile(path.join(root,'config.json'), JSON.stringify({domains:[], servers:[], interval:3600,
+      alerts:{}, ens_rpc_url:`http://127.0.0.1:${rpc.address().port}`}));
+    server = await start(root);
+    await page.route('**/*', route=>new URL(route.request().url()).origin === server.origin ? route.continue() : route.abort());
+    await loginView(page, server.origin, undefined, undefined, false);
+    await page.click('#menuDomainVerify');
+    await expect(page.locator('#verifySnsDecode option[value="be4f66c1_ipv4"]')).toHaveCount(0);
+    for(const [name, role, ip] of [[source, 'Payload distribution', '185.221.64.112'], [control, 'C2', '31.77.229.53']]) {
+      await page.getByRole('button', {name:`${role} · ${name}`, exact:true}).click();
+      await expect(page.locator('#verifyDomainName')).toHaveValue(name);
+      await expect(page.locator('#verifyEnsTextKey')).toHaveValue('your_public_ip');
+      await expect(page.locator('#verifyEnsDecode')).toHaveValue('be4f66c1_ipv4');
+      await expect(page.locator('#verifyIncludeVt')).not.toBeChecked();
+      await expect(page.locator('#addVerifiedDomainBtn')).toBeDisabled();
+      if(name === source) expect(reads).toEqual([]);
+      await page.click('#runDomainVerifyBtn');
+      await expect(page.locator('#domainVerifySummary')).toContainText(`${role} candidate`);
+      await expect(page.locator('#domainVerifySummary')).toContainText(ip);
+      await page.click('#addVerifiedDomainBtn');
+      await expect(page.locator('#domainVerifyStatus')).toContainText('Added domain');
+    }
+    await page.click('#menuSettings');
+    await page.click('#load');
+    await expect(page.locator('#domainSettingsStatus')).toHaveText('Loaded saved configuration');
+    const cards = page.locator('#domainTable tbody tr');
+    await expect(cards).toHaveCount(2);
+    for(const name of [source, control]) {
+      const card = cards.filter({hasText:name});
+      await expect(card.locator('.domain-name')).toHaveValue(name);
+      await expect(card.locator('.ens-decode')).toHaveValue('be4f66c1_ipv4');
+    }
+    const editor = cards.filter({hasText:source});
+    await editor.locator('summary').click();
+    const type = editor.locator('.domain-type'), decoder = editor.locator('.ens-decode');
+    await type.selectOption('SNS');
+    await expect(decoder.locator('option[value="be4f66c1_ipv4"][disabled][hidden]')).toHaveCount(1);
+    await expect(decoder).toHaveValue('ROL3210_decode');
+    await type.selectOption('ENS');
+    await expect(decoder).toHaveValue('be4f66c1_ipv4');
+    await decoder.selectOption('none');
+    await type.selectOption('SNS');
+    await decoder.selectOption('ROL3210_decode');
+    await type.selectOption('ENS');
+    await expect(decoder).toHaveValue('none');
+    await decoder.selectOption('be4f66c1_ipv4');
+    const force = async () => {
+      await page.click('#menuSettings');
+      await page.click('#force');
+      await expect(page.locator('#forceResolveStatus')).toContainText('Resolve request admitted');
+      await page.click('#menuStatus');
+    };
+    const row = name => page.locator(`#resultsTable tbody tr[data-domain="${name} [ENS:your_public_ip]"]`);
+    await force();
+    await expect(row(source)).toContainText('Payload distribution candidate', {timeout:15000});
+    await expect(row(source).locator('.managed-summary')).toHaveText('185.221.64.112');
+    await expect(row(control)).toContainText('C2 candidate', {timeout:15000});
+    await expect(row(control).locator('.managed-summary')).toHaveText('31.77.229.53');
+    await expect(page.locator('#metricDecoded')).toHaveText('2');
+    values.set(source, '0x5eadce28'); await force();
+    await expect(row(source)).toContainText('185.221.64.113', {timeout:15000});
+    await row(source).getByRole('button', {name:'Details'}).click();
+    await page.click('#targetEvidence > summary');
+    await expect(page.locator('#targetEvidence .wrap-cell')).toHaveText(['185.221.64.113', '0x5eadce28']);
+    await expect(page.locator('#targetEvidence')).toContainText('TCP 80');
+    await page.click('#targetHistory');
+    await page.locator('#historyBox .history-event summary').first().click();
+    await expect(page.locator('#historyBox')).toContainText('185.221.64.112 → 185.221.64.113');
+    await expect(page.locator('#historyBox')).toContainText('0x5eadce29');
+    values.set(source, 'bad'); await force();
+    await expect(row(source)).toContainText('invalid_watch_record', {timeout:15000});
+    await expect(row(source).locator('.managed-summary')).toHaveText('185.221.64.113');
+    await expect(page.locator('#metricDecoded')).toHaveText('2');
+    await expect(row(control)).not.toContainText('invalid_watch_record');
+    expect(errors).toEqual([]);
+  } finally {
+    try { if(server) await stop(server); } finally {
+      rpc.closeAllConnections(); await new Promise(resolve => rpc.close(resolve));
+      await fs.rm(root, {recursive:true,force:true});
+    }
+  }
+});
 
 test('RPC browser registration reaches actual worker, C2 results, history, failure retention and restart', async ({browser}, testInfo)=>{
   test.setTimeout(90000);

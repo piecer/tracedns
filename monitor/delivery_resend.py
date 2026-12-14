@@ -127,9 +127,11 @@ class ResendCoordinator:
                  if provider in providers and isinstance(snap, dict) and type(snap.get('ts')) is int
                  and 0 < snap['ts'] < 2**53]
         from .delivery_runtime import digest
-        source_digest = digest([lease.current, meta, lease.target.failures, runtime.signature(lease),
+        # Keep (target, provider, type) keys as JSON values, not object keys.
+        failures = sorted(lease.target.failures.items())
+        source_digest = digest([lease.current, meta, failures, runtime.signature(lease),
                                 lease.target.lookup_failed, lease.target.lookup_uncertain])
-        failed = bool(meta.get('dns_cycle_error_count') or meta.get('dns_error_only_active')
+        failed = bool(failures or meta.get('dns_cycle_error_count') or meta.get('dns_error_only_active')
                       or isinstance(meta.get('rpc_observation'), dict)
                       and meta['rpc_observation'].get('status') != 'authenticated'
                       or isinstance(meta.get('dht_observation'), dict)

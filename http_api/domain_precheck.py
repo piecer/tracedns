@@ -8,6 +8,8 @@ import ipaddress
 import json
 from typing import Callable, Mapping, Sequence
 
+from ens_decoder import WATCH_METHOD, ens_watch_target
+
 
 @dataclass(frozen=True)
 class PrecheckDependencies:
@@ -116,7 +118,7 @@ def _parse_request(handler, data, deps):
         try:
             # Validate original types before string coercion, lookup,
             # decoder analysis or enrichment; share mutation admission.
-            admitted_options = validate_domain_decoder_options(data)
+            admitted_options = validate_domain_decoder_options(dict(data, name=domain))
         except ValueError as error:
             return None, handler._send_json({'error': str(error)}, 400)
         if requested_type == 'ENS':
@@ -132,6 +134,8 @@ def _parse_request(handler, data, deps):
         return None, handler._send_json({'error': f'unknown a_decode: {a_decode}'}, 400)
     if requested_type == 'ENS' and ens_decode not in deps.ens_methods:
         return None, handler._send_json({'error': f'unknown ens_decode: {ens_decode}'}, 400)
+    if requested_type == 'ENS' and ens_decode == WATCH_METHOD and 'ens_rpc_url' in data:
+        return None, handler._send_json({'error': 'ENS watch requires the saved RPC provider'}, 400)
     if requested_type == 'SNS' and sns_decode not in deps.ens_methods:
         return None, handler._send_json({'error': f'unknown sns_decode: {sns_decode}'}, 400)
 
@@ -206,7 +210,8 @@ def _select_servers(data, request, shared_config, config_lock, deps):
             ens_rpc_url = str(shared_config.get('ens_rpc_url') or '').strip()
 
     if request.requested_type == 'ENS':
-        servers = [ens_rpc_url] if ens_rpc_url else ['(missing ens_rpc_url)']
+        label = 'ens:1' if request.ens_decode == WATCH_METHOD else ens_rpc_url
+        servers = [label] if ens_rpc_url else ['(missing ens_rpc_url)']
     elif request.requested_type == 'SNS':
         with config_lock:
             proxy_hosts = list(shared_config.get('DEFAULT_SOLAR_PROXY_HOSTS') or deps.default_sns_hosts)
@@ -236,6 +241,7 @@ def _observe_ens(request, ens_rpc_url, deps):
                 request.ens_text_key,
                 ens_node=request.ens_node or None,
                 resolver_address=request.ens_resolver or None,
+                **({'watch_profile': True} if request.ens_decode == WATCH_METHOD else {}),
             )
             vals = [str(raw_value)]
             managed_ips = deps.decode_ens_hidden_ips(
@@ -245,6 +251,8 @@ def _observe_ens(request, ens_rpc_url, deps):
                 domain=request.domain,
                 text_key=request.ens_text_key,
             )
+            if request.ens_decode == WATCH_METHOD and not managed_ips:
+                return [], 'error', [], [], method, 'invalid_watch_record: expected a four-byte public IPv4 candidate'
             decoded_endpoints = deps.decode_ens_endpoints(
                 raw_value,
                 managed_ips,
@@ -253,11 +261,10 @@ def _observe_ens(request, ens_rpc_url, deps):
                 ens_options=request.ens_options,
             )
             qstatus = 'ok'
-        except deps.ens_query_error as e:
-            qstatus = 'error'
-            query_error = deps.format_ens_error(e)
         except Exception as e:
-            qstatus = 'error'
+            if request.ens_decode == WATCH_METHOD:
+                from monitor.diagnostics import diagnostic_reason
+                return [], 'error', [], [], method, diagnostic_reason(e)
             query_error = deps.format_ens_error(e)
     else:
         query_error = 'ens_rpc_url_not_configured: ENS RPC URL is not configured'
@@ -505,7 +512,8 @@ def _notes(request, observations, selected, ens_rpc_url, vt_unavailable_reason, 
     if selected.selected_type == 'TXT' and not selected.managed_ips:
         notes.append("TXT values were found but decoder did not produce IPv4 outputs.")
     if selected.selected_type == 'ENS' and not ens_rpc_url:
-        notes.append("ENS RPC URL is not configured. Set it in Settings or pass ens_rpc_url.")
+        hint = 'Set it in Settings.' if request.ens_decode == WATCH_METHOD else 'Set it in Settings or pass ens_rpc_url.'
+        notes.append('ENS RPC URL is not configured. ' + hint)
     if selected.selected_type == 'ENS':
         notes.append(f"ENS decode method: {request.ens_decode}")
         opts_sig = deps.ens_options_signature(request.ens_options, legacy_xor_byte=request.ens_xor_byte)
@@ -777,7 +785,14 @@ def _build_response(request, observations, selected, servers, ens_rpc_url, deps)
     notes = _notes(request, observations, selected, ens_rpc_url, vt_unavailable_reason, deps)
     can_add = bool(selected.managed_ips or selected.resolved_ips or observations.detected_types)
     decoder_candidates = _analyze_decoders(request, observations, selected, vt_enabled, deps)
+    watch = None
+    if selected.selected_type == 'ENS' and request.ens_decode == WATCH_METHOD:
+        watch = ens_watch_target(request.domain, request.ens_text_key)
+        role = 'Payload distribution' if watch['role'] == 'distribution' else 'C2'
+        ports = ', '.join(map(str, watch['candidate_tcp_ports']))
+        notes.append(f'{role} candidate · TCP {ports} from the report only. No connection or transfer verified.')
     return {
+        **({'ens_watch': watch} if watch else {}),
         'status': 'ok',
         'domain': request.domain,
         'requested_type': request.requested_type,

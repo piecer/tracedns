@@ -108,6 +108,9 @@
         lines.push(dhtEvidenceText({...target, ...result}, result.dht_observation));
       }
       if(selectedType === 'RPC') lines.push(rpcEvidenceText(result, result.rpc_observation));
+      if(selectedType === 'ENS' && result.ens_watch && managedIps.length){
+        lines.unshift(`Candidate IPv4: ${managedIps[0]} · unauthenticated record`);
+      }
       if(notes.length){
         lines.push(`Notes: ${notes.join(' | ')}`);
       }
