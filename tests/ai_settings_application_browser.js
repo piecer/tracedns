@@ -26,7 +26,17 @@ async function saved(page){
   await readiness('begin');
   let primary;
   try{
-    await page.locator('#saveAISettings').click();
+    // The receipt follows the durable completion audit. Give the POST its
+    // TraceAuth request budget, then check rendering with the normal matcher.
+    await Promise.all([
+      page.waitForResponse(async r=>{
+        if(r.url()!==origin+'/ai/settings'||r.request().method()!=='POST')return false;
+        assert.equal(r.status(),200,'expected successful settings POST');
+        assert.equal(await r.finished(),null,'settings response did not finish');
+        return true;
+      },{timeout:15000}),
+      page.locator('#saveAISettings').click(),
+    ]);
     await expect(page.locator('#aiSettingsStatus')).toContainText('Saved local settings');
     await expect(page.locator('#aiApiKey')).toHaveValue('');
     await expect(panel(page)).toHaveCount(0);
@@ -65,7 +75,13 @@ async function provenance(page,result){
     if(!observing)return;
     const p=new URL(r.url()).pathname;
     if(p.startsWith('/ai/')){
-      const body=(async()=>{const wire=await r.text();assert(!wire.includes(KEY));responses.push({path:p,status:r.status(),wire,json:JSON.parse(wire)});})();
+      const body=(async()=>{
+        // TraceAuth rejects failed settings responses without consuming them.
+        // Fail the drain on status rather than reading an abandoned stream.
+        if(p==='/ai/settings')assert.equal(r.status(),200,'expected successful settings response');
+        const wire=await r.text();assert(!wire.includes(KEY));
+        responses.push({path:p,status:r.status(),wire,json:JSON.parse(wire)});
+      })();
       // Handle rejection immediately, but keep the original promise: both
       // drains below keep every read/JSON/disclosure failure fatal.
       void body.catch(()=>{});
