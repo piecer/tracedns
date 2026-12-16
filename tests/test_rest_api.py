@@ -1,9 +1,11 @@
 """Versioned API traverses the same real HTTP security boundary as the UI."""
 import json
+import re
 import time
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from test_http_auth_integration import Client, app as http_app
 
@@ -78,7 +80,15 @@ def test_discovery_is_authenticated_and_describes_only_mounted_routes(app):
     assert '/verify' not in schema['paths']  # existing endpoint is a 501 stub
     assert schema['paths']['/config']['patch']['requestBody']['required']
     assert schema['components']['securitySchemes']['session']['name'] == 'td_session'
-    from http_api.rest import resolve_route
+    assert schema['security'] == [{'session': []}]
+    csrf = schema['paths']['/auth/csrf']['get']
+    login = schema['paths']['/auth/login']['post']
+    assert csrf['security'] == [] and login['security'] == [{'prelogin': [], 'csrf': []}]
+    assert 'x-roles' not in csrf and 'x-roles' not in login  # No authenticated role yet.
+    from http_api.rest import ROUTES, resolve_route
+    assert {path: set(methods) for path, methods in schema['paths'].items()} == {
+        path: {method.lower() for method in methods} for path, methods in ROUTES.items()
+    }
     ids = []
     for path, methods in schema['paths'].items():
         concrete = path.replace('{job_id}', 'a' * 32).replace('{user_id}', 'test-user')
@@ -86,6 +96,114 @@ def test_discovery_is_authenticated_and_describes_only_mounted_routes(app):
             resolve_route('/api/v1' + concrete, method.upper())
             ids.append(operation['operationId'])
     assert len(ids) == len(set(ids))
+
+
+def test_agent_operations_describe_success_and_session_scope():
+    from http_api.openapi import openapi_document
+
+    paths = openapi_document()['paths']
+    for path, methods in paths.items():
+        for method, op in methods.items():
+            if 'requestBody' in op:
+                media = op['requestBody']['content']['application/json']
+                if 'example' in media:
+                    Draft202012Validator(media['schema']).validate(media['example'])
+            for code, response in op['responses'].items():
+                if code.startswith('2') and 'application/json' in response['content']:
+                    schema = response['content']['application/json']['schema']
+                    assert any(schema.get(key) for key in ('properties', 'anyOf', 'oneOf')), (path, method, code)
+    for family, scope in [('/ai/jobs', 'user_and_session'), ('/domain-precheck/vt-jobs', 'user_and_session'),
+                          ('/ip-relationship-jobs', 'user_or_admin')]:
+        for suffix, method in [('', 'post'), ('/{job_id}', 'get'), ('/{job_id}/cancel', 'post')]:
+            assert paths[family + suffix][method]['x-job-access'] == scope
+
+
+@pytest.mark.parametrize('revoke_all', [{'session_id': None}, {}])
+def test_agent_session_revocation_scopes(app, revoke_all):
+    from http_api.openapi import openapi_document
+
+    path = '/auth/sessions/revoke'
+    op = openapi_document()['paths'][path]['post']
+    validator = Draft202012Validator(op['requestBody']['content']['application/json']['schema'])
+    _, client, _ = app
+    other = Client(client.port)
+    assert client.login()[0] == other.login()[0] == 200
+    sessions = client.call('GET', '/api/v1/auth/sessions')[1]['sessions']
+    body = {'session_id': next(row['id'] for row in sessions if not row['current'])}
+    validator.validate(body)
+    assert client.call('POST', '/api/v1' + path, body)[0] == 200
+    assert other.call('GET', '/api/v1/auth/me')[0] == 401
+    assert client.call('GET', '/api/v1/auth/me')[0] == 200
+    assert other.login()[0] == 200
+    assert client.call('POST', '/api/v1' + path, revoke_all)[0] == 200
+    assert other.call('GET', '/api/v1/auth/me')[0] == client.call('GET', '/api/v1/auth/me')[0] == 401
+    validator.validate(revoke_all)
+
+
+def test_agent_watch_schema_uses_the_wire_name_and_rejects_overrides(app):
+    from http_api.openapi import openapi_document
+
+    paths = openapi_document()['paths']
+    _, client, _ = app
+    assert client.login()[0] == 200
+    watch = {'type': 'ENS', 'ens_decode': 'hex_xor32_ipv4', 'ens_text_key': 'Status'}
+    for path, key in [('/domain-precheck', 'domain'), ('/config', 'name')]:
+        schema = paths[path]['post']['requestBody']['content']['application/json']['schema']
+        validator = Draft202012Validator(schema)
+        for changes in ({}, {key: 'bad..eth'}, {'ens_options': {'suffix_is_port': False}}):
+            target = {**watch, key: 'example.eth', **changes}
+            body = target if key == 'domain' else {'revision': 0, 'domains': [target]}
+            if not changes:
+                validator.validate(body)
+                continue
+            assert client.call('POST', '/api/v1' + path, body)[0] == 400
+            assert not validator.is_valid(body), (path, changes)
+
+
+def test_agent_requests_match_http_admission_and_access(app, monkeypatch):
+    from http_api.openapi import openapi_document
+
+    paths = openapi_document()['paths']
+
+    def accepts(path, body):
+        schema = paths[path]['post']['requestBody']['content']['application/json']['schema']
+        return Draft202012Validator(schema).is_valid(body)
+
+    _, client, _ = app
+    assert client.login()[0] == 200
+    monkeypatch.setattr('http_api_handlers.query_dns', lambda *a, **kw: {'status': 'ok', 'values': ['192.0.2.1']})
+    cases = [
+        ('/ip-list-analysis', {'attributes': [{'value': '192.0.2.1'}], 'include_vt': False}, 400),
+        ('/ip-list-analysis', {'ips': ['192.0.2.1'], 'include_vt': False}, 200),
+        ('/domain-precheck', {'domain': 'example.test', 'type': 'A', 'vt_mode': 'prepare'}, 200),
+        ('/domain-precheck', {'domain': 'label', 'type': 'DHT'}, 400),
+        ('/domain-precheck', {'domain': 'example.eth', 'type': 'ENS', 'ens_decode': 'hex_xor32_ipv4',
+                              'ens_text_key': 'Status', 'ens_rpc_url': 'https://unused.invalid'}, 400),
+        ('/resolve', {'domains': []}, 400),
+        ('/admin/users/unused/update', {}, 400),
+    ]
+    for path, body, expected in cases:
+        code, result = client.call('POST', '/api/v1' + path, body)
+        assert code == expected, path
+        assert accepts(path.replace('/unused/', '/{user_id}/'), body) == (code == 200), path
+        if code == 200:
+            schema = paths[path]['post']['responses']['200']['content']['application/json']['schema']
+            validator = Draft202012Validator(schema)
+            validator.validate(result)
+            if path == '/domain-precheck':
+                assert result['vt_plan']['status'] == 'ready'
+                assert not validator.is_valid({**result, 'vt_plan': {'status': 'ready'}})
+            else:
+                assert not validator.is_valid({**result, 'ips_truncated': 'false'})
+
+    assert 'q' not in {param['name'] for param in paths['/ips']['get']['parameters']}
+    for path, default in [('/ips', '0'), ('/domain-analysis', '1')]:
+        op = paths[path]['get']
+        param = next(p for p in op['parameters'] if p['name'] == 'include_vt')
+        assert param['schema']['default'] == default
+        assert op['x-include-vt-access'] == {'roles': ['operator', 'admin'], 'security': [{'session': [], 'csrf': []}]}
+        assert client.call('GET', '/api/v1' + path + '?include_vt=0', csrf=False)[0] == 200
+        assert client.call('GET', '/api/v1' + path + '?include_vt=1', csrf=False)[0] == 403
 
 
 def test_versioned_security_and_fail_closed_routes(app):
@@ -189,10 +307,19 @@ def test_actual_async_worker_via_versioned_http(app, monkeypatch, delay_terminal
         assert job['status'] == 'completed', job
         assert isinstance(job['result'], dict)
         assert job['audit_status'] == 'recorded'
+        _, document = client.call('GET', '/api/v1/openapi.json')
+        operation = document['paths']['/ip-relationship-jobs/{job_id}']['get']
+        validator = Draft202012Validator(operation['responses']['200']['content']['application/json']['schema'])
+        validator.validate(job)
+        assert not validator.is_valid({**job, 'audit_status': 'success'})  # AI and relationship audits differ.
+        assert not validator.is_valid({**job, 'result': {'status': 'ok'}})
         other = account(app, 'operator')
         assert other.call('GET', '/api/v1/ip-relationship-jobs/' + accepted['job_id'])[0] == 404
         assert other.call('POST', '/api/v1/ip-relationship-jobs/' + accepted['job_id'] + '/cancel', {})[0] == 404
-        assert client.call('POST', '/api/v1/ip-relationship-jobs/' + accepted['job_id'] + '/cancel', {})[0] == 409
+        code, refusal = client.call('POST', '/api/v1/ip-relationship-jobs/' + accepted['job_id'] + '/cancel', {})
+        assert code == 409 and refusal['cancelled'] is False
+        cancel = document['paths']['/ip-relationship-jobs/{job_id}/cancel']['post']
+        Draft202012Validator(cancel['responses']['409']['content']['application/json']['schema']).validate(refusal)
     finally:
         release_audit.set()
         jobs.shutdown_ip_relationship_jobs(wait=True)
@@ -225,6 +352,11 @@ def test_misp_search_post_consumes_json_value_like_get(app, monkeypatch, prefix)
     assert upstream.call_args.kwargs['json']['value'] == '192.0.2.1'
     code, get_result = client.call('GET', prefix + '/misp/search?value=192.0.2.1')
     assert code == 200 and get_result == result
+    from http_api.openapi import openapi_document
+    for method in ('get', 'post'):
+        operation = openapi_document()['paths']['/misp/search'][method]
+        schema = operation['responses']['200']['content']['application/json']['schema']
+        Draft202012Validator(schema).validate(result)
 
 
 def test_read_responses_match_documented_schemas(app):
@@ -233,8 +365,8 @@ def test_read_responses_match_documented_schemas(app):
     _, client, _ = app
     assert client.login()[0] == 200
     for path, schema in READ_RESPONSES.items():
-        if '{job_id}' in path:
-            continue  # exercised by the real worker test
+        if '{job_id}' in path or path == '/misp/search':
+            continue  # dedicated worker and MISP HTTP tests exercise these with owned inputs
         query = '?domain=example.org' if path == '/history' else '?ip=192.0.2.1' if path == '/ip' else ''
         status, body = client.call('GET', '/api/v1' + path + query)
         if path in ('/delivery-health', '/delivery-diagnostics'):
@@ -261,6 +393,21 @@ def test_versioned_force_resolve_preserves_actor_and_acceptance_audit(app):
     assert pending['actor']['username'] == 'root'
     events = store.audit_list(action='force.resolve', target=queued['job_id'])['events']
     assert [e['outcome'] for e in events] == ['started']  # no monitor worker here; never claim completion
+
+
+@pytest.mark.parametrize('filename', ['SKILL.md', 'docs/API.md'])
+def test_agent_endpoint_tables_match_versioned_routes(filename):
+    from http_api.rest import ROUTES
+
+    text = (Path(__file__).resolve().parents[1] / filename).read_text()
+    # The second column in the endpoint tables uses METHOD[/METHOD] `/relative/path`.
+    documented = set()
+    for line in text.splitlines():
+        if not line.startswith('| ') or line.count('|') < 3:
+            continue
+        for methods, path in re.findall(r'([A-Z/]+) `(/[^`?]*)`', line.split('|')[2]):
+            documented.update((method, path) for method in methods.split('/'))
+    assert documented == {(method, path) for path, methods in ROUTES.items() for method in methods}
 
 
 def test_skill_bundle_has_portable_frontmatter_and_verified_references():

@@ -535,7 +535,7 @@ UI와 동일한 세션·CSRF 인증, 역할, 감사 기록, 모니터링 상태�
 갱신하고, 조회를 요청하고, 비동기 관계 분석을 실행하며, 설정·디코더·계정을
 관리할 수 있습니다. 인증 없는 인터페이스나 원격 셸 인터페이스를 추가하지 않습니다.
 
-- AI 사용 지침: [`SKILL.md`](SKILL.md).
+- 외부 LLM 연동: [에이전트 지침](SKILL.md) · [세션 예제와 작업별 권한](docs/API.md#agent-workflows).
 - API·인증·작업 흐름 참조: [`docs/API.md`](docs/API.md).
 - 기계 판독용 계약: [`docs/openapi.json`](docs/openapi.json). 로그인 후
   `GET /api/v1/openapi.json`으로도 제공하며, 탐색 엔드포인트는 `GET /api/v1`입니다.
@@ -552,9 +552,12 @@ python3 scripts/tracedns_api.py GET '/results?aggregate=1'
 python3 scripts/tracedns_api.py GET '/ips?include_vt=0&limit=100'
 ```
 
-클라이언트가 로그인, 쿠키, CSRF, 로그아웃을 처리합니다. 폴링이나 여러 단계의 변경에는
-API 참조에 나온 대로 `TraceDNSClient` 세션을 재사용하세요. 전체 `domains`
-목록에서 대상을 제거하면 활성 이력 JSON은 삭제되지만 IP 집계와 격리본은 남습니다. 설정을 무작정 덮어쓰지 말고
+클라이언트가 로그인, 쿠키, CSRF, 로그아웃을 처리합니다. CLI는 명령마다 세션을 종료합니다.
+VT·AI 작업은 생성부터 조회·취소까지 하나의 `TraceDNSClient` 세션을 유지하세요.
+다시 로그인하면 기존 작업을 볼 수 없습니다. 외부 API 제어에 내장 AI 활성화는 필요 없습니다.
+저장된 IP·도메인만 조회하려면 `include_vt=0`을 지정하세요. `GET /domain-analysis`는 기본값이 VT 사용입니다.
+
+전체 `domains` 목록에서 대상을 제거하면 활성 이력 JSON은 삭제되지만 IP 집계와 격리본은 남습니다. 설정을 무작정 덮어쓰지 말고
 읽기·병합·검증을 거치세요. 대기열에 들어간 작업은 완료된 작업이 아닙니다.
 
 <a id="development-and-tests"></a>

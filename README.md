@@ -440,7 +440,7 @@ Read observations/history, update monitored targets with revision checks, reques
 resolution, run asynchronous relationship analysis, and manage settings/decoders/accounts
 with the appropriate role. No unauthenticated or remote shell interface is added.
 
-- AI instructions: [`SKILL.md`](SKILL.md).
+- External LLM: [agent instructions](SKILL.md) · [session examples and job ownership](docs/API.md#agent-workflows).
 - API/authentication/workflow reference: [`docs/API.md`](docs/API.md).
 - Machine-readable contract: [`docs/openapi.json`](docs/openapi.json), also served at
   `GET /api/v1/openapi.json` after login; discovery is `GET /api/v1`.
@@ -456,9 +456,12 @@ python3 scripts/tracedns_api.py GET '/results?aggregate=1'
 python3 scripts/tracedns_api.py GET '/ips?include_vt=0&limit=100'
 ```
 
-The client handles login, cookies, CSRF and logout. For polling or multi-step changes,
-reuse a `TraceDNSClient` session as shown in the API reference. Removing a target from
-the full `domains` list deletes its active history JSON, not the IP archive or quarantine; read/merge/verify instead of blindly
+The client handles login, cookies, CSRF and logout. Each CLI call ends its session.
+Keep one `TraceDNSClient` session for VT and AI jobs, including polling and cancellation;
+a new login cannot retrieve them. External API control does not require enabling AI assistance.
+Use `include_vt=0` on stored-only IP and domain queries. `GET /domain-analysis` defaults to VT on.
+
+Removing a target from the full `domains` list deletes its active history JSON, not the IP archive or quarantine; read/merge/verify instead of blindly
 overwriting configuration. Queued work is not completed work.
 
 ## Development and tests

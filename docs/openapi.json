@@ -20,6 +20,62 @@
                 "dht_public_key"
               ]
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "ens_decode": {
+                  "const": "hex_xor32_ipv4"
+                },
+                "type": {
+                  "const": "ENS"
+                }
+              },
+              "required": [
+                "type",
+                "ens_decode"
+              ]
+            },
+            "then": {
+              "properties": {
+                "ens_node": {
+                  "const": ""
+                },
+                "ens_options": {
+                  "anyOf": [
+                    {
+                      "maxProperties": 0,
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "pattern": "^\\s*(?:\\{\\s*\\})?\\s*$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "ens_resolver": {
+                  "const": ""
+                },
+                "ens_text_key": {
+                  "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                  "type": "string"
+                },
+                "ens_xor_byte": {
+                  "const": ""
+                },
+                "name": {
+                  "maxLength": 128,
+                  "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ens_text_key"
+              ]
+            }
           }
         ],
         "properties": {
@@ -88,6 +144,7 @@
             "type": "string"
           },
           "ens_decode": {
+            "description": "See GET /decoders. hex_xor32_ipv4 is ENS-only: ASCII .eth name (max 128), explicit key, saved RPC, no node/resolver/XOR/option overrides. Not authentication.",
             "type": "string"
           },
           "ens_node": {
@@ -100,6 +157,7 @@
             "type": "string"
           },
           "ens_text_key": {
+            "description": "Case-sensitive record key. Preserve it on round trips. Required for hex_xor32_ipv4.",
             "type": "string"
           },
           "ens_xor_byte": {
@@ -173,7 +231,7 @@
     }
   },
   "info": {
-    "description": "Versioned facade over existing UI services. HTTPS required remotely. Cookie/CSRF authentication and existing RBAC/audit are shared. No CORS, Bearer tokens or process-control endpoint. See docs/API.md and SKILL.md.",
+    "description": "Paths are relative to /api/v1. Authenticate before discovery. Inspect security, x-roles, x-include-vt-access and x-job-access before dispatch. Never automatically replay writes. Versioned facade over existing UI services. HTTPS required remotely. Cookie/CSRF authentication and existing RBAC/audit are shared. No CORS, Bearer tokens or process-control endpoint. See docs/API.md and SKILL.md.",
     "title": "TraceDNS REST API",
     "version": "1.0.0"
   },
@@ -189,6 +247,31 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "api_version": {
+                      "const": "v1"
+                    },
+                    "authentication": {
+                      "type": "string"
+                    },
+                    "base_path": {
+                      "const": "/api/v1"
+                    },
+                    "legacy_routes_supported": {
+                      "type": "boolean"
+                    },
+                    "name": {
+                      "const": "TraceDNS"
+                    },
+                    "openapi": {
+                      "const": "/api/v1/openapi.json"
+                    }
+                  },
+                  "required": [
+                    "api_version",
+                    "base_path",
+                    "openapi"
+                  ],
                   "type": "object"
                 }
               }
@@ -402,6 +485,43 @@
                     "events": {
                       "items": {
                         "additionalProperties": true,
+                        "properties": {
+                          "action": {
+                            "type": "string"
+                          },
+                          "details": {
+                            "additionalProperties": true,
+                            "type": "object"
+                          },
+                          "job_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "outcome": {
+                            "type": "string"
+                          },
+                          "request_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "target": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "ts": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "outcome"
+                        ],
                         "type": "object"
                       },
                       "type": "array"
@@ -614,7 +734,7 @@
                 }
               }
             },
-            "description": "One JSONL page",
+            "description": "One JSONL page. Fix until before exporting: the export itself adds audit entries. Stop when next offset reaches total or fails to advance.",
             "headers": {
               "X-Next-Offset": {
                 "schema": {
@@ -746,6 +866,7 @@
           }
         ],
         "summary": "POST /admin/audit/export",
+        "x-max-body-bytes": 16384,
         "x-roles": [
           "admin"
         ]
@@ -1132,6 +1253,7 @@
           }
         ],
         "summary": "POST /admin/users",
+        "x-max-body-bytes": 16384,
         "x-roles": [
           "admin"
         ]
@@ -1187,6 +1309,41 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "user": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "active": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "must_change_password": {
+                          "type": "boolean"
+                        },
+                        "role": {
+                          "enum": [
+                            "admin",
+                            "operator",
+                            "viewer"
+                          ]
+                        },
+                        "username": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "username",
+                        "role"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "user"
+                  ],
                   "type": "object"
                 }
               }
@@ -1311,6 +1468,7 @@
           }
         ],
         "summary": "POST /admin/users/{user_id}/reset",
+        "x-max-body-bytes": 16384,
         "x-roles": [
           "admin"
         ]
@@ -1358,6 +1516,14 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "status": {
+                      "const": "ok"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
                   "type": "object"
                 }
               }
@@ -1482,6 +1648,7 @@
           }
         ],
         "summary": "POST /admin/users/{user_id}/revoke",
+        "x-max-body-bytes": 16384,
         "x-roles": [
           "admin"
         ]
@@ -1515,7 +1682,8 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
+                "additionalProperties": false,
+                "minProperties": 1,
                 "properties": {
                   "active": {
                     "type": "boolean"
@@ -1540,6 +1708,41 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "user": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "active": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "must_change_password": {
+                          "type": "boolean"
+                        },
+                        "role": {
+                          "enum": [
+                            "admin",
+                            "operator",
+                            "viewer"
+                          ]
+                        },
+                        "username": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "username",
+                        "role"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "user"
+                  ],
                   "type": "object"
                 }
               }
@@ -1664,6 +1867,7 @@
           }
         ],
         "summary": "POST /admin/users/{user_id}/update",
+        "x-max-body-bytes": 16384,
         "x-roles": [
           "admin"
         ]
@@ -1671,7 +1875,7 @@
     },
     "/ai/jobs": {
       "post": {
-        "description": "Explicit local assistance; decoder_suggest is admin-only, relationship_pair/delivery admin or operator. Closed16KiB request; no endpoint/model/prompt overrides. One physical worker/two queued/one unfinished per user.120-second original deadline; no automatic retry. Pair must select an authorized completed submission-stamped non-MISP source. Decoder validation inputs never reach generation. 202 is admission, not completion. Original facts and decisions never change.",
+        "description": "Optional assistance, not required for external REST control. decoder_suggest: admin only; relationship_pair/delivery: operator or admin. Closed 16 KiB request, no endpoint/model/prompt overrides. One worker, two queued, one unfinished per user. 120-second original deadline, no automatic retries. Pair requires an eligible completed non-MISP relationship job submitted in this same user session. Validation samples never reach generation. 202 is admission, not completion.",
         "operationId": "post_ai_jobs",
         "parameters": [
           {
@@ -4537,17 +4741,31 @@
           }
         ],
         "summary": "POST /ai/jobs",
+        "x-job-access": "user_and_session",
         "x-max-body-bytes": 16384,
         "x-max-response-bytes": 32768,
         "x-roles": [
           "operator",
           "admin"
-        ]
+        ],
+        "x-roles-by-kind": {
+          "decoder_suggest": [
+            "admin"
+          ],
+          "delivery": [
+            "operator",
+            "admin"
+          ],
+          "relationship_pair": [
+            "operator",
+            "admin"
+          ]
+        }
       }
     },
     "/ai/jobs/{job_id}": {
       "get": {
-        "description": "Originating user AND session only, including administrators. No session touch. In-memory job/result can expire or be revoked. Result usable only when completed and audit_status=success; pending audit is not accepted success. Complete envelope<=32KiB. Terminal retention600s/32 records/1MiB aggregate. Source ownership and configured-secret publication are rechecked.",
+        "description": "Originating user AND session only, including administrators. No session touch. In-memory job/result can expire or be revoked. Result usable only when completed and audit_status=success; pending audit is not accepted success. Complete envelope<=32KiB. Terminal retention: 600 s / 32 records / 1 MiB aggregate. Source ownership and configured-secret publication are rechecked.",
         "operationId": "get_ai_jobs_job_id",
         "parameters": [
           {
@@ -7234,6 +7452,7 @@
           }
         },
         "summary": "GET /ai/jobs/{job_id}",
+        "x-job-access": "user_and_session",
         "x-max-body-bytes": 16384,
         "x-max-response-bytes": 32768,
         "x-roles": [
@@ -9967,6 +10186,7 @@
           }
         ],
         "summary": "POST /ai/jobs/{job_id}/cancel",
+        "x-job-access": "user_and_session",
         "x-max-body-bytes": 16384,
         "x-max-response-bytes": 32768,
         "x-roles": [
@@ -13018,7 +13238,7 @@
     },
     "/analyze": {
       "post": {
-        "description": "Analyze supplied TXT locally with built-in decoders. Requires domain and txt (or sample); no DNS lookup.",
+        "description": "Analyze supplied TXT locally with registered decoders. Requires domain and txt (or sample); no DNS lookup. Use non-sensitive samples: the server may log input excerpts.",
         "operationId": "post_analyze",
         "parameters": [
           {
@@ -13074,6 +13294,38 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "analysis": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "best": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "best_metrics": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "best_score": {
+                      "type": "integer"
+                    },
+                    "domain": {
+                      "type": "string"
+                    },
+                    "sample": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "domain",
+                    "sample",
+                    "analysis",
+                    "best",
+                    "best_score"
+                  ],
                   "type": "object"
                 }
               }
@@ -13292,6 +13544,43 @@
                     "events": {
                       "items": {
                         "additionalProperties": true,
+                        "properties": {
+                          "action": {
+                            "type": "string"
+                          },
+                          "details": {
+                            "additionalProperties": true,
+                            "type": "object"
+                          },
+                          "job_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "outcome": {
+                            "type": "string"
+                          },
+                          "request_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "target": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "ts": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "outcome"
+                        ],
                         "type": "object"
                       },
                       "type": "array"
@@ -13459,7 +13748,15 @@
                 }
               }
             },
-            "description": "Success"
+            "description": "Success",
+            "headers": {
+              "Set-Cookie": {
+                "description": "td_pre for a new login (600 seconds); an existing session gets its own CSRF token.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -13573,12 +13870,7 @@
           }
         },
         "security": [],
-        "summary": "GET /auth/csrf",
-        "x-roles": [
-          "viewer",
-          "operator",
-          "admin"
-        ]
+        "summary": "GET /auth/csrf"
       }
     },
     "/auth/login": {
@@ -13669,7 +13961,15 @@
                 }
               }
             },
-            "description": "Success"
+            "description": "Success",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Store td_session, discard td_pre and replace the pre-login CSRF token.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -13789,11 +14089,7 @@
           }
         ],
         "summary": "POST /auth/login",
-        "x-roles": [
-          "viewer",
-          "operator",
-          "admin"
-        ]
+        "x-max-body-bytes": 16384
       }
     },
     "/auth/logout": {
@@ -13829,6 +14125,14 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "status": {
+                      "const": "ok"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
                   "type": "object"
                 }
               }
@@ -13953,6 +14257,7 @@
           }
         ],
         "summary": "POST /auth/logout",
+        "x-max-body-bytes": 16384,
         "x-roles": [
           "viewer",
           "operator",
@@ -13964,6 +14269,18 @@
       "get": {
         "description": "Read user, csrf_token and audit_available. must_change_password restricts work until password change and re-login.",
         "operationId": "get_auth_me",
+        "parameters": [
+          {
+            "description": "Only for real interactive activity, not polling. Requires session CSRF.",
+            "in": "header",
+            "name": "X-TraceDNS-Activity",
+            "required": false,
+            "schema": {
+              "const": "1",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -14010,7 +14327,8 @@
                   },
                   "required": [
                     "user",
-                    "csrf_token"
+                    "csrf_token",
+                    "audit_available"
                   ],
                   "type": "object"
                 }
@@ -14183,6 +14501,14 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "status": {
+                      "const": "ok"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
                   "type": "object"
                 }
               }
@@ -14307,6 +14633,7 @@
           }
         ],
         "summary": "POST /auth/password",
+        "x-max-body-bytes": 16384,
         "x-roles": [
           "viewer",
           "operator",
@@ -14328,6 +14655,27 @@
                     "sessions": {
                       "items": {
                         "additionalProperties": true,
+                        "properties": {
+                          "created_at": {
+                            "type": "number"
+                          },
+                          "current": {
+                            "type": "boolean"
+                          },
+                          "expires": {
+                            "type": "number"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "last_seen": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "current"
+                        ],
                         "type": "object"
                       },
                       "type": "array"
@@ -14463,7 +14811,7 @@
     },
     "/auth/sessions/revoke": {
       "post": {
-        "description": "Revoke one session_id, or ALL own sessions if omitted. Re-login when current session is revoked.",
+        "description": "Pass a verified sessions[].id as session_id. Omitted or null means ALL own sessions; never default to {}. Read back the list; ok alone does not prove an ID matched.",
         "operationId": "post_auth_sessions_revoke",
         "parameters": [
           {
@@ -14483,7 +14831,11 @@
                 "additionalProperties": true,
                 "properties": {
                   "session_id": {
-                    "type": "string"
+                    "description": "Supply sessions[].id for one session. Missing or null revokes ALL own sessions including this one.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "type": "object"
@@ -14498,6 +14850,14 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "status": {
+                      "const": "ok"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
                   "type": "object"
                 }
               }
@@ -14622,6 +14982,7 @@
           }
         ],
         "summary": "POST /auth/sessions/revoke",
+        "x-max-body-bytes": 16384,
         "x-roles": [
           "viewer",
           "operator",
@@ -14631,7 +14992,7 @@
     },
     "/config": {
       "get": {
-        "description": "Read or merge configuration. Writes require revision. domains replaces the entire list; removed targets/history are purged. Operator writes may contain ONLY domains and revision. PATCH and POST are equivalent (not JSON Patch).",
+        "description": "Read or merge configuration. Writes require revision. domains replaces the entire list; removing a target deletes active history but not IP archives or quarantine. Operator writes may contain ONLY domains and revision. PATCH and POST are equivalent (not JSON Patch).",
         "operationId": "get_config",
         "responses": {
           "200": {
@@ -14649,7 +15010,7 @@
                       "type": "object"
                     },
                     "domains": {
-                      "description": "Complete desired list, not an append. Keep all existing target identities/options. Removal purges history.",
+                      "description": "Complete list, not an append. Preserve identities/options. Removal deletes active history, not retained IP aggregates or quarantine.",
                       "items": {
                         "oneOf": [
                           {
@@ -14672,6 +15033,62 @@
                                 "then": {
                                   "required": [
                                     "dht_public_key"
+                                  ]
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "ens_decode": {
+                                      "const": "hex_xor32_ipv4"
+                                    },
+                                    "type": {
+                                      "const": "ENS"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "ens_decode"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "ens_node": {
+                                      "const": ""
+                                    },
+                                    "ens_options": {
+                                      "anyOf": [
+                                        {
+                                          "maxProperties": 0,
+                                          "type": "object"
+                                        },
+                                        {
+                                          "type": "null"
+                                        },
+                                        {
+                                          "pattern": "^\\s*(?:\\{\\s*\\})?\\s*$",
+                                          "type": "string"
+                                        }
+                                      ]
+                                    },
+                                    "ens_resolver": {
+                                      "const": ""
+                                    },
+                                    "ens_text_key": {
+                                      "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                      "type": "string"
+                                    },
+                                    "ens_xor_byte": {
+                                      "const": ""
+                                    },
+                                    "name": {
+                                      "maxLength": 128,
+                                      "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "ens_text_key"
                                   ]
                                 }
                               }
@@ -14742,6 +15159,7 @@
                                 "type": "string"
                               },
                               "ens_decode": {
+                                "description": "See GET /decoders. hex_xor32_ipv4 is ENS-only: ASCII .eth name (max 128), explicit key, saved RPC, no node/resolver/XOR/option overrides. Not authentication.",
                                 "type": "string"
                               },
                               "ens_node": {
@@ -14754,6 +15172,7 @@
                                 "type": "string"
                               },
                               "ens_text_key": {
+                                "description": "Case-sensitive record key. Preserve it on round trips. Required for hex_xor32_ipv4.",
                                 "type": "string"
                               },
                               "ens_xor_byte": {
@@ -14794,7 +15213,10 @@
                       "type": "array"
                     },
                     "interval": {
-                      "type": "integer"
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
                     },
                     "max_workers": {
                       "type": "integer"
@@ -14941,7 +15363,7 @@
         ]
       },
       "patch": {
-        "description": "Read or merge configuration. Writes require revision. domains replaces the entire list; removed targets/history are purged. Operator writes may contain ONLY domains and revision. PATCH and POST are equivalent (not JSON Patch).",
+        "description": "Read or merge configuration. Writes require revision. domains replaces the entire list; removing a target deletes active history but not IP archives or quarantine. Operator writes may contain ONLY domains and revision. PATCH and POST are equivalent (not JSON Patch).",
         "operationId": "patch_config",
         "parameters": [
           {
@@ -14964,7 +15386,8 @@
                     "items": {
                       "type": "string"
                     },
-                    "type": "array"
+                    "type": "array",
+                    "writeOnly": true
                   },
                   "clear_fields": {
                     "items": {
@@ -14992,7 +15415,7 @@
                     "type": "array"
                   },
                   "domains": {
-                    "description": "Complete desired list, not an append. Keep all existing target identities/options. Removal purges history.",
+                    "description": "Complete list, not an append. Preserve identities/options. Removal deletes active history, not retained IP aggregates or quarantine.",
                     "items": {
                       "oneOf": [
                         {
@@ -15015,6 +15438,62 @@
                               "then": {
                                 "required": [
                                   "dht_public_key"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "properties": {
+                                  "ens_decode": {
+                                    "const": "hex_xor32_ipv4"
+                                  },
+                                  "type": {
+                                    "const": "ENS"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "ens_decode"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "ens_node": {
+                                    "const": ""
+                                  },
+                                  "ens_options": {
+                                    "anyOf": [
+                                      {
+                                        "maxProperties": 0,
+                                        "type": "object"
+                                      },
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "pattern": "^\\s*(?:\\{\\s*\\})?\\s*$",
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "ens_resolver": {
+                                    "const": ""
+                                  },
+                                  "ens_text_key": {
+                                    "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                    "type": "string"
+                                  },
+                                  "ens_xor_byte": {
+                                    "const": ""
+                                  },
+                                  "name": {
+                                    "maxLength": 128,
+                                    "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "ens_text_key"
                                 ]
                               }
                             }
@@ -15085,6 +15564,7 @@
                               "type": "string"
                             },
                             "ens_decode": {
+                              "description": "See GET /decoders. hex_xor32_ipv4 is ENS-only: ASCII .eth name (max 128), explicit key, saved RPC, no node/resolver/XOR/option overrides. Not authentication.",
                               "type": "string"
                             },
                             "ens_node": {
@@ -15097,6 +15577,7 @@
                               "type": "string"
                             },
                             "ens_text_key": {
+                              "description": "Case-sensitive record key. Preserve it on round trips. Required for hex_xor32_ipv4.",
                               "type": "string"
                             },
                             "ens_xor_byte": {
@@ -15181,6 +15662,244 @@
                   "properties": {
                     "config": {
                       "additionalProperties": true,
+                      "properties": {
+                        "configured": {
+                          "additionalProperties": true,
+                          "type": "object"
+                        },
+                        "domain_metadata": {
+                          "additionalProperties": true,
+                          "type": "object"
+                        },
+                        "domains": {
+                          "description": "Complete list, not an append. Preserve identities/options. Removal deletes active history, not retained IP aggregates or quarantine.",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "additionalProperties": true,
+                                "allOf": [
+                                  {
+                                    "if": {
+                                      "properties": {
+                                        "type": {
+                                          "const": "DHT"
+                                        }
+                                      },
+                                      "required": [
+                                        "type"
+                                      ]
+                                    },
+                                    "then": {
+                                      "required": [
+                                        "dht_public_key"
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "if": {
+                                      "properties": {
+                                        "ens_decode": {
+                                          "const": "hex_xor32_ipv4"
+                                        },
+                                        "type": {
+                                          "const": "ENS"
+                                        }
+                                      },
+                                      "required": [
+                                        "type",
+                                        "ens_decode"
+                                      ]
+                                    },
+                                    "then": {
+                                      "properties": {
+                                        "ens_node": {
+                                          "const": ""
+                                        },
+                                        "ens_options": {
+                                          "anyOf": [
+                                            {
+                                              "maxProperties": 0,
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            },
+                                            {
+                                              "pattern": "^\\s*(?:\\{\\s*\\})?\\s*$",
+                                              "type": "string"
+                                            }
+                                          ]
+                                        },
+                                        "ens_resolver": {
+                                          "const": ""
+                                        },
+                                        "ens_text_key": {
+                                          "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                          "type": "string"
+                                        },
+                                        "ens_xor_byte": {
+                                          "const": ""
+                                        },
+                                        "name": {
+                                          "maxLength": 128,
+                                          "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "ens_text_key"
+                                      ]
+                                    }
+                                  }
+                                ],
+                                "properties": {
+                                  "a_decode": {
+                                    "type": "string"
+                                  },
+                                  "a_xor_key": {
+                                    "type": "string"
+                                  },
+                                  "dht_options": {
+                                    "additionalProperties": false,
+                                    "description": "Bounded read-only IPv4 BEP44 lookup; only get/find_node, no publication or C2 contact.",
+                                    "properties": {
+                                      "bootstraps": {
+                                        "description": "Public bootstrap host:port; no URLs, private or noncanonical IPv4 literals.",
+                                        "items": {
+                                          "maxLength": 260,
+                                          "type": "string"
+                                        },
+                                        "maxItems": 8,
+                                        "minItems": 1,
+                                        "type": "array"
+                                      },
+                                      "concurrency": {
+                                        "default": 4,
+                                        "maximum": 4,
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      "duration": {
+                                        "default": 30,
+                                        "maximum": 60,
+                                        "minimum": 0.05,
+                                        "type": "number"
+                                      },
+                                      "max_nodes": {
+                                        "default": 512,
+                                        "maximum": 512,
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      "max_queries": {
+                                        "default": 128,
+                                        "maximum": 128,
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      "rate": {
+                                        "default": 4,
+                                        "maximum": 5,
+                                        "minimum": 0.1,
+                                        "type": "number"
+                                      },
+                                      "timeout": {
+                                        "default": 2.5,
+                                        "maximum": 5,
+                                        "minimum": 0.02,
+                                        "type": "number"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "dht_public_key": {
+                                    "description": "Unsalted BEP44 Ed25519 public key, not a credential. Required for DHT.",
+                                    "pattern": "^[0-9A-Fa-f]{64}$",
+                                    "type": "string"
+                                  },
+                                  "ens_decode": {
+                                    "description": "See GET /decoders. hex_xor32_ipv4 is ENS-only: ASCII .eth name (max 128), explicit key, saved RPC, no node/resolver/XOR/option overrides. Not authentication.",
+                                    "type": "string"
+                                  },
+                                  "ens_node": {
+                                    "type": "string"
+                                  },
+                                  "ens_options": {
+                                    "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
+                                  },
+                                  "ens_resolver": {
+                                    "type": "string"
+                                  },
+                                  "ens_text_key": {
+                                    "description": "Case-sensitive record key. Preserve it on round trips. Required for hex_xor32_ipv4.",
+                                    "type": "string"
+                                  },
+                                  "ens_xor_byte": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "rpc_profile": {
+                                    "default": "polygon_aes_gcm_v1",
+                                    "description": "Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.",
+                                    "enum": [
+                                      "polygon_aes_gcm_v1"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "sns_decode": {
+                                    "type": "string"
+                                  },
+                                  "sns_options": {
+                                    "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
+                                  },
+                                  "txt_decode": {
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "description": "DNS record type (A, AAAA, TXT, MX, CNAME, NS, SOA, SRV, CAA, etc.), ENS, SNS, DHT or RPC. DHT/RPC name is a display label.",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "type": "array"
+                        },
+                        "interval": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "max_workers": {
+                          "type": "integer"
+                        },
+                        "revision": {
+                          "description": "Revision of the loaded /config, /settings or /decoders snapshot; one global CAS. Missing, boolean, noninteger or stale => 409.",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "servers": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "revision",
+                        "domains",
+                        "servers"
+                      ],
                       "type": "object"
                     },
                     "revision": {
@@ -15329,13 +16048,17 @@
           }
         ],
         "summary": "PATCH /config",
+        "x-operator-fields": [
+          "revision",
+          "domains"
+        ],
         "x-roles": [
           "operator",
           "admin"
         ]
       },
       "post": {
-        "description": "Read or merge configuration. Writes require revision. domains replaces the entire list; removed targets/history are purged. Operator writes may contain ONLY domains and revision. PATCH and POST are equivalent (not JSON Patch).",
+        "description": "Read or merge configuration. Writes require revision. domains replaces the entire list; removing a target deletes active history but not IP archives or quarantine. Operator writes may contain ONLY domains and revision. PATCH and POST are equivalent (not JSON Patch).",
         "operationId": "post_config",
         "parameters": [
           {
@@ -15358,7 +16081,8 @@
                     "items": {
                       "type": "string"
                     },
-                    "type": "array"
+                    "type": "array",
+                    "writeOnly": true
                   },
                   "clear_fields": {
                     "items": {
@@ -15386,7 +16110,7 @@
                     "type": "array"
                   },
                   "domains": {
-                    "description": "Complete desired list, not an append. Keep all existing target identities/options. Removal purges history.",
+                    "description": "Complete list, not an append. Preserve identities/options. Removal deletes active history, not retained IP aggregates or quarantine.",
                     "items": {
                       "oneOf": [
                         {
@@ -15409,6 +16133,62 @@
                               "then": {
                                 "required": [
                                   "dht_public_key"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "properties": {
+                                  "ens_decode": {
+                                    "const": "hex_xor32_ipv4"
+                                  },
+                                  "type": {
+                                    "const": "ENS"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "ens_decode"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "ens_node": {
+                                    "const": ""
+                                  },
+                                  "ens_options": {
+                                    "anyOf": [
+                                      {
+                                        "maxProperties": 0,
+                                        "type": "object"
+                                      },
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "pattern": "^\\s*(?:\\{\\s*\\})?\\s*$",
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "ens_resolver": {
+                                    "const": ""
+                                  },
+                                  "ens_text_key": {
+                                    "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                    "type": "string"
+                                  },
+                                  "ens_xor_byte": {
+                                    "const": ""
+                                  },
+                                  "name": {
+                                    "maxLength": 128,
+                                    "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "ens_text_key"
                                 ]
                               }
                             }
@@ -15479,6 +16259,7 @@
                               "type": "string"
                             },
                             "ens_decode": {
+                              "description": "See GET /decoders. hex_xor32_ipv4 is ENS-only: ASCII .eth name (max 128), explicit key, saved RPC, no node/resolver/XOR/option overrides. Not authentication.",
                               "type": "string"
                             },
                             "ens_node": {
@@ -15491,6 +16272,7 @@
                               "type": "string"
                             },
                             "ens_text_key": {
+                              "description": "Case-sensitive record key. Preserve it on round trips. Required for hex_xor32_ipv4.",
                               "type": "string"
                             },
                             "ens_xor_byte": {
@@ -15575,6 +16357,244 @@
                   "properties": {
                     "config": {
                       "additionalProperties": true,
+                      "properties": {
+                        "configured": {
+                          "additionalProperties": true,
+                          "type": "object"
+                        },
+                        "domain_metadata": {
+                          "additionalProperties": true,
+                          "type": "object"
+                        },
+                        "domains": {
+                          "description": "Complete list, not an append. Preserve identities/options. Removal deletes active history, not retained IP aggregates or quarantine.",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "additionalProperties": true,
+                                "allOf": [
+                                  {
+                                    "if": {
+                                      "properties": {
+                                        "type": {
+                                          "const": "DHT"
+                                        }
+                                      },
+                                      "required": [
+                                        "type"
+                                      ]
+                                    },
+                                    "then": {
+                                      "required": [
+                                        "dht_public_key"
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "if": {
+                                      "properties": {
+                                        "ens_decode": {
+                                          "const": "hex_xor32_ipv4"
+                                        },
+                                        "type": {
+                                          "const": "ENS"
+                                        }
+                                      },
+                                      "required": [
+                                        "type",
+                                        "ens_decode"
+                                      ]
+                                    },
+                                    "then": {
+                                      "properties": {
+                                        "ens_node": {
+                                          "const": ""
+                                        },
+                                        "ens_options": {
+                                          "anyOf": [
+                                            {
+                                              "maxProperties": 0,
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            },
+                                            {
+                                              "pattern": "^\\s*(?:\\{\\s*\\})?\\s*$",
+                                              "type": "string"
+                                            }
+                                          ]
+                                        },
+                                        "ens_resolver": {
+                                          "const": ""
+                                        },
+                                        "ens_text_key": {
+                                          "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                          "type": "string"
+                                        },
+                                        "ens_xor_byte": {
+                                          "const": ""
+                                        },
+                                        "name": {
+                                          "maxLength": 128,
+                                          "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "ens_text_key"
+                                      ]
+                                    }
+                                  }
+                                ],
+                                "properties": {
+                                  "a_decode": {
+                                    "type": "string"
+                                  },
+                                  "a_xor_key": {
+                                    "type": "string"
+                                  },
+                                  "dht_options": {
+                                    "additionalProperties": false,
+                                    "description": "Bounded read-only IPv4 BEP44 lookup; only get/find_node, no publication or C2 contact.",
+                                    "properties": {
+                                      "bootstraps": {
+                                        "description": "Public bootstrap host:port; no URLs, private or noncanonical IPv4 literals.",
+                                        "items": {
+                                          "maxLength": 260,
+                                          "type": "string"
+                                        },
+                                        "maxItems": 8,
+                                        "minItems": 1,
+                                        "type": "array"
+                                      },
+                                      "concurrency": {
+                                        "default": 4,
+                                        "maximum": 4,
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      "duration": {
+                                        "default": 30,
+                                        "maximum": 60,
+                                        "minimum": 0.05,
+                                        "type": "number"
+                                      },
+                                      "max_nodes": {
+                                        "default": 512,
+                                        "maximum": 512,
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      "max_queries": {
+                                        "default": 128,
+                                        "maximum": 128,
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      "rate": {
+                                        "default": 4,
+                                        "maximum": 5,
+                                        "minimum": 0.1,
+                                        "type": "number"
+                                      },
+                                      "timeout": {
+                                        "default": 2.5,
+                                        "maximum": 5,
+                                        "minimum": 0.02,
+                                        "type": "number"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "dht_public_key": {
+                                    "description": "Unsalted BEP44 Ed25519 public key, not a credential. Required for DHT.",
+                                    "pattern": "^[0-9A-Fa-f]{64}$",
+                                    "type": "string"
+                                  },
+                                  "ens_decode": {
+                                    "description": "See GET /decoders. hex_xor32_ipv4 is ENS-only: ASCII .eth name (max 128), explicit key, saved RPC, no node/resolver/XOR/option overrides. Not authentication.",
+                                    "type": "string"
+                                  },
+                                  "ens_node": {
+                                    "type": "string"
+                                  },
+                                  "ens_options": {
+                                    "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
+                                  },
+                                  "ens_resolver": {
+                                    "type": "string"
+                                  },
+                                  "ens_text_key": {
+                                    "description": "Case-sensitive record key. Preserve it on round trips. Required for hex_xor32_ipv4.",
+                                    "type": "string"
+                                  },
+                                  "ens_xor_byte": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "rpc_profile": {
+                                    "default": "polygon_aes_gcm_v1",
+                                    "description": "Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.",
+                                    "enum": [
+                                      "polygon_aes_gcm_v1"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "sns_decode": {
+                                    "type": "string"
+                                  },
+                                  "sns_options": {
+                                    "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
+                                  },
+                                  "txt_decode": {
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "description": "DNS record type (A, AAAA, TXT, MX, CNAME, NS, SOA, SRV, CAA, etc.), ENS, SNS, DHT or RPC. DHT/RPC name is a display label.",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "type": "array"
+                        },
+                        "interval": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "max_workers": {
+                          "type": "integer"
+                        },
+                        "revision": {
+                          "description": "Revision of the loaded /config, /settings or /decoders snapshot; one global CAS. Missing, boolean, noninteger or stale => 409.",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "servers": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "revision",
+                        "domains",
+                        "servers"
+                      ],
                       "type": "object"
                     },
                     "revision": {
@@ -15723,6 +16743,10 @@
           }
         ],
         "summary": "POST /config",
+        "x-operator-fields": [
+          "revision",
+          "domains"
+        ],
         "x-roles": [
           "operator",
           "admin"
@@ -16207,6 +17231,24 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "allowed_ops": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "decoder_types": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "allowed_ops",
+                    "decoder_types"
+                  ],
                   "type": "object"
                 }
               }
@@ -16939,6 +17981,8 @@
                     ]
                   },
                   "sample": {
+                    "description": "Also limited to 2048 UTF-8 bytes. Empty input validates steps only.",
+                    "maxLength": 2048,
                     "type": "string"
                   },
                   "steps": {
@@ -16967,6 +18011,29 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "decoded": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 64,
+                      "type": "array"
+                    },
+                    "decoded_count": {
+                      "type": "integer"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "const": "ok"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "decoded",
+                    "decoded_count"
+                  ],
                   "type": "object"
                 }
               }
@@ -22254,7 +23321,7 @@
     },
     "/domain-analysis": {
       "get": {
-        "description": "Read grouped domain analysis. DEFAULT include_vt=1 causes external lookups. Use include_vt=0 for stored-only viewer-safe reads. read_mode=background is bounded to 200 display units and 1 MiB; follow page.next_offset. Domain display units are IP-role rows (empty domain counts one). CSRF is required when include_vt is enabled; this conditional is described here rather than as unconditional OpenAPI security.",
+        "description": "Read grouped domain analysis. DEFAULT include_vt=1 can cause external lookups. Live synchronous VT does not honor vt_budget. read_mode=background is bounded to 200 display units and 1 MiB; follow page.next_offset. Domain display units are IP-role rows (empty domain counts one). Use the literal query value include_vt=0 for stored-only access. Enrichment requires operator/admin and session CSRF, also in background mode.",
         "operationId": "get_domain_analysis",
         "parameters": [
           {
@@ -22287,6 +23354,7 @@
             "required": false,
             "schema": {
               "default": 200,
+              "description": "Background enrichment only. This does NOT limit synchronous domain enrichment.",
               "maximum": 5000,
               "minimum": 0,
               "type": "integer"
@@ -22319,7 +23387,7 @@
             "name": "q",
             "required": false,
             "schema": {
-              "description": "Prepared results/domain name substring filter.",
+              "description": "Prepared mode only: domain name substring.",
               "maxLength": 253,
               "type": "string"
             }
@@ -22352,13 +23420,219 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
+                  "oneOf": [
                     {
                       "additionalProperties": true,
+                      "dependentRequired": {
+                        "page": [
+                          "view_version",
+                          "snapshot"
+                        ],
+                        "snapshot": [
+                          "view_version",
+                          "page"
+                        ],
+                        "view_version": [
+                          "page",
+                          "snapshot"
+                        ]
+                      },
+                      "not": {
+                        "required": [
+                          "unchanged"
+                        ]
+                      },
+                      "properties": {
+                        "domains": {
+                          "items": {
+                            "additionalProperties": true,
+                            "properties": {
+                              "as_summary": {
+                                "items": {
+                                  "additionalProperties": true,
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "decoded_ips": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "domain": {
+                                "type": "string"
+                              },
+                              "ip_rows": {
+                                "items": {
+                                  "additionalProperties": true,
+                                  "properties": {
+                                    "ip": {
+                                      "type": "string"
+                                    },
+                                    "role": {
+                                      "enum": [
+                                        "resolved",
+                                        "decoded"
+                                      ]
+                                    },
+                                    "vt": {
+                                      "type": [
+                                        "object",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "role",
+                                    "ip",
+                                    "vt"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "ip_rows_offset": {
+                                "type": "integer"
+                              },
+                              "ip_rows_total": {
+                                "type": "integer"
+                              },
+                              "ip_rows_truncated": {
+                                "type": "boolean"
+                              },
+                              "last_ts": {
+                                "type": "integer"
+                              },
+                              "record_types": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "resolved_ips": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "resolving": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "domain",
+                              "ip_rows",
+                              "resolved_ips",
+                              "decoded_ips",
+                              "as_summary"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "domains_total_count": {
+                          "type": "integer"
+                        },
+                        "enrichment": {
+                          "additionalProperties": true,
+                          "type": "object"
+                        },
+                        "include_vt": {
+                          "type": "boolean"
+                        },
+                        "page": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "displayed": {
+                              "type": "integer"
+                            },
+                            "domains_total": {
+                              "type": "integer"
+                            },
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "next_offset": {
+                              "description": "Follow this value verbatim. Null ends this view.",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "offset": {
+                              "type": "integer"
+                            },
+                            "previous_offset": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "total": {
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "const": "ip_rows"
+                            }
+                          },
+                          "required": [
+                            "offset",
+                            "limit",
+                            "displayed",
+                            "total",
+                            "unit",
+                            "next_offset",
+                            "previous_offset"
+                          ],
+                          "type": "object"
+                        },
+                        "snapshot": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "error_code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "generated_at": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "ready": {
+                              "const": true
+                            },
+                            "stale": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "ready",
+                            "stale"
+                          ],
+                          "type": "object"
+                        },
+                        "view_version": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "domains",
+                        "include_vt"
+                      ],
                       "type": "object"
                     },
                     {
-                      "additionalProperties": true,
+                      "additionalProperties": false,
                       "properties": {
                         "enrichment": {
                           "additionalProperties": true,
@@ -22366,10 +23640,82 @@
                         },
                         "page": {
                           "additionalProperties": true,
+                          "properties": {
+                            "displayed": {
+                              "type": "integer"
+                            },
+                            "domains_total": {
+                              "type": "integer"
+                            },
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "next_offset": {
+                              "description": "Follow this value verbatim. Null ends this view.",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "offset": {
+                              "type": "integer"
+                            },
+                            "previous_offset": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "total": {
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "const": "ip_rows"
+                            }
+                          },
+                          "required": [
+                            "offset",
+                            "limit",
+                            "displayed",
+                            "total",
+                            "unit",
+                            "next_offset",
+                            "previous_offset"
+                          ],
                           "type": "object"
                         },
                         "snapshot": {
                           "additionalProperties": true,
+                          "properties": {
+                            "error_code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "generated_at": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "ready": {
+                              "const": true
+                            },
+                            "stale": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "ready",
+                            "stale"
+                          ],
                           "type": "object"
                         },
                         "unchanged": {
@@ -22380,10 +23726,10 @@
                         }
                       },
                       "required": [
-                        "unchanged",
                         "view_version",
+                        "page",
                         "snapshot",
-                        "page"
+                        "unchanged"
                       ],
                       "type": "object"
                     }
@@ -22401,6 +23747,26 @@
                   "properties": {
                     "snapshot": {
                       "additionalProperties": true,
+                      "properties": {
+                        "error_code": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "ready": {
+                          "const": false
+                        },
+                        "stale": {
+                          "type": "boolean"
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ready"
+                      ],
                       "type": "object"
                     }
                   },
@@ -22411,7 +23777,7 @@
                 }
               }
             },
-            "description": "Prepared snapshot not ready; retain prior UI data with a warning."
+            "description": "Snapshot not ready. Keep prior rows marked stale; do not treat as empty success."
           },
           "400": {
             "content": {
@@ -22535,6 +23901,18 @@
           }
         },
         "summary": "GET /domain-analysis",
+        "x-include-vt-access": {
+          "roles": [
+            "operator",
+            "admin"
+          ],
+          "security": [
+            {
+              "csrf": [],
+              "session": []
+            }
+          ]
+        },
         "x-roles": [
           "viewer",
           "operator",
@@ -22544,7 +23922,7 @@
     },
     "/domain-precheck": {
       "post": {
-        "description": "Run DNS/ENS/SNS/DHT/RPC queries before registration; does not add a monitoring target. DHT/RPC disable VT and decoder sweeps; RPC reads a fixed Polygon AES-GCM C2 profile without contacting C2. Other types DEFAULT include_vt=true; prefer false unless external sharing is authorized. AUTO queries TXT+A. Inspect by_server errors/can_add; HTTP 200 and can_add do not prove a successful lookup. vt_lookup_budget only bounds decoder-candidate sweep, not initial selected-IP enrichment. This is the legacy inline contract. vt_mode=prepare instead returns DNS/decoder facts, fixed phase timings and a bounded vt_plan without calling VT or creating a job. Explicitly submit plan.ips to /domain-precheck/vt-jobs for one shared selected/candidate budget; its polling never repeats DNS. Plan overflow is unavailable/plan_limit, not a clean VT result.",
+        "description": "Run DNS/ENS/SNS/DHT/RPC queries before registration; does not add a monitoring target. DHT/RPC disable VT and decoder sweeps; RPC reads a fixed Polygon AES-GCM C2 profile without contacting C2. Other types DEFAULT include_vt=true; prefer false unless external sharing is authorized. AUTO queries TXT+A. Inspect by_server errors/can_add; HTTP 200 and can_add do not prove a successful lookup. vt_lookup_budget only bounds decoder-candidate sweep, not initial selected-IP enrichment. This is the legacy inline contract. vt_mode=prepare instead returns DNS/decoder facts, fixed phase timings and a bounded vt_plan without calling VT or creating a job. Only with approval and a ready nonempty plan, submit exactly ips, budget and workers from vt_plan to /domain-precheck/vt-jobs for one shared selected/candidate budget; its polling never repeats DNS. Plan overflow is unavailable/plan_limit, not a clean VT result.",
         "operationId": "post_domain_precheck",
         "parameters": [
           {
@@ -22560,8 +23938,94 @@
         "requestBody": {
           "content": {
             "application/json": {
+              "example": {
+                "domain": "example.test",
+                "include_vt": false,
+                "type": "A",
+                "vt_mode": "prepare"
+              },
               "schema": {
                 "additionalProperties": true,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "type": {
+                          "const": "DHT"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "dht_public_key"
+                      ]
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "ens_decode": {
+                          "const": "hex_xor32_ipv4"
+                        },
+                        "type": {
+                          "const": "ENS"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "ens_decode"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "required": [
+                          "ens_rpc_url"
+                        ]
+                      },
+                      "properties": {
+                        "domain": {
+                          "maxLength": 128,
+                          "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                          "type": "string"
+                        },
+                        "ens_node": {
+                          "const": ""
+                        },
+                        "ens_options": {
+                          "anyOf": [
+                            {
+                              "maxProperties": 0,
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "pattern": "^\\s*(?:\\{\\s*\\})?\\s*$",
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "ens_resolver": {
+                          "const": ""
+                        },
+                        "ens_text_key": {
+                          "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                          "type": "string"
+                        },
+                        "ens_xor_byte": {
+                          "const": ""
+                        }
+                      },
+                      "required": [
+                        "ens_text_key"
+                      ]
+                    }
+                  }
+                ],
                 "properties": {
                   "a_decode": {
                     "type": "string"
@@ -22570,9 +24034,13 @@
                     "type": "string"
                   },
                   "analyze_decoders": {
+                    "default": false,
                     "type": "boolean"
                   },
                   "decoder_top_n": {
+                    "default": 8,
+                    "maximum": 50,
+                    "minimum": 1,
                     "type": "integer"
                   },
                   "dht_options": {
@@ -22637,6 +24105,7 @@
                     "type": "string"
                   },
                   "ens_decode": {
+                    "description": "See GET /decoders. hex_xor32_ipv4 is ENS-only: ASCII .eth name (max 128), explicit key, saved RPC, no node/resolver/XOR/option overrides. Not authentication.",
                     "type": "string"
                   },
                   "ens_node": {
@@ -22653,6 +24122,7 @@
                     "writeOnly": true
                   },
                   "ens_text_key": {
+                    "description": "Case-sensitive record key. Preserve it on round trips. Required for hex_xor32_ipv4.",
                     "type": "string"
                   },
                   "ens_xor_byte": {
@@ -22671,6 +24141,7 @@
                     "type": "string"
                   },
                   "servers": {
+                    "description": "DNS only. Defaults to configured servers; an empty selection falls back to public resolvers. Not an offline mode.",
                     "oneOf": [
                       {
                         "type": "string"
@@ -22705,6 +24176,9 @@
                     ]
                   },
                   "vt_lookup_budget": {
+                    "default": 200,
+                    "maximum": 5000,
+                    "minimum": 0,
                     "type": "integer"
                   },
                   "vt_mode": {
@@ -22716,6 +24190,9 @@
                     ]
                   },
                   "vt_workers": {
+                    "default": 8,
+                    "maximum": 32,
+                    "minimum": 1,
                     "type": "integer"
                   }
                 },
@@ -22734,6 +24211,439 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "by_server": {
+                      "items": {
+                        "additionalProperties": true,
+                        "properties": {
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "managed_ips": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "server": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          },
+                          "values": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "server",
+                          "status",
+                          "type"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "can_add": {
+                      "type": "boolean"
+                    },
+                    "decoded_endpoints": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "decoder_candidates": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "detected_types": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "dht_observation": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "dht_record": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "domain": {
+                      "type": "string"
+                    },
+                    "domain_object": {
+                      "additionalProperties": true,
+                      "allOf": [
+                        {
+                          "if": {
+                            "properties": {
+                              "type": {
+                                "const": "DHT"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          },
+                          "then": {
+                            "required": [
+                              "dht_public_key"
+                            ]
+                          }
+                        },
+                        {
+                          "if": {
+                            "properties": {
+                              "ens_decode": {
+                                "const": "hex_xor32_ipv4"
+                              },
+                              "type": {
+                                "const": "ENS"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "ens_decode"
+                            ]
+                          },
+                          "then": {
+                            "properties": {
+                              "ens_node": {
+                                "const": ""
+                              },
+                              "ens_options": {
+                                "anyOf": [
+                                  {
+                                    "maxProperties": 0,
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "pattern": "^\\s*(?:\\{\\s*\\})?\\s*$",
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "ens_resolver": {
+                                "const": ""
+                              },
+                              "ens_text_key": {
+                                "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                "type": "string"
+                              },
+                              "ens_xor_byte": {
+                                "const": ""
+                              },
+                              "name": {
+                                "maxLength": 128,
+                                "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "ens_text_key"
+                            ]
+                          }
+                        }
+                      ],
+                      "properties": {
+                        "a_decode": {
+                          "type": "string"
+                        },
+                        "a_xor_key": {
+                          "type": "string"
+                        },
+                        "dht_options": {
+                          "additionalProperties": false,
+                          "description": "Bounded read-only IPv4 BEP44 lookup; only get/find_node, no publication or C2 contact.",
+                          "properties": {
+                            "bootstraps": {
+                              "description": "Public bootstrap host:port; no URLs, private or noncanonical IPv4 literals.",
+                              "items": {
+                                "maxLength": 260,
+                                "type": "string"
+                              },
+                              "maxItems": 8,
+                              "minItems": 1,
+                              "type": "array"
+                            },
+                            "concurrency": {
+                              "default": 4,
+                              "maximum": 4,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "duration": {
+                              "default": 30,
+                              "maximum": 60,
+                              "minimum": 0.05,
+                              "type": "number"
+                            },
+                            "max_nodes": {
+                              "default": 512,
+                              "maximum": 512,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "max_queries": {
+                              "default": 128,
+                              "maximum": 128,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "rate": {
+                              "default": 4,
+                              "maximum": 5,
+                              "minimum": 0.1,
+                              "type": "number"
+                            },
+                            "timeout": {
+                              "default": 2.5,
+                              "maximum": 5,
+                              "minimum": 0.02,
+                              "type": "number"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "dht_public_key": {
+                          "description": "Unsalted BEP44 Ed25519 public key, not a credential. Required for DHT.",
+                          "pattern": "^[0-9A-Fa-f]{64}$",
+                          "type": "string"
+                        },
+                        "ens_decode": {
+                          "description": "See GET /decoders. hex_xor32_ipv4 is ENS-only: ASCII .eth name (max 128), explicit key, saved RPC, no node/resolver/XOR/option overrides. Not authentication.",
+                          "type": "string"
+                        },
+                        "ens_node": {
+                          "type": "string"
+                        },
+                        "ens_options": {
+                          "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
+                        },
+                        "ens_resolver": {
+                          "type": "string"
+                        },
+                        "ens_text_key": {
+                          "description": "Case-sensitive record key. Preserve it on round trips. Required for hex_xor32_ipv4.",
+                          "type": "string"
+                        },
+                        "ens_xor_byte": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "rpc_profile": {
+                          "default": "polygon_aes_gcm_v1",
+                          "description": "Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.",
+                          "enum": [
+                            "polygon_aes_gcm_v1"
+                          ],
+                          "type": "string"
+                        },
+                        "sns_decode": {
+                          "type": "string"
+                        },
+                        "sns_options": {
+                          "description": "New/changed ENS/SNS decoder options are method-specific closed objects (or JSON-object text; null/blank means defaults). Unknown fields and malformed values reject before persistence or precheck lookup. Unchanged saved target identity/method/raw options may retain opaque legacy JSON. This state-dependent exception is not expressible as a fresh-input schema. See docs/API.md; the runtime validator is authoritative."
+                        },
+                        "txt_decode": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "description": "DNS record type (A, AAAA, TXT, MX, CNAME, NS, SOA, SRV, CAA, etc.), ENS, SNS, DHT or RPC. DHT/RPC name is a display label.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "ens_watch": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "text_key": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "text_key"
+                      ],
+                      "type": "object"
+                    },
+                    "include_vt": {
+                      "type": "boolean"
+                    },
+                    "ip_rows": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "managed_ips": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "notes": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "requested_type": {
+                      "type": "string"
+                    },
+                    "resolved_ips": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "rpc_observation": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "rpc_record": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "selected_type": {
+                      "type": "string"
+                    },
+                    "servers": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "status": {
+                      "const": "ok"
+                    },
+                    "timings": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "analysis_ms": {
+                          "type": "number"
+                        },
+                        "dns_ms": {
+                          "type": "number"
+                        },
+                        "total_ms": {
+                          "type": "number"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "vt_enabled": {
+                      "type": "boolean"
+                    },
+                    "vt_plan": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "budget": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "candidates": {
+                          "items": {
+                            "additionalProperties": true,
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "ips": {
+                          "items": {
+                            "format": "ipv4",
+                            "maxLength": 15,
+                            "type": "string"
+                          },
+                          "maxItems": 5000,
+                          "type": "array"
+                        },
+                        "reason": {
+                          "enum": [
+                            null,
+                            "plan_limit",
+                            "vt_lookup_not_available"
+                          ]
+                        },
+                        "status": {
+                          "enum": [
+                            "ready",
+                            "disabled",
+                            "unavailable"
+                          ]
+                        },
+                        "version": {
+                          "const": 1
+                        },
+                        "workers": {
+                          "maximum": 32,
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "status",
+                        "reason",
+                        "ips",
+                        "budget",
+                        "workers",
+                        "candidates"
+                      ],
+                      "type": "object"
+                    },
+                    "vt_unavailable_reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "domain",
+                    "selected_type",
+                    "can_add",
+                    "domain_object",
+                    "by_server",
+                    "managed_ips",
+                    "include_vt"
+                  ],
                   "type": "object"
                 }
               }
@@ -23316,6 +25226,7 @@
           }
         ],
         "summary": "POST /domain-precheck/vt-jobs",
+        "x-job-access": "user_and_session",
         "x-max-body-bytes": 131072,
         "x-max-retained-result-bytes": 1048576,
         "x-roles": [
@@ -23733,6 +25644,7 @@
           }
         },
         "summary": "GET /domain-precheck/vt-jobs/{job_id}",
+        "x-job-access": "user_and_session",
         "x-max-body-bytes": 131072,
         "x-max-retained-result-bytes": 1048576,
         "x-roles": [
@@ -24177,6 +26089,7 @@
           }
         ],
         "summary": "POST /domain-precheck/vt-jobs/{job_id}/cancel",
+        "x-job-access": "user_and_session",
         "x-max-body-bytes": 131072,
         "x-max-retained-result-bytes": 1048576,
         "x-roles": [
@@ -24199,6 +26112,44 @@
                     "domains": {
                       "items": {
                         "additionalProperties": true,
+                        "properties": {
+                          "last_ts": {
+                            "type": "number"
+                          },
+                          "name": {
+                            "description": "Exact storage name for /history; not a config target object.",
+                            "type": "string"
+                          },
+                          "nxdomain_active": {
+                            "type": "boolean"
+                          },
+                          "nxdomain_since": {
+                            "type": "integer"
+                          },
+                          "resolving": {
+                            "type": "boolean"
+                          },
+                          "samples": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "servers": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "resolving",
+                          "last_ts"
+                        ],
                         "type": "object"
                       },
                       "type": "array"
@@ -24689,6 +26640,32 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "domain": {
+                      "type": "string"
+                    },
+                    "ip": {
+                      "type": "string"
+                    },
+                    "matches": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "status": {
+                      "enum": [
+                        "found",
+                        "ok"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "ip",
+                    "matches"
+                  ],
                   "type": "object"
                 }
               }
@@ -24821,7 +26798,7 @@
     },
     "/ip-list-analysis": {
       "post": {
-        "description": "Analyze IP inputs or MISP-style attributes. DEFAULT include_vt=true. Returns rows and counts; enrichment may be partial.",
+        "description": "Supply ips, not attributes. DEFAULT include_vt=true. For an approved MISP import, pass the ips array from /misp/event-ips. Check invalid_count, ips_truncated and VT coverage; no offset pagination.",
         "operationId": "post_ip_list_analysis",
         "parameters": [
           {
@@ -24837,44 +26814,64 @@
         "requestBody": {
           "content": {
             "application/json": {
+              "example": {
+                "include_vt": false,
+                "ips": [
+                  "192.0.2.1",
+                  "192.0.2.2"
+                ]
+              },
               "schema": {
                 "additionalProperties": true,
                 "properties": {
-                  "attributes": {
-                    "items": {
-                      "additionalProperties": true,
-                      "type": "object"
-                    },
-                    "type": "array"
-                  },
                   "include_vt": {
                     "default": true,
                     "type": "boolean"
                   },
                   "ips": {
-                    "description": "IP list or comma/whitespace-separated text.",
+                    "description": "IP strings separated by whitespace, commas, semicolons or |. Up to 20000 tokens and 10000 unique valid IPs.",
+                    "examples": [
+                      [
+                        "192.0.2.1",
+                        "192.0.2.2"
+                      ]
+                    ],
                     "oneOf": [
                       {
+                        "minLength": 1,
                         "type": "string"
                       },
                       {
                         "items": {
                           "type": "string"
                         },
+                        "minItems": 1,
                         "type": "array"
                       }
                     ]
                   },
                   "row_limit": {
+                    "default": 1500,
+                    "maximum": 5000,
+                    "minimum": 100,
                     "type": "integer"
                   },
                   "vt_lookup_budget": {
+                    "default": 1200,
+                    "maximum": 5000,
+                    "minimum": 0,
                     "type": "integer"
                   },
                   "vt_workers": {
+                    "default": 8,
+                    "maximum": 32,
+                    "minimum": 1,
                     "type": "integer"
                   }
                 },
+                "required": [
+                  "ips"
+                ],
                 "type": "object"
               }
             }
@@ -24887,6 +26884,135 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "as_country_summary": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "as_country_summary_truncated": {
+                      "type": "boolean"
+                    },
+                    "as_summary": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "as_summary_truncated": {
+                      "type": "boolean"
+                    },
+                    "country_summary": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "country_summary_truncated": {
+                      "type": "boolean"
+                    },
+                    "csp_summary": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "hints": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "include_vt": {
+                      "type": "boolean"
+                    },
+                    "invalid_count": {
+                      "type": "integer"
+                    },
+                    "invalid_inputs": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "ips": {
+                      "items": {
+                        "additionalProperties": true,
+                        "properties": {
+                          "ip": {
+                            "type": "string"
+                          },
+                          "scope": {
+                            "type": "string"
+                          },
+                          "vt": {
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "vt_eligible": {
+                            "type": "boolean"
+                          },
+                          "vt_source": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "ip",
+                          "vt_source",
+                          "vt"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "ips_displayed_count": {
+                      "type": "integer"
+                    },
+                    "ips_total_count": {
+                      "type": "integer"
+                    },
+                    "ips_truncated": {
+                      "type": "boolean"
+                    },
+                    "row_limit": {
+                      "type": "integer"
+                    },
+                    "valid_count": {
+                      "type": "integer"
+                    },
+                    "vt_eligible_count": {
+                      "type": "integer"
+                    },
+                    "vt_enabled": {
+                      "type": "boolean"
+                    },
+                    "vt_lookup_attempted": {
+                      "type": "integer"
+                    },
+                    "vt_missing_count": {
+                      "type": "integer"
+                    },
+                    "vt_skipped_non_global": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "ips",
+                    "valid_count",
+                    "invalid_count",
+                    "ips_total_count",
+                    "ips_displayed_count",
+                    "ips_truncated",
+                    "vt_enabled"
+                  ],
                   "type": "object"
                 }
               }
@@ -25019,7 +27145,7 @@
     },
     "/ip-relationship-analysis": {
       "post": {
-        "description": "Synchronous relationship analysis; prefer async jobs. IP input limits: 20000 tokens, 10000 unique valid IPs. Set include_vt=false for no VT lookup.",
+        "description": "Synchronous relationship analysis; prefer async jobs. At least one valid IP required. IP input limits: 20000 tokens, 10000 unique valid IPs. Set include_vt=false for no VT lookup.",
         "operationId": "post_ip_relationship_analysis",
         "parameters": [
           {
@@ -25035,10 +27161,20 @@
         "requestBody": {
           "content": {
             "application/json": {
+              "example": {
+                "include_vt": false,
+                "ips": [
+                  "192.0.2.1",
+                  "192.0.2.2"
+                ]
+              },
               "schema": {
                 "additionalProperties": true,
                 "properties": {
                   "bucket_max": {
+                    "default": 450,
+                    "maximum": 2000,
+                    "minimum": 50,
                     "type": "integer"
                   },
                   "bucket_overflow_mode": {
@@ -25049,9 +27185,15 @@
                     ]
                   },
                   "candidate_limit": {
+                    "default": 500000,
+                    "maximum": 2000000,
+                    "minimum": 1000,
                     "type": "integer"
                   },
                   "candidate_work_limit": {
+                    "description": "Defaults to min(candidate_limit * 8, 2000000).",
+                    "maximum": 5000000,
+                    "minimum": 1,
                     "type": "integer"
                   },
                   "include_vt": {
@@ -25059,15 +27201,23 @@
                     "type": "boolean"
                   },
                   "ips": {
-                    "description": "IP list or comma/whitespace-separated text.",
+                    "description": "IP strings separated by whitespace, commas, semicolons or |. Up to 20000 tokens and 10000 unique valid IPs.",
+                    "examples": [
+                      [
+                        "192.0.2.1",
+                        "192.0.2.2"
+                      ]
+                    ],
                     "oneOf": [
                       {
+                        "minLength": 1,
                         "type": "string"
                       },
                       {
                         "items": {
                           "type": "string"
                         },
+                        "minItems": 1,
                         "type": "array"
                       }
                     ]
@@ -25079,6 +27229,9 @@
                     "type": "integer"
                   },
                   "max_neighbors_per_ip": {
+                    "default": 30,
+                    "maximum": 200,
+                    "minimum": 1,
                     "type": "integer"
                   },
                   "min_score": {
@@ -25088,15 +27241,25 @@
                     "type": "integer"
                   },
                   "pair_gate_enabled": {
+                    "default": true,
                     "type": "boolean"
                   },
                   "pair_gate_fallback_score": {
+                    "description": "Defaults to max(min_score, 55).",
+                    "maximum": 100,
+                    "minimum": 0,
                     "type": "integer"
                   },
                   "pair_gate_mid_min": {
+                    "default": 2,
+                    "maximum": 5,
+                    "minimum": 0,
                     "type": "integer"
                   },
                   "pair_gate_strong_min": {
+                    "default": 1,
+                    "maximum": 3,
+                    "minimum": 0,
                     "type": "integer"
                   },
                   "top_pairs": {
@@ -25133,6 +27296,128 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "analysis_window": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "clusters": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "invalid_count": {
+                      "type": "integer"
+                    },
+                    "invalid_inputs": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "ip_features": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "pair_count": {
+                      "type": "integer"
+                    },
+                    "pairs": {
+                      "items": {
+                        "additionalProperties": true,
+                        "properties": {
+                          "a": {
+                            "type": "string"
+                          },
+                          "assessment": {
+                            "additionalProperties": true,
+                            "properties": {
+                              "confidence": {
+                                "additionalProperties": true,
+                                "type": "object"
+                              },
+                              "verdict": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "b": {
+                            "type": "string"
+                          },
+                          "evidence": {
+                            "items": {
+                              "additionalProperties": true,
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "relationship_strength": {
+                            "type": "integer"
+                          },
+                          "score": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "a",
+                          "b",
+                          "relationship_strength",
+                          "assessment"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "quality": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "analysis_complete": {
+                          "type": "boolean"
+                        },
+                        "candidate_analysis_complete": {
+                          "type": "boolean"
+                        },
+                        "enrichment_complete": {
+                          "type": "boolean"
+                        },
+                        "local_context_truncated": {
+                          "type": "boolean"
+                        },
+                        "vt_report_coverage": {
+                          "type": "number"
+                        },
+                        "warning_codes": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "analysis_complete",
+                        "candidate_analysis_complete",
+                        "enrichment_complete",
+                        "warning_codes"
+                      ],
+                      "type": "object"
+                    },
+                    "status": {
+                      "const": "ok"
+                    },
+                    "valid_count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "pairs",
+                    "clusters",
+                    "quality",
+                    "invalid_count"
+                  ],
                   "type": "object"
                 }
               }
@@ -25265,7 +27550,7 @@
     },
     "/ip-relationship-jobs": {
       "post": {
-        "description": "Create asynchronous relationship analysis. 202 is acceptance, not completion. Poll job_id. misp_event_id fetches external MISP context even if include_vt=false.",
+        "description": "Requires a valid IP. VT defaults on. 202 is acceptance, not completion. Poll the returned job_id; do not resubmit. misp_event_id fetches MISP even if include_vt=false. Capture and poll in one session for subsequent optional AI pair explanation.",
         "operationId": "post_ip_relationship_jobs",
         "parameters": [
           {
@@ -25281,10 +27566,20 @@
         "requestBody": {
           "content": {
             "application/json": {
+              "example": {
+                "include_vt": false,
+                "ips": [
+                  "192.0.2.1",
+                  "192.0.2.2"
+                ]
+              },
               "schema": {
                 "additionalProperties": true,
                 "properties": {
                   "bucket_max": {
+                    "default": 450,
+                    "maximum": 2000,
+                    "minimum": 50,
                     "type": "integer"
                   },
                   "bucket_overflow_mode": {
@@ -25295,9 +27590,15 @@
                     ]
                   },
                   "candidate_limit": {
+                    "default": 500000,
+                    "maximum": 2000000,
+                    "minimum": 1000,
                     "type": "integer"
                   },
                   "candidate_work_limit": {
+                    "description": "Defaults to min(candidate_limit * 8, 2000000).",
+                    "maximum": 5000000,
+                    "minimum": 1,
                     "type": "integer"
                   },
                   "include_vt": {
@@ -25305,15 +27606,23 @@
                     "type": "boolean"
                   },
                   "ips": {
-                    "description": "IP list or comma/whitespace-separated text.",
+                    "description": "IP strings separated by whitespace, commas, semicolons or |. Up to 20000 tokens and 10000 unique valid IPs.",
+                    "examples": [
+                      [
+                        "192.0.2.1",
+                        "192.0.2.2"
+                      ]
+                    ],
                     "oneOf": [
                       {
+                        "minLength": 1,
                         "type": "string"
                       },
                       {
                         "items": {
                           "type": "string"
                         },
+                        "minItems": 1,
                         "type": "array"
                       }
                     ]
@@ -25325,6 +27634,9 @@
                     "type": "integer"
                   },
                   "max_neighbors_per_ip": {
+                    "default": 30,
+                    "maximum": 200,
+                    "minimum": 1,
                     "type": "integer"
                   },
                   "min_score": {
@@ -25344,15 +27656,25 @@
                     ]
                   },
                   "pair_gate_enabled": {
+                    "default": true,
                     "type": "boolean"
                   },
                   "pair_gate_fallback_score": {
+                    "description": "Defaults to max(min_score, 55).",
+                    "maximum": 100,
+                    "minimum": 0,
                     "type": "integer"
                   },
                   "pair_gate_mid_min": {
+                    "default": 2,
+                    "maximum": 5,
+                    "minimum": 0,
                     "type": "integer"
                   },
                   "pair_gate_strong_min": {
+                    "default": 1,
+                    "maximum": 3,
+                    "minimum": 0,
                     "type": "integer"
                   },
                   "top_pairs": {
@@ -25391,6 +27713,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "job_id": {
+                      "pattern": "^[a-f0-9]{32}$",
                       "type": "string"
                     },
                     "status": {
@@ -25507,6 +27830,16 @@
             },
             "description": "Internal failure"
           },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Requested MISP context could not be fetched."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -25525,6 +27858,7 @@
           }
         ],
         "summary": "POST /ip-relationship-jobs",
+        "x-job-access": "user_or_admin",
         "x-roles": [
           "operator",
           "admin"
@@ -25533,7 +27867,7 @@
     },
     "/ip-relationship-jobs/{job_id}": {
       "get": {
-        "description": "Poll own job (admin may inspect any). result=1 includes result when completed. States: queued,running,completed,failed,cancelled. Jobs/results are in-memory and can expire/be evicted or disappear on restart; 404 is not success.",
+        "description": "Poll own job (admin may inspect any). result=1 includes result on completed or failed. Check status_code, error, result.quality and audit_status: completed may still be pending audit; recorded confirms audit, not full coverage. Results can expire or be evicted; 404 is not success.",
         "operationId": "get_ip_relationship_jobs_job_id",
         "parameters": [
           {
@@ -25566,7 +27900,12 @@
                   "additionalProperties": true,
                   "properties": {
                     "audit_status": {
-                      "type": "string"
+                      "enum": [
+                        "pending",
+                        "recorded",
+                        "failed",
+                        "not_configured"
+                      ]
                     },
                     "created_at": {
                       "type": "number"
@@ -25584,12 +27923,152 @@
                       ]
                     },
                     "job_id": {
+                      "pattern": "^[a-f0-9]{32}$",
                       "type": "string"
                     },
                     "result": {
-                      "type": [
-                        "object",
-                        "null"
+                      "anyOf": [
+                        {
+                          "additionalProperties": true,
+                          "properties": {
+                            "analysis_window": {
+                              "additionalProperties": true,
+                              "type": "object"
+                            },
+                            "clusters": {
+                              "items": {
+                                "additionalProperties": true,
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "invalid_count": {
+                              "type": "integer"
+                            },
+                            "invalid_inputs": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "ip_features": {
+                              "additionalProperties": true,
+                              "type": "object"
+                            },
+                            "pair_count": {
+                              "type": "integer"
+                            },
+                            "pairs": {
+                              "items": {
+                                "additionalProperties": true,
+                                "properties": {
+                                  "a": {
+                                    "type": "string"
+                                  },
+                                  "assessment": {
+                                    "additionalProperties": true,
+                                    "properties": {
+                                      "confidence": {
+                                        "additionalProperties": true,
+                                        "type": "object"
+                                      },
+                                      "verdict": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "b": {
+                                    "type": "string"
+                                  },
+                                  "evidence": {
+                                    "items": {
+                                      "additionalProperties": true,
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "relationship_strength": {
+                                    "type": "integer"
+                                  },
+                                  "score": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "a",
+                                  "b",
+                                  "relationship_strength",
+                                  "assessment"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "quality": {
+                              "additionalProperties": true,
+                              "properties": {
+                                "analysis_complete": {
+                                  "type": "boolean"
+                                },
+                                "candidate_analysis_complete": {
+                                  "type": "boolean"
+                                },
+                                "enrichment_complete": {
+                                  "type": "boolean"
+                                },
+                                "local_context_truncated": {
+                                  "type": "boolean"
+                                },
+                                "vt_report_coverage": {
+                                  "type": "number"
+                                },
+                                "warning_codes": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "analysis_complete",
+                                "candidate_analysis_complete",
+                                "enrichment_complete",
+                                "warning_codes"
+                              ],
+                              "type": "object"
+                            },
+                            "status": {
+                              "const": "ok"
+                            },
+                            "valid_count": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "pairs",
+                            "clusters",
+                            "quality",
+                            "invalid_count"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": true,
+                          "properties": {
+                            "error": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "error"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
                       ]
                     },
                     "status": {
@@ -25610,7 +28089,10 @@
                   },
                   "required": [
                     "job_id",
-                    "status"
+                    "status",
+                    "status_code",
+                    "error",
+                    "audit_status"
                   ],
                   "type": "object"
                 }
@@ -25730,6 +28212,7 @@
           }
         },
         "summary": "GET /ip-relationship-jobs/{job_id}",
+        "x-job-access": "user_or_admin",
         "x-roles": [
           "operator",
           "admin"
@@ -25778,6 +28261,23 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "cancelled": {
+                      "const": true
+                    },
+                    "job_id": {
+                      "pattern": "^[a-f0-9]{32}$",
+                      "type": "string"
+                    },
+                    "status": {
+                      "const": "cancelled"
+                    }
+                  },
+                  "required": [
+                    "job_id",
+                    "status",
+                    "cancelled"
+                  ],
                   "type": "object"
                 }
               }
@@ -25844,6 +28344,36 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "cancelled": {
+                      "const": false
+                    },
+                    "job_id": {
+                      "pattern": "^[a-f0-9]{32}$",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "already_running",
+                        "already_finished"
+                      ]
+                    },
+                    "status": {
+                      "enum": [
+                        "queued",
+                        "running",
+                        "completed",
+                        "failed",
+                        "cancelled"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "job_id",
+                    "status",
+                    "cancelled",
+                    "reason"
+                  ],
                   "type": "object"
                 }
               }
@@ -25903,6 +28433,7 @@
           }
         ],
         "summary": "POST /ip-relationship-jobs/{job_id}/cancel",
+        "x-job-access": "user_or_admin",
         "x-roles": [
           "operator",
           "admin"
@@ -25911,7 +28442,7 @@
     },
     "/ips": {
       "get": {
-        "description": "Read paginated stored IP rows (ips,ips_total_count,ips_displayed_count,ips_offset,ips_limit,ips_truncated). include_vt=1 performs external enrichment, needs operator/admin and CSRF. read_mode=background is bounded to 200 display units and 1 MiB; follow page.next_offset. Domain display units are IP-role rows (empty domain counts one). CSRF is required when include_vt is enabled; this conditional is described here rather than as unconditional OpenAPI security.",
+        "description": "Read paginated stored IP rows (ips,ips_total_count,ips_displayed_count,ips_offset,ips_limit,ips_truncated). include_vt=1 performs external enrichment, needs operator/admin and CSRF. read_mode=background is bounded to 200 display units and 1 MiB; follow page.next_offset. Domain display units are IP-role rows (empty domain counts one). Use the literal query value include_vt=0 for stored-only access. Enrichment requires operator/admin and session CSRF, also in background mode.",
         "operationId": "get_ips",
         "parameters": [
           {
@@ -25963,6 +28494,9 @@
             "name": "vt_budget",
             "required": false,
             "schema": {
+              "description": "Live default: page limit. Prepared enrichment admission defaults to 200; set explicitly to control cost.",
+              "maximum": 5000,
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -25971,6 +28505,10 @@
             "name": "vt_workers",
             "required": false,
             "schema": {
+              "default": 8,
+              "description": "Live synchronous VT only.",
+              "maximum": 32,
+              "minimum": 1,
               "type": "integer"
             }
           },
@@ -26011,16 +28549,6 @@
           },
           {
             "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "description": "Prepared results/domain name substring filter.",
-              "maxLength": 253,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
             "name": "valid_only",
             "required": false,
             "schema": {
@@ -26035,16 +28563,94 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
+                  "oneOf": [
                     {
                       "additionalProperties": true,
+                      "dependentRequired": {
+                        "page": [
+                          "view_version",
+                          "snapshot"
+                        ],
+                        "snapshot": [
+                          "view_version",
+                          "page"
+                        ],
+                        "view_version": [
+                          "page",
+                          "snapshot"
+                        ]
+                      },
+                      "not": {
+                        "required": [
+                          "unchanged"
+                        ]
+                      },
                       "properties": {
+                        "all_ips_total_count": {
+                          "type": "integer"
+                        },
+                        "enrichment": {
+                          "additionalProperties": true,
+                          "type": "object"
+                        },
                         "include_vt": {
                           "type": "boolean"
                         },
                         "ips": {
                           "items": {
                             "additionalProperties": true,
+                            "properties": {
+                              "change_timestamps": {
+                                "items": {
+                                  "type": "integer"
+                                },
+                                "maxItems": 16,
+                                "type": "array"
+                              },
+                              "count": {
+                                "type": "integer"
+                              },
+                              "decoders": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "domains": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "ip": {
+                                "type": "string"
+                              },
+                              "last_ts": {
+                                "type": "number"
+                              },
+                              "record_types": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "valid": {
+                                "type": "boolean"
+                              },
+                              "vt": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "ip",
+                              "domains",
+                              "count",
+                              "last_ts",
+                              "valid"
+                            ],
                             "type": "object"
                           },
                           "type": "array"
@@ -26063,6 +28669,86 @@
                         },
                         "ips_truncated": {
                           "type": "boolean"
+                        },
+                        "page": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "displayed": {
+                              "type": "integer"
+                            },
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "next_offset": {
+                              "description": "Follow this value verbatim. Null ends this view.",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "offset": {
+                              "type": "integer"
+                            },
+                            "previous_offset": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "total": {
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "const": "ips"
+                            }
+                          },
+                          "required": [
+                            "offset",
+                            "limit",
+                            "displayed",
+                            "total",
+                            "unit",
+                            "next_offset",
+                            "previous_offset"
+                          ],
+                          "type": "object"
+                        },
+                        "snapshot": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "error_code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "generated_at": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "ready": {
+                              "const": true
+                            },
+                            "stale": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "ready",
+                            "stale"
+                          ],
+                          "type": "object"
+                        },
+                        "view_version": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -26076,7 +28762,7 @@
                       "type": "object"
                     },
                     {
-                      "additionalProperties": true,
+                      "additionalProperties": false,
                       "properties": {
                         "enrichment": {
                           "additionalProperties": true,
@@ -26084,10 +28770,79 @@
                         },
                         "page": {
                           "additionalProperties": true,
+                          "properties": {
+                            "displayed": {
+                              "type": "integer"
+                            },
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "next_offset": {
+                              "description": "Follow this value verbatim. Null ends this view.",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "offset": {
+                              "type": "integer"
+                            },
+                            "previous_offset": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "total": {
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "const": "ips"
+                            }
+                          },
+                          "required": [
+                            "offset",
+                            "limit",
+                            "displayed",
+                            "total",
+                            "unit",
+                            "next_offset",
+                            "previous_offset"
+                          ],
                           "type": "object"
                         },
                         "snapshot": {
                           "additionalProperties": true,
+                          "properties": {
+                            "error_code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "generated_at": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "ready": {
+                              "const": true
+                            },
+                            "stale": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "ready",
+                            "stale"
+                          ],
                           "type": "object"
                         },
                         "unchanged": {
@@ -26098,10 +28853,10 @@
                         }
                       },
                       "required": [
-                        "unchanged",
                         "view_version",
+                        "page",
                         "snapshot",
-                        "page"
+                        "unchanged"
                       ],
                       "type": "object"
                     }
@@ -26119,6 +28874,26 @@
                   "properties": {
                     "snapshot": {
                       "additionalProperties": true,
+                      "properties": {
+                        "error_code": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "ready": {
+                          "const": false
+                        },
+                        "stale": {
+                          "type": "boolean"
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ready"
+                      ],
                       "type": "object"
                     }
                   },
@@ -26129,7 +28904,7 @@
                 }
               }
             },
-            "description": "Prepared snapshot not ready; retain prior UI data with a warning."
+            "description": "Snapshot not ready. Keep prior rows marked stale; do not treat as empty success."
           },
           "400": {
             "content": {
@@ -26253,6 +29028,18 @@
           }
         },
         "summary": "GET /ips",
+        "x-include-vt-access": {
+          "roles": [
+            "operator",
+            "admin"
+          ],
+          "security": [
+            {
+              "csrf": [],
+              "session": []
+            }
+          ]
+        },
         "x-roles": [
           "viewer",
           "operator",
@@ -26305,6 +29092,49 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "attribute_count": {
+                      "type": "integer"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "event_id": {
+                      "type": "integer"
+                    },
+                    "event_info": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "invalid_values": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "ips": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "misp_context": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "status": {
+                      "const": "ok"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "event_id",
+                    "count",
+                    "ips",
+                    "misp_context"
+                  ],
                   "type": "object"
                 }
               }
@@ -26437,7 +29267,7 @@
     },
     "/misp/search": {
       "get": {
-        "description": "External MISP lookup by value; requires operator/admin and CSRF even on GET.",
+        "description": "External MISP lookup by value; requires operator/admin and CSRF even on GET. Prefer POST to avoid URL logs. HTTPS verifies the configured CA or system trust; redirects are not followed.",
         "operationId": "get_misp_search",
         "parameters": [
           {
@@ -26455,6 +29285,36 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "attributes": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "query": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "const": "ok"
+                    },
+                    "type_attribute": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "query",
+                    "count",
+                    "attributes"
+                  ],
                   "type": "object"
                 }
               }
@@ -26585,7 +29445,7 @@
         ]
       },
       "post": {
-        "description": "External MISP lookup by value; requires operator/admin and CSRF even on GET.",
+        "description": "External MISP lookup by value; requires operator/admin and CSRF even on GET. Prefer POST to avoid URL logs. HTTPS verifies the configured CA or system trust; redirects are not followed.",
         "operationId": "post_misp_search",
         "parameters": [
           {
@@ -26623,6 +29483,36 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "attributes": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "query": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "const": "ok"
+                    },
+                    "type_attribute": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "query",
+                    "count",
+                    "attributes"
+                  ],
                   "type": "object"
                 }
               }
@@ -26763,6 +29653,35 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
+                  "properties": {
+                    "components": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "info": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "openapi": {
+                      "type": "string"
+                    },
+                    "paths": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "servers": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "openapi",
+                    "info",
+                    "paths"
+                  ],
                   "type": "object"
                 }
               }
@@ -26922,10 +29841,11 @@
                 ],
                 "properties": {
                   "domain": {
+                    "minLength": 1,
                     "type": "string"
                   },
                   "domains": {
-                    "description": "Complete desired list, not an append. Keep all existing target identities/options. Removal purges history.",
+                    "description": "Subset of configured targets, NOT a config replacement. Copy typed entries from GET /config.",
                     "items": {
                       "oneOf": [
                         {
@@ -26948,6 +29868,62 @@
                               "then": {
                                 "required": [
                                   "dht_public_key"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "properties": {
+                                  "ens_decode": {
+                                    "const": "hex_xor32_ipv4"
+                                  },
+                                  "type": {
+                                    "const": "ENS"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "ens_decode"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "ens_node": {
+                                    "const": ""
+                                  },
+                                  "ens_options": {
+                                    "anyOf": [
+                                      {
+                                        "maxProperties": 0,
+                                        "type": "object"
+                                      },
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "pattern": "^\\s*(?:\\{\\s*\\})?\\s*$",
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "ens_resolver": {
+                                    "const": ""
+                                  },
+                                  "ens_text_key": {
+                                    "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                    "type": "string"
+                                  },
+                                  "ens_xor_byte": {
+                                    "const": ""
+                                  },
+                                  "name": {
+                                    "maxLength": 128,
+                                    "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "ens_text_key"
                                 ]
                               }
                             }
@@ -27018,6 +29994,7 @@
                               "type": "string"
                             },
                             "ens_decode": {
+                              "description": "See GET /decoders. hex_xor32_ipv4 is ENS-only: ASCII .eth name (max 128), explicit key, saved RPC, no node/resolver/XOR/option overrides. Not authentication.",
                               "type": "string"
                             },
                             "ens_node": {
@@ -27030,6 +30007,7 @@
                               "type": "string"
                             },
                             "ens_text_key": {
+                              "description": "Case-sensitive record key. Preserve it on round trips. Required for hex_xor32_ipv4.",
                               "type": "string"
                             },
                             "ens_xor_byte": {
@@ -27068,6 +30046,7 @@
                       ]
                     },
                     "maxItems": 64,
+                    "minItems": 1,
                     "type": "array"
                   },
                   "servers": {
@@ -27093,13 +30072,14 @@
                   "additionalProperties": true,
                   "properties": {
                     "job_id": {
+                      "pattern": "^[a-f0-9]{32}$",
                       "type": "string"
                     },
                     "requested": {
-                      "type": "boolean"
+                      "const": true
                     },
                     "status": {
-                      "type": "string"
+                      "const": "ok"
                     }
                   },
                   "required": [
@@ -27286,7 +30266,7 @@
             "name": "q",
             "required": false,
             "schema": {
-              "description": "Prepared results/domain name substring filter.",
+              "description": "Prepared mode only: domain name substring.",
               "maxLength": 253,
               "type": "string"
             }
@@ -27319,12 +30299,116 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
+                  "oneOf": [
                     {
                       "additionalProperties": true,
+                      "dependentRequired": {
+                        "page": [
+                          "view_version",
+                          "snapshot"
+                        ],
+                        "snapshot": [
+                          "view_version",
+                          "page"
+                        ],
+                        "view_version": [
+                          "page",
+                          "snapshot"
+                        ]
+                      },
+                      "not": {
+                        "required": [
+                          "unchanged"
+                        ]
+                      },
                       "properties": {
                         "domain_meta": {
+                          "additionalProperties": {
+                            "additionalProperties": true,
+                            "properties": {
+                              "dht_observation": {
+                                "additionalProperties": true,
+                                "type": "object"
+                              },
+                              "ens_watch_attempt": {
+                                "additionalProperties": true,
+                                "properties": {
+                                  "observed_at": {
+                                    "type": "integer"
+                                  },
+                                  "reason": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "status": {
+                                    "enum": [
+                                      "ok",
+                                      "error"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "observed_at",
+                                  "reason"
+                                ],
+                                "type": "object"
+                              },
+                              "nxdomain_active": {
+                                "type": "boolean"
+                              },
+                              "rpc_observation": {
+                                "additionalProperties": true,
+                                "type": "object"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "object"
+                        },
+                        "page": {
                           "additionalProperties": true,
+                          "properties": {
+                            "displayed": {
+                              "type": "integer"
+                            },
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "next_offset": {
+                              "description": "Follow this value verbatim. Null ends this view.",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "offset": {
+                              "type": "integer"
+                            },
+                            "previous_offset": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "total": {
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "const": "domains"
+                            }
+                          },
+                          "required": [
+                            "offset",
+                            "limit",
+                            "displayed",
+                            "total",
+                            "unit",
+                            "next_offset",
+                            "previous_offset"
+                          ],
                           "type": "object"
                         },
                         "results": {
@@ -27332,8 +30416,128 @@
                           "type": "object"
                         },
                         "results_agg": {
-                          "additionalProperties": true,
+                          "additionalProperties": {
+                            "additionalProperties": true,
+                            "properties": {
+                              "decoded_endpoints": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "decoded_ips": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "dht_record": {
+                                "additionalProperties": true,
+                                "type": "object"
+                              },
+                              "dht_sequences": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "ens_watch": {
+                                "additionalProperties": true,
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "text_key": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "text_key"
+                                ],
+                                "type": "object"
+                              },
+                              "method_summary": {
+                                "type": "string"
+                              },
+                              "record_types": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "rpc_record": {
+                                "additionalProperties": true,
+                                "type": "object"
+                              },
+                              "servers": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "ts": {
+                                "type": "integer"
+                              },
+                              "type": {
+                                "type": "string"
+                              },
+                              "values": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "values",
+                              "decoded_ips",
+                              "ts"
+                            ],
+                            "type": "object"
+                          },
                           "type": "object"
+                        },
+                        "results_total_count": {
+                          "type": "integer"
+                        },
+                        "snapshot": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "error_code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "generated_at": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "ready": {
+                              "const": true
+                            },
+                            "stale": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "ready",
+                            "stale"
+                          ],
+                          "type": "object"
+                        },
+                        "view_version": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -27343,7 +30547,7 @@
                       "type": "object"
                     },
                     {
-                      "additionalProperties": true,
+                      "additionalProperties": false,
                       "properties": {
                         "enrichment": {
                           "additionalProperties": true,
@@ -27351,10 +30555,79 @@
                         },
                         "page": {
                           "additionalProperties": true,
+                          "properties": {
+                            "displayed": {
+                              "type": "integer"
+                            },
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "next_offset": {
+                              "description": "Follow this value verbatim. Null ends this view.",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "offset": {
+                              "type": "integer"
+                            },
+                            "previous_offset": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "total": {
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "const": "domains"
+                            }
+                          },
+                          "required": [
+                            "offset",
+                            "limit",
+                            "displayed",
+                            "total",
+                            "unit",
+                            "next_offset",
+                            "previous_offset"
+                          ],
                           "type": "object"
                         },
                         "snapshot": {
                           "additionalProperties": true,
+                          "properties": {
+                            "error_code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "generated_at": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "ready": {
+                              "const": true
+                            },
+                            "stale": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "ready",
+                            "stale"
+                          ],
                           "type": "object"
                         },
                         "unchanged": {
@@ -27365,10 +30638,10 @@
                         }
                       },
                       "required": [
-                        "unchanged",
                         "view_version",
+                        "page",
                         "snapshot",
-                        "page"
+                        "unchanged"
                       ],
                       "type": "object"
                     }
@@ -27386,6 +30659,26 @@
                   "properties": {
                     "snapshot": {
                       "additionalProperties": true,
+                      "properties": {
+                        "error_code": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "ready": {
+                          "const": false
+                        },
+                        "stale": {
+                          "type": "boolean"
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ready"
+                      ],
                       "type": "object"
                     }
                   },
@@ -27396,7 +30689,7 @@
                 }
               }
             },
-            "description": "Prepared snapshot not ready; retain prior UI data with a warning."
+            "description": "Snapshot not ready. Keep prior rows marked stale; do not treat as empty success."
           },
           "400": {
             "content": {
@@ -27705,11 +30998,61 @@
                 "properties": {
                   "alerts": {
                     "additionalProperties": true,
+                    "properties": {
+                      "api_key": {
+                        "type": "string",
+                        "writeOnly": true
+                      },
+                      "misp_ca_bundle": {
+                        "description": "Absolute server-side PEM CA file, up to 2 MiB. Blank preserves the saved value.",
+                        "type": "string",
+                        "writeOnly": true
+                      },
+                      "misp_remove_on_absent": {
+                        "type": "boolean"
+                      },
+                      "misp_url": {
+                        "type": "string",
+                        "writeOnly": true
+                      },
+                      "push_event_id": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer"
+                          }
+                        ]
+                      },
+                      "teams_webhook": {
+                        "type": "string",
+                        "writeOnly": true
+                      },
+                      "vt_api_key": {
+                        "type": "string",
+                        "writeOnly": true
+                      },
+                      "vt_cache_ttl_days": {
+                        "maximum": 3650,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
                     "type": "object"
                   },
                   "clear_fields": {
                     "items": {
-                      "type": "string"
+                      "enum": [
+                        "vt_api_key",
+                        "api_key",
+                        "misp_key",
+                        "misp_url",
+                        "misp_ca_bundle",
+                        "teams_webhook",
+                        "DEFAULT_SNS_PROXY_HOSTS",
+                        "DEFAULT_SOLAR_PROXY_HOSTS"
+                      ]
                     },
                     "type": "array"
                   },
@@ -27912,11 +31255,61 @@
                 "properties": {
                   "alerts": {
                     "additionalProperties": true,
+                    "properties": {
+                      "api_key": {
+                        "type": "string",
+                        "writeOnly": true
+                      },
+                      "misp_ca_bundle": {
+                        "description": "Absolute server-side PEM CA file, up to 2 MiB. Blank preserves the saved value.",
+                        "type": "string",
+                        "writeOnly": true
+                      },
+                      "misp_remove_on_absent": {
+                        "type": "boolean"
+                      },
+                      "misp_url": {
+                        "type": "string",
+                        "writeOnly": true
+                      },
+                      "push_event_id": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer"
+                          }
+                        ]
+                      },
+                      "teams_webhook": {
+                        "type": "string",
+                        "writeOnly": true
+                      },
+                      "vt_api_key": {
+                        "type": "string",
+                        "writeOnly": true
+                      },
+                      "vt_cache_ttl_days": {
+                        "maximum": 3650,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
                     "type": "object"
                   },
                   "clear_fields": {
                     "items": {
-                      "type": "string"
+                      "enum": [
+                        "vt_api_key",
+                        "api_key",
+                        "misp_key",
+                        "misp_url",
+                        "misp_ca_bundle",
+                        "teams_webhook",
+                        "DEFAULT_SNS_PROXY_HOSTS",
+                        "DEFAULT_SOLAR_PROXY_HOSTS"
+                      ]
                     },
                     "type": "array"
                   },

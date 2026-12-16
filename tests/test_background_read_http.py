@@ -74,6 +74,8 @@ def test_successful_domain_mutation_fences_previous_publications():
 
 @pytest.mark.parametrize('kind,method', [('results', '_handle_results'), ('ips', '_handle_ips'), ('domains', '_handle_domain_analysis')])
 def test_prepared_pages_are_bounded_and_unchanged_reads_omit_rows(kind, method):
+    from jsonschema import Draft202012Validator
+    from http_api.openapi import openapi_document
     from http_api.read_source import build_read_views
     current = {f'{i:04}.test': {'r': {'type': 'A', 'values': ['8.8.8.8'], 'ts': 1}} for i in range(250)}
     data = build_read_views((current, {}, []))
@@ -94,6 +96,14 @@ def test_prepared_pages_are_bounded_and_unchanged_reads_omit_rows(kind, method):
     same = json.loads(h.wfile.getvalue())
     assert same['unchanged'] is True
     assert not any(key in same for key in ('ips', 'domains', 'results_agg'))
+    path = {'results': '/results', 'ips': '/ips', 'domains': '/domain-analysis'}[kind]
+    operation = openapi_document()['paths'][path]['get']
+    validator = Draft202012Validator(operation['responses']['200']['content']['application/json']['schema'])
+    validator.validate(first)
+    validator.validate(same)
+    assert not validator.is_valid({**same, 'page': {}})
+    assert not validator.is_valid({**first, 'page': {**first['page'], 'unit': 'unknown'}})
+    assert not validator.is_valid({**first, 'unchanged': True})
     qs['offset'] = [str(first['page']['next_offset'])]
     h = request(model)
     getattr(h, method)(qs)
