@@ -59,10 +59,18 @@ test('Verify exposes required inputs and eligibility, lazily pages evidence with
   await expect(page.locator('#domainVerifyIpTable tbody tr')).toHaveCount(0);
   const bounded = async () => expect(await page.locator('#domainverify *').count()).toBeLessThanOrEqual(500);
   await bounded();
+  const viewport = page.viewportSize();
   for(const [id,count] of [['verifyCandidates',50],['verifyServers',70],['verifyIps',600]]) {
     await page.locator(`#${id} > summary`).click();
     const panel = page.locator('#'+id);
     await expect(panel.locator('tbody tr').first()).toBeVisible();
+    await page.setViewportSize({width:360,height:800});
+    expect(await panel.evaluate(el => {
+      const cells = el.querySelector('tbody tr').cells;
+      return document.documentElement.scrollWidth <= innerWidth &&
+        [...cells].every(td => td.scrollWidth <= td.clientWidth + 1 && td.getBoundingClientRect().right <= innerWidth);
+    }), id).toBe(true);
+    await page.setViewportSize(viewport);
     let seen = 0;
     while(true) {
       seen += await panel.locator('tbody tr').count();
@@ -75,6 +83,9 @@ test('Verify exposes required inputs and eligibility, lazily pages evidence with
   }
   await page.locator('#verifyRaw > summary').click();
   await expect(page.locator('#verifyRaw pre')).toContainText('bounded.test');
+  await page.setViewportSize({width:360,height:800});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.setViewportSize(viewport);
   expect(JSON.parse(await page.locator('#verifyRaw pre').textContent())).toEqual(payload);
   await bounded();
   expect(requests).toHaveLength(1);

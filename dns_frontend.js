@@ -59,6 +59,11 @@ window.TraceAuth?.onInvalidated?.(() => {
   closeTargetDetail(false);
   preparedViews.clear();
   statusPageRows.clear();
+  if(statusFilter) statusFilter.value = '';
+  for(const id of ['statusMatches','statusEmpty']) document.getElementById(id)?.replaceChildren();
+  uiOverview.statusRows = uiOverview.managedIps = uiOverview.withIps = null;
+  uiOverview.lastRefreshLocal = '—';
+  updateOverviewPanel();
   document.getElementById('ipDetail')?.remove();
   for(const id of ['resultsTable', 'ipsTable', 'validIpsTable', 'domainDomainStatsTable']){
     const body = document.querySelector('#' + id + ' tbody');
@@ -85,7 +90,7 @@ window.TraceAuth?.onInvalidated?.(() => {
   window.DOMAIN_VERIFY_LAST = null;
 });
 
-function setSectionRefreshStatus(section, text){
+function setSectionRefreshStatus(section, text, stale){
   const parent = document.getElementById(section);
   if(!parent) return;
   let status = document.getElementById(section + '-refresh-status');
@@ -96,6 +101,7 @@ function setSectionRefreshStatus(section, text){
     parent.prepend(status);
   }
   status.textContent = text;
+  if(stale !== undefined) status.classList.toggle('is-stale', stale);
 }
 
 const sectionRefreshOwners = new Map();
@@ -118,7 +124,7 @@ function preparedStatus(owner){
   const s = j.snapshot || {};
   const time = s.generated_at ? formatUnixTsLocal(s.generated_at) : 'unknown time';
   setSectionRefreshStatus(owner.section, `Snapshot from ${time}${s.stale ? ' (stale)' : ''}; source checks are periodic.` +
-    (j.enrichment ? ` VT: ${j.enrichment.status}.` : ''));
+    (j.enrichment ? ` VT: ${j.enrichment.status}.` : ''), !!s.stale);
 }
 function completePreparedRender(owner){
   if(!isSectionRefreshCurrent(owner)) return;
@@ -134,7 +140,7 @@ function preparedResponseHandled(owner){
   const j = owner.payload || {};
   if(j.snapshot && j.snapshot.ready === false){
     const previous = preparedViews.get(owner.section);
-    setSectionRefreshStatus(owner.section, 'Preparing snapshot... Previous data retained. ' + (previous ? previous.status : ''));
+    setSectionRefreshStatus(owner.section, 'Preparing snapshot...' + (previous ? ' Previous data retained. ' + previous.status : ''), !!previous);
     return true;
   }
   if(j.unchanged){
@@ -215,7 +221,7 @@ function failSectionRefresh(owner, error){
     const oversize = error?.status === 422;
     setSectionRefreshStatus(owner.section, oversize
       ? 'Prepared entry is too large (422). Previous data retained. Use the full JSON download below; no automatic fallback.'
-      : 'Data may be stale. Refresh failed; will retry on the next refresh.');
+      : 'Data may be stale. Refresh failed; will retry on the next refresh.', true);
   }
 }
 
@@ -224,7 +230,7 @@ function cancelSectionRefreshes(exceptSection){
     if(owner.section === exceptSection) continue;
     owner.controller.abort();
     owner.feedbackScope?.invalidate();
-    setSectionRefreshStatus(owner.section, 'Data may be stale. Refresh paused while hidden.');
+    setSectionRefreshStatus(owner.section, 'Data may be stale. Refresh paused while hidden.', true);
     sectionRefreshOwners.delete(owner.section);
   }
 }
@@ -303,6 +309,15 @@ function showSection(name){
     validips:'Monitoring / Valid IPs', query:'Lookup / Query', domainverify:'Lookup / Domain Verify',
     domainanalysis:'Analysis / Domains', ipintel:'Analysis / IP relationships', settings:'Operations / Settings',
     delivery:'Operations / Delivery'})[name];
+  if(currentView) document.title = currentView.textContent + ' · TraceDNS';
+  const menu = document.getElementById(SECTION_BUTTON_MAP[name]);
+  if(menu?.parentElement && menu.getClientRects?.().length){
+    const nav = menu.closest('nav');
+    if(nav && nav.scrollWidth > nav.clientWidth){
+      const box = menu.getBoundingClientRect();
+      if(box.left < 0 || box.right > nav.clientWidth) nav.scrollLeft += (box.left + box.right - nav.clientWidth) / 2;
+    }
+  }
   const overview = document.getElementById('overviewGrid');
   if(overview) overview.hidden = name !== 'status';
   triggerSectionRefresh(name);
@@ -316,6 +331,95 @@ document.getElementById('menuDomainAnalysis').onclick = ()=> showSection('domain
 document.getElementById('menuIpIntel').onclick = ()=> showSection('ipintel');
 document.getElementById('menuIPs').onclick = ()=> showSection('ips');
 document.getElementById('menuValidIPs').onclick = ()=> showSection('validips');
+
+// Mirror the actual menu at open time; never keep a second list of permissions or actions.
+function installWorkspacePicker(){
+  const dialog = document.getElementById('workspacePicker');
+  if(!dialog?.showModal) return;
+  const trigger = document.getElementById('switchWorkspace');
+  const search = document.getElementById('pickerSearch');
+  const options = document.getElementById('pickerOptions');
+  const account = document.getElementById('accountMenu');
+  const available = button => !window.TraceAuth?.accessInvalidated && document.body.dataset.role &&
+    !button.disabled && button.getClientRects().length > 0;
+  let index = 0;
+  function highlight(next){
+    const buttons = options.children;
+    if(!buttons.length) return;
+    buttons[index]?.setAttribute('aria-selected','false');
+    index = (next + buttons.length) % buttons.length;
+    buttons[index].setAttribute('aria-selected','true');
+    search.setAttribute('aria-activedescendant', buttons[index].id);
+    buttons[index].scrollIntoView({block:'nearest'});
+  }
+  function populate(){
+    options.replaceChildren();
+    search.removeAttribute('aria-activedescendant');
+    const term = search.value.trim().toLowerCase();
+    for(const menu of document.querySelectorAll('.workspace-nav button')){
+      if(!available(menu)) continue;
+      const group = menu.parentElement.querySelector('span').textContent;
+      const label = menu.innerText.trim();
+      if(!`${group} ${label}`.toLowerCase().includes(term)) continue;
+      const item = viewNode('button');
+      item.type = 'button'; item.id = 'jump-' + menu.id;
+      item.setAttribute('role','option'); item.tabIndex = -1;
+      item.setAttribute('aria-selected','false');
+      item.append(menu.querySelector('svg').cloneNode(true), viewNode('span',label), viewNode('small',group));
+      item.onclick = () => {
+        if(!dialog.open || !item.isConnected || !available(menu)) return;
+        dialog.close();
+        menu.click();
+        const heading = document.querySelector('.section.active > h3');
+        heading.tabIndex = -1;
+        heading.focus({preventScroll:true});
+      };
+      options.appendChild(item);
+    }
+    document.getElementById('pickerEmpty').hidden = options.childElementCount > 0;
+    highlight(0);
+  }
+  function open(){
+    if(window.TraceAuth?.accessInvalidated || !document.body.dataset.role || document.querySelector('dialog[open]')) return;
+    account.open = false;
+    search.value = '';
+    dialog.showModal();
+    populate();
+  }
+  document.querySelector('.workspace-nav').addEventListener('click', event => {
+    if(event.target.closest('button')) window.scrollTo(0,0);
+  });
+  trigger.disabled = false;
+  trigger.onclick = open;
+  document.getElementById('pickerClose').onclick = () => dialog.close();
+  dialog.onclose = () => { if(!dialog.open) options.replaceChildren(); };
+  search.oninput = populate;
+  search.onkeydown = event => {
+    if(event.isComposing) return;
+    if(event.key === 'Escape') { event.preventDefault(); dialog.close(); }
+    if(event.key === 'Enter') options.children[index]?.click();
+    if(event.key === 'ArrowUp' || event.key === 'ArrowDown'){
+      event.preventDefault();
+      highlight(index + (event.key === 'ArrowDown' ? 1 : -1));
+    }
+  };
+  document.addEventListener('keydown', event => {
+    if(event.key === 'Escape' && account.open){ account.open = false; account.querySelector('summary').focus(); }
+    if((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k'){
+      if(event.target.closest('input, textarea, select, [contenteditable], dialog') || event.isComposing) return;
+      event.preventDefault(); open();
+    }
+  });
+  document.addEventListener('click', event => { if(account.open && !account.contains(event.target)) account.open = false; });
+  window.TraceAuth?.onInvalidated?.(() => { dialog.close(); trigger.disabled = true; });
+}
+installWorkspacePicker();
+
+document.getElementById('statusOpenVerify')?.addEventListener('click', () => {
+  if(window.TraceAuth?.accessInvalidated || !['admin','operator'].includes(window.TraceAuth?.user?.role)) return;
+  document.getElementById('menuDomainVerify').click();
+  document.getElementById('verifyDomainName').focus();
+});
 
 function openViewAnchor(){
   const hash = window.location.hash;
@@ -2708,6 +2812,7 @@ window.TraceDeliveryHealth.install({window, document});
 const uiOverview = {
   configured: null,
   statusRows: null,
+  withIps: null,
   managedIps: null,
   allIps: null,
   validIps: null,
@@ -2725,6 +2830,10 @@ function updateOverviewPanel(){
   set('metricConfigured', count(uiOverview.configured));
   set('metricStatusRows', count(uiOverview.statusRows));
   set('metricDecoded', count(uiOverview.managedIps));
+  const total = statusPageRows.size;
+  set('metricWithIps', uiOverview.withIps == null ? '—' : `${uiOverview.withIps} / ${total}`);
+  const portion = total ? 100 * uiOverview.withIps / total : 0;
+  document.getElementById('coverageArc')?.setAttribute('stroke-dasharray', `${portion} 100`);
   set('metricIps', count(uiOverview.allIps));
   set('metricValidIps', count(uiOverview.validIps));
   set('metricUpdated', uiOverview.lastRefreshLocal);
@@ -3197,7 +3306,8 @@ function addDomainRow(obj, metadata){
 
   const tdBtn = document.createElement('td');
   const del = document.createElement('button'); 
-  del.textContent='🗑️ Remove'; 
+  del.textContent = 'Remove';
+  del.className = 'remove-target';
   del.title = 'Remove this domain';
   del.onclick = async ()=> { 
     if(!window.confirm(`Remove ${inp.value || 'this target'} and save the current settings?`)) return;
@@ -3675,10 +3785,14 @@ function managedIpsForResult(info){
   const values = Array.isArray(info.values) ? info.values : [];
   const decoded = Array.isArray(info.decoded_ips) ? info.decoded_ips : [];
   const type = String(info.type || 'A').toUpperCase();
-  if(['DHT', 'TXT', 'RPC', 'ENS', 'SNS'].includes(type)) return decoded;
-  // Mixed aggregates do not retain which raw values came from text records.
-  if(info.record_types?.includes('ENS') || info.record_types?.includes('SNS')) return decoded;
-  return type === 'A' ? values : values.concat(decoded);
+  if(type === 'A') return values;
+  if(type === 'AAAA') return values.concat(decoded);
+  // Only address records have raw IPs. Mixed rows can also hold untrusted text;
+  // never promote an unattributed raw value to a managed IP.
+  if(type === 'MIXED' && info.record_types?.length && info.record_types.every(t => t === 'A' || t === 'AAAA')){
+    return values.concat(decoded);
+  }
+  return decoded;
 }
 
 function rpcEvidenceText(info, observation){
@@ -3816,6 +3930,30 @@ function reconcilePreparedRows(tbody, items, createRow, timeCell, commits=null){
 
 const statusPageRows = new Map();
 let selectedTarget = null;
+const statusFilter = document.getElementById('statusFilter');
+function filterStatusPage(){
+  if(!statusFilter || window.TraceAuth?.accessInvalidated) return;
+  const term = statusFilter.value.trim().toLowerCase();
+  let shown = 0;
+  for(const [domain, entry] of statusPageRows){
+    const match = !term || domain.toLowerCase().includes(term) ||
+      managedIpsForResult(entry.info).some(ip => String(ip).toLowerCase().includes(term));
+    entry.row.hidden = !match;
+    if(match) shown++;
+    else if(selectedTarget?.domain === domain) closeTargetDetail(false);
+  }
+  const count = document.getElementById('statusMatches');
+  count.textContent = term ? `${shown} of ${statusPageRows.size} on page` : '';
+  const empty = document.getElementById('statusEmpty');
+  empty.hidden = shown > 0;
+  empty.textContent = shown ? '' : term ? 'No matching targets on this page. Clear the filter or change pages.'
+    : 'No targets in this snapshot. Recorded observations will appear here.';
+}
+statusFilter?.addEventListener('input', () => {
+  // An unread page is not an empty search result.
+  if(preparedViews.has('status')) filterStatusPage();
+});
+
 function viewNode(tag, text){
   const node = document.createElement(tag);
   if(text !== undefined) node.textContent = text;
@@ -3847,6 +3985,7 @@ function statusObservation(info, meta){
 }
 function closeTargetDetail(restoreFocus = true){
   const previous = selectedTarget;
+  previous?.opener?.setAttribute('aria-expanded','false');
   selectedTarget = null;
   historyView.reset();
   if(previous?.controller) previous.controller.abort();
@@ -3860,13 +3999,16 @@ function openTargetDetail(domain, opener, focus = true){
   if(window.TraceAuth?.accessInvalidated) return;
   const entry = statusPageRows.get(domain) || {info:{}, meta:{}, snapshot:'unknown'};
   closeTargetDetail(false);
-  const selection = selectedTarget = {domain, ...entry, opener, controller:null};
+  opener?.setAttribute('aria-expanded','true');
+  const selection = selectedTarget = {domain, info:entry.info, meta:entry.meta, snapshot:entry.snapshot, opener, controller:null};
   const panel = document.getElementById('targetDetail');
   const heading = viewNode('h4', domain); heading.id = 'targetDetailHeading'; heading.tabIndex = -1;
   const close = viewNode('button', 'Close details'); close.id = 'closeTargetDetail'; close.onclick = () => closeTargetDetail();
   const when = viewNode('p', 'Last observed: '+formatUnixTsLocal(entry.info.ts)); when.id = 'targetObserved';
   const update = viewNode('button', 'Update selected details from current page'); update.id = 'targetDetailUpdate'; update.hidden = true;
-  update.onclick = () => openTargetDetail(domain, opener);
+  update.onclick = () => {
+    if(selectedTarget === selection) openTargetDetail(domain, selection.opener);
+  };
   panel.append(heading, close, when, viewNode('p', 'Status snapshot: '+entry.snapshot),
     viewNode('p', statusObservation(entry.info, entry.meta)), update);
   panel.appendChild(lazyViewDetails('Observations, managed IPs and decoders', body => {
@@ -3954,16 +4096,20 @@ async function refreshResults(){
     const domains = Array.from(new Set([...Object.keys(resultsAgg), ...Object.keys(domainMeta).filter(d=>domainMeta[d] && domainMeta[d].dht_observation)])).sort();
     const managedSet = new Set();
 
-    domains.forEach(d=>{
+    let withIps = 0;
+    const rows = domains.slice(0, 200);
+    const items = rows.map(d=>{
       const info = resultsAgg[d] || {};
-      const managedIps = managedIpsForResult(info);
-      managedIps.forEach(ip=>{
-        const s = String(ip || '').trim();
-        if(s) managedSet.add(s);
-      });
+      const ips = managedIpsForResult(info);
+      let hasIp = false;
+      for(const ip of ips){
+        const value = String(ip || '').trim();
+        if(value){ managedSet.add(value); hasIp = true; }
+      }
+      if(hasIp) withIps++;
+      return {key:d, time:info.ts,
+        content:{info:rowContentWithoutTime(info, 'ts'), meta:domainMeta[d] || {}}};
     });
-    const items = domains.map(d=>({key:d, time:(resultsAgg[d] || {}).ts,
-      content:{info:rowContentWithoutTime(resultsAgg[d] || {}, 'ts'), meta:domainMeta[d] || {}}}));
     reconcilePreparedRows(tbody, items, item=>{
       const d = item.key;
       const info = resultsAgg[d] || {};
@@ -3972,29 +4118,49 @@ async function refreshResults(){
       const name = viewNode('td', d); name.className = 'target-name';
       applyNxdomainLifecycleStyle(name, meta, d);
       const observation = viewNode('td', statusObservation(info, meta)); observation.className = 'observation-cell';
+      if(meta.nxdomain_active || meta.dns_error_only_active || meta.ens_watch_attempt?.status === 'error' ||
+         meta.rpc_observation?.status === 'error' || meta.dht_observation?.status === 'error'){
+        observation.classList.add('observation-warning');
+      }else if(!info.ts) observation.classList.add('observation-unknown');
       const ips = managedIpsForResult(info);
       const managed = viewNode('td', ips.length ? ips.slice(0,3).join(' · ') + (ips.length > 3 ? ` · +${ips.length-3} (see details)` : '') : 'None recorded');
       managed.className = 'managed-summary';
       const action = viewNode('td');
       const details = viewNode('button', 'Details'); details.setAttribute('aria-controls','targetDetail');
-      details.onclick = () => openTargetDetail(d, details);
+      details.setAttribute('aria-expanded','false');
+      details.onclick = () => {
+        if(statusPageRows.get(d)?.row === tr && !tr.hidden) openTargetDetail(d, details);
+      };
       action.appendChild(details);
-      for(const cell of [name, viewNode('td', info.type || (meta.dht_observation ? 'DHT' : 'Unknown')), observation,
+      const type = viewNode('td');
+      const badge = viewNode('span', info.type || (meta.dht_observation ? 'DHT' : 'Unknown'));
+      badge.className = 'record-type';
+      type.appendChild(badge);
+      for(const cell of [name, type, observation,
         managed, viewNode('td', formatUnixTsLocal(info.ts)), action]) tr.appendChild(cell);
       return tr;
     }, 4);
     statusPageRows.clear();
-    for(const d of domains.slice(0,200)) statusPageRows.set(d, {info:resultsAgg[d] || {}, meta:domainMeta[d] || {},
-      snapshot:formatUnixTsLocal(j.snapshot?.generated_at)});
+    for(const d of rows) statusPageRows.set(d, {info:resultsAgg[d] || {}, meta:domainMeta[d] || {},
+      row:tbody._preparedRows.get(d).row, snapshot:formatUnixTsLocal(j.snapshot?.generated_at)});
+    const previousPage = preparedViews.get('status')?.page;
+    if(statusFilter && previousPage && j.page && previousPage.offset !== j.page.offset) statusFilter.value = '';
+    // Rebind the selection before the filter can close it on a changed IP.
     if(selectedTarget){
       const current = statusPageRows.get(selectedTarget.domain);
       if(!current) closeTargetDetail(false);
-      else if(JSON.stringify(current.info) !== JSON.stringify(selectedTarget.info) || JSON.stringify(current.meta) !== JSON.stringify(selectedTarget.meta)){
-        document.getElementById('targetDetailUpdate').hidden = false;
+      else {
+        selectedTarget.opener = current.row.querySelector('button');
+        selectedTarget.opener.setAttribute('aria-expanded','true');
+        if(JSON.stringify(current.info) !== JSON.stringify(selectedTarget.info) || JSON.stringify(current.meta) !== JSON.stringify(selectedTarget.meta)){
+          document.getElementById('targetDetailUpdate').hidden = false;
+        }
       }
     }
+    filterStatusPage();
     uiOverview.statusRows = j.results_total_count ?? (j.page && j.page.total) ?? domains.length;
     uiOverview.managedIps = managedSet.size;
+    uiOverview.withIps = withIps;
     touchOverviewTs('status');
     completePreparedRender(owner);
   }catch(e){
@@ -4203,7 +4369,8 @@ async function refreshValidIPs(){
 
   document.getElementById('pauseRefreshBtn').onclick = function(){
     manualPause = !manualPause;
-    this.textContent = manualPause ? '▶ Resume Auto-Refresh' : '⏸ Pause Auto-Refresh';
+    this.textContent = manualPause ? 'Resume auto-refresh' : 'Pause auto-refresh';
+    this.setAttribute('aria-pressed', String(manualPause));
     updateRefreshStateBadge();
     if(!manualPause){ triggerSectionRefresh(getActiveSectionId()); }
   };

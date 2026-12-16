@@ -6,7 +6,7 @@
 <script defer src="/security_ui.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DNS Monitor</title>
+<title>Current Status · TraceDNS</title>
 <link rel="stylesheet" href="/dns_frontend.css">
 <link rel="stylesheet" href="/local_ai_frontend.css">
 
@@ -18,28 +18,62 @@
 <a class="skip-link" href="#workspace">Skip to current view</a>
 <div class="container">
 <header class="workspace-header">
-  <h1>TraceDNS</h1>
+  <h1><svg class="trace-mark" aria-hidden="true" width="32" height="34" viewBox="0 0 32 34" fill="none">
+      <path d="M3 10 16 2l13 8v14l-13 8-13-8Z" stroke="#4be3c3" stroke-width="2.3" stroke-linejoin="round"/>
+      <path d="m3 10 13 8 13-8M16 18v14" stroke="#4be3c3" stroke-width="2.3"/>
+      <path d="m9 14 7-4 7 4" stroke="#fff" stroke-width="2.3" stroke-linejoin="round"/>
+      <circle cx="16" cy="18" r="3.4" fill="#fff"/>
+    </svg>TraceDNS</h1>
   <span id="currentView">Monitoring / Status</span>
-  <details id="accountMenu"><summary>Account</summary><div id="accountNavigation"></div></details>
+  <button id="switchWorkspace" type="button" aria-label="Switch workspace" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" disabled>
+    <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM16 16l5 5"/></svg><span>Switch workspace</span><kbd>Ctrl K</kbd>
+  </button>
+  <details id="accountMenu">
+    <summary aria-label="Account"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM4 21a8 7 0 0 1 16 0"/></svg><span>Account</span><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+    <div id="accountNavigation"></div>
+  </details>
 </header>
+<dialog id="workspacePicker" aria-labelledby="pickerHeading">
+  <div class="picker-heading"><h2 id="pickerHeading">Switch workspace</h2>
+    <button type="button" aria-label="Close switcher" id="pickerClose"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+  </div>
+  <input id="pickerSearch" type="search" role="combobox" aria-controls="pickerOptions" aria-expanded="true" aria-autocomplete="list" aria-label="Find a workspace" autocomplete="off" placeholder="Find a workspace…" maxlength="80" autofocus>
+  <div id="pickerOptions" role="listbox" aria-label="Workspaces"></div>
+  <p id="pickerEmpty" role="status" hidden>No matching workspaces</p>
+</dialog>
 <nav class="workspace-nav" aria-label="Workspaces">
   <div class="nav-group" role="group" aria-label="Monitoring"><span>Monitoring</span>
-    <button id="menuStatus" class="active" aria-current="page">Status</button>
-    <button id="menuIPs">All IPs</button>
-    <button id="menuValidIPs">Valid IPs</button>
+    <button id="menuStatus" class="active" aria-current="page"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Status</button>
+    <button id="menuIPs"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z"/></svg>All IPs</button>
+    <button id="menuValidIPs"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v7c0 5 5 8 8 10 3-2 8-5 8-10V5ZM8.5 12l2.3 2.3L16 9"/></svg>Valid IPs</button>
   </div>
   <div class="nav-group" role="group" aria-label="Lookup and verification"><span>Lookup &amp; verify</span>
-    <button id="menuQuery">Query</button>
-    <button id="menuDomainVerify" data-access="operator">Domain Verify</button>
+    <button id="menuQuery"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM16 16l5 5"/></svg>Query</button>
+    <button id="menuDomainVerify" data-access="operator"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 20H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v6M3 9h18M6 6.5h.2M9 6.5h.2M13 17l3 3 6-7"/></svg>Domain Verify</button>
   </div>
   <div class="nav-group" role="group" aria-label="Analysis"><span>Analysis</span>
-    <button id="menuDomainAnalysis">Domain Analysis</button>
-    <button id="menuIpIntel">Botnet IP Analysis</button>
+    <button id="menuDomainAnalysis"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M8 16v-5M13 16V5M18 16V8"/></svg>Domain Analysis</button>
+    <button id="menuIpIntel"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM5 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM19 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM6.5 15.5l4-7M17.5 15.5l-4-7M8 18h8"/></svg>Botnet IP Analysis</button>
   </div>
   <div class="nav-group" role="group" aria-label="Operations and settings" data-access="operator"><span>Operations</span>
-    <button id="menuSettings" data-access="operator">Settings</button>
-    <button id="menuDelivery" type="button" data-access="operator" aria-controls="delivery" aria-label="Delivery" disabled>Delivery <span id="deliveryAttention" class="delivery-attention" hidden>Attention</span></button>
+    <button id="menuSettings" data-access="operator"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4m6 0h6M4 17h8m6 0h2M11 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM15 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/></svg>Settings</button>
+    <button id="menuDelivery" type="button" data-access="operator" aria-controls="delivery" aria-label="Delivery" disabled><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 21 3l-7 18-3.5-7.5ZM10.5 13.5 21 3"/></svg>Delivery <span id="deliveryAttention" class="delivery-attention" hidden>Attention</span></button>
   </div>
+  <svg class="trace-mesh" viewBox="0 0 240 146" fill="none" aria-hidden="true" preserveAspectRatio="none">
+      <defs><path id="trace-strand" d="M-10 92C50 88 42 38 107 51S173 140 250 30"/></defs>
+      <use href="#trace-strand" transform="translate(0 -32) skewY(10)"/>
+      <use href="#trace-strand" transform="translate(0 -25) skewY(8)"/>
+      <use href="#trace-strand" transform="translate(0 -18) skewY(6)"/>
+      <use href="#trace-strand" transform="translate(0 -11) skewY(4)"/>
+      <use href="#trace-strand" transform="translate(0 -4) skewY(2)"/>
+      <use href="#trace-strand" transform="translate(0 3) skewY(0)"/>
+      <use href="#trace-strand" transform="translate(0 10) skewY(-2)"/>
+      <use href="#trace-strand" transform="translate(0 17) skewY(-4)"/>
+      <use href="#trace-strand" transform="translate(0 24) skewY(-6)"/>
+      <use href="#trace-strand" transform="translate(0 31) skewY(-8)"/>
+      <use href="#trace-strand" transform="translate(0 38) skewY(-10)"/>
+      <use href="#trace-strand" transform="translate(0 45) skewY(-12)"/>
+    </svg>
 </nav>
 <main id="workspace" tabindex="-1">
 <section id="delivery" class="section" data-access="operator" aria-labelledby="deliveryViewHeading">
@@ -77,24 +111,8 @@
 </section>
 </details>
 </section>
-<div class="overview-grid" id="overviewGrid">
-  <div class="metric-card">
-    <span class="metric-label">Targets in Status snapshot (total)</span>
-    <span class="metric-value" id="metricStatusRows">—</span>
-  </div>
-  <div class="metric-card">
-    <span class="metric-label">Managed IPs · current Status page</span>
-    <span class="metric-value" id="metricDecoded">—</span>
-  </div>
-
-  <div class="metric-card">
-    <span class="metric-label">Status read (browser)</span>
-    <span class="metric-value" id="metricUpdated">—</span>
-  </div>
-</div>
-
 <div id="settings" data-access="operator" class="section">
-  <h3>⚙️ Settings</h3>
+  <h3>Settings</h3>
   <p>Last loaded configuration · targets: <span id="metricConfigured">—</span></p>
   <div class="tab-buttons">
     <button id="settingsTabDomains" class="active">Domain settings</button>
@@ -136,10 +154,10 @@
     </details>
     
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin:20px 0;">
-      <button id="load">📥 Load</button>
-      <button id="save" data-access="operator">💾 Save</button>
-      <button id="force" data-access="operator" aria-describedby="forceResolveHelp">⚡ Force Resolve</button>
-      <button id="verifyBtn" data-access="operator">🔬 Verify</button>
+      <button id="load" class="button-secondary">Load</button>
+      <button id="save" data-access="operator">Save</button>
+      <button id="force" class="button-secondary" data-access="operator" aria-describedby="forceResolveHelp">Force Resolve</button>
+      <button id="verifyBtn" class="button-secondary" data-access="operator" title="Requires legacy /verify support">Legacy verify</button>
     </div>
     
     <p id="forceResolveHelp">Force Resolve uses the current form to select configured target identities, then uses their saved definitions and saved providers. It does not save or run unsaved definitions. New or changed identities must be saved first. Acceptance is request admission, not completed resolution.</p>
@@ -150,7 +168,7 @@
   <h4 id="customSectionTitle" data-access="admin">Custom Decoders</h4>
   <div id="customSection" data-access="admin" style="display:none">
     <div class="info-box">
-      <strong>📚 Usage Guide:</strong> New custom decoders are defined as a safe array of steps.
+      <strong>Usage Guide:</strong> New custom decoders are defined as a safe array of steps.
       <ul style="margin:10px 0 0 20px;">
         <li><b>regex</b>: Extract group from text: <code>{"op":"regex","pattern":"(\\d{1,3}(?:\\.\\d{1,3}){3})","group":1}</code></li>
         <li><b>base64</b>/<b>urlsafe_b64</b>: Base64 decode</li>
@@ -175,11 +193,11 @@
     <label id="custom_sample_label">Sample TXT (for preview)
       <input id="custom_sample" type="text" placeholder='example sample txt' />
     </label>
-    <div style="display:flex;gap:10px;margin:15px 0;">
-      <button id="previewCustom">👁️ Preview</button>
-      <button id="registerCustom">✔️ Register</button>
-      <button id="clearCustom">🗑️ Clear</button>
-      <button id="reloadCustom">Reload catalog</button>
+    <div class="decoder-actions">
+      <button id="previewCustom" class="button-secondary">Preview</button>
+      <button id="registerCustom">Register</button>
+      <button id="clearCustom" class="button-secondary">Clear</button>
+      <button id="reloadCustom" class="button-secondary">Reload catalog</button>
     </div>
     <div id="customPreviewResult" style="background:#fff7e6;padding:15px;margin-top:15px;white-space:pre-wrap;font-family:monospace;border-radius:8px;border:2px solid #ffeaa7;"></div>
     <button id="decoderLocalAI" type="button">AI assistance · AI 도움</button>
@@ -270,7 +288,7 @@
 </div>
 
 <div id="domainverify" class="section">
-  <h3>🧪 Domain Verify &amp; Add</h3>
+  <h3>Domain Verify &amp; Add</h3>
   <p style="color:#5b6a77;margin-bottom:10px;">Validate DNS behavior first, review type/IP/VT results, then add to monitoring config.</p>
 
   <div class="domain-verify-grid">
@@ -352,9 +370,9 @@
   <p id="verifyDhtHelp" class="field-help" hidden>Read-only BEP44 signed DNS lookup via the server. No C2 contact or republish; VT enrichment is disabled for DHT precheck. The public key is not secret; the name is a display label, not necessarily a DNS name. No DNS server, ENS RPC or SNS proxy is required. Allowed lookup options: duration, max_queries, timeout, rate, concurrency, max_nodes, bootstraps. A valid target can be registered even if no record is found. Bounded lookup coverage cannot prove absence or deletion, and signed DNS is not proof of actual C2 activity.</p>
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 10px;">
     <p id="verifyRpcHelp" class="field-help" hidden>Read-only Polygon contract lookup with AES-128-GCM authentication. The name is a display label; public RPC endpoints, contract, selector and sample key are built in. Only authenticated C2 entries become managed IPs. Relay, download and mining settings stay separate. No C2 contact or VT enrichment. A valid profile can be added even if the current lookup fails.</p>
-    <button id="runDomainVerifyBtn">🔬 Validate Domain</button>
-    <button id="addVerifiedDomainBtn">➕ Add Verified Domain</button>
-    <button id="clearDomainVerifyBtn">🧹 Clear</button>
+    <button id="runDomainVerifyBtn">Validate Domain</button>
+    <button id="addVerifiedDomainBtn">Add Verified Domain</button>
+    <button id="clearDomainVerifyBtn" class="button-secondary">Clear</button>
     <span id="domainVerifyStatus" class="settings-status" role="status" aria-live="polite"></span>
     <p id="domainVerifyVTStatus" class="settings-status" role="status" aria-live="polite"></p>
   </div>
@@ -388,18 +406,52 @@
   </details>
 </div>
 
-<div id="status" class="section">
-  <h3>📊 Current Status</h3>
+<div id="status" class="section" aria-label="Status">
+  <h3>Current Status <span id="refreshState">Auto-refresh active</span></h3>
   <div class="status-actions">
-    <button id="pauseRefreshBtn">⏸️ Pause Auto-Refresh</button>
-    <button id="statusVerifyBtn" data-access="operator">🔬 Verify Domains</button>
-    <span id="refreshState">Auto-refresh active</span>
+    <button id="pauseRefreshBtn" class="button-secondary" type="button" aria-pressed="false">Pause auto-refresh</button>
+    <button id="statusOpenVerify" type="button" data-access="operator"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 20H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v6M3 9h18M6 6.5h.2M9 6.5h.2M13 17l3 3 6-7"/></svg>Verify domain</button>
   </div>
-  <div id="statusVerifyResult" style="background:#f8f9fa;padding:15px;max-height:240px;overflow:auto;margin-bottom:15px;font-family:monospace;border-radius:8px;border:2px solid #e9ecef;display:none;"></div>
+  <p id="status-refresh-status" role="status"></p>
+  <div class="overview-grid" id="overviewGrid">
+    <div class="metric-card">
+      <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM12 2v4m0 12v4M2 12h4m12 0h4M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>
+      <span class="metric-label">Snapshot targets</span>
+      <span class="metric-value" id="metricStatusRows">—</span>
+      <span class="metric-scope">All pages</span>
+    </div>
+    <div class="metric-card">
+      <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM4 14h16a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1ZM7 7h1m-1 10h1"/></svg>
+      <span class="metric-label">Unique managed IPs</span>
+      <span class="metric-value" id="metricDecoded">—</span>
+      <span class="metric-scope">On current Status page</span>
+    </div>
+    <div class="metric-card">
+      <svg class="coverage-ring" aria-hidden="true" width="42" height="42" viewBox="0 0 40 40">
+        <circle cx="20" cy="20" r="16"/>
+        <circle id="coverageArc" cx="20" cy="20" r="16" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 20 20)"/>
+      </svg>
+      <span class="metric-label">Targets with IPs</span>
+      <span class="metric-value" id="metricWithIps">—</span>
+      <span class="metric-scope">On this page</span>
+    </div>
+    <div class="metric-card">
+      <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7v5l3 2"/></svg>
+      <span class="metric-label">Status read (browser)</span>
+      <span class="metric-value" id="metricUpdated">—</span>
+      <span class="metric-scope">Local time</span>
+    </div>
+  </div>
   <div class="toolbar-row">
-    <button id="status_prev_btn" disabled>Previous</button>
-    <button id="status_next_btn" disabled>Next</button>
+    <label class="page-filter"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM16 16l5 5"/></svg>
+      <input id="statusFilter" type="search" aria-label="Filter targets on this page" placeholder="Filter this page by target or IP" maxlength="253" autocomplete="off">
+    </label>
+    <span id="statusMatches" role="status"></span>
     <span id="status_page_meta" role="status">Preparing page...</span>
+    <div class="page-step">
+      <button id="status_prev_btn" disabled><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Previous</button>
+      <button id="status_next_btn" disabled>Next<svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+    </div>
   </div>
   <div class="status-layout" id="statusLayout">
     <div class="table-scroll" tabindex="0" role="region" aria-label="Status targets">
@@ -407,20 +459,26 @@
         <thead><tr><th>Target</th><th>Type</th><th>Observation</th><th>Managed IPs</th><th>Last observed</th><th>Details</th></tr></thead>
         <tbody></tbody>
       </table>
+      <p id="statusEmpty" class="empty-state" hidden></p>
     </div>
     <aside id="targetDetail" class="selection-detail" aria-labelledby="targetDetailHeading" hidden></aside>
   </div>
+  <details class="legacy-verify" data-access="operator"><summary>Legacy verification</summary>
+    <p>Requires a legacy server with /verify support. Includes the entire current page, even filtered rows.</p>
+    <button id="statusVerifyBtn" class="button-secondary">Verify Domains</button>
+    <div id="statusVerifyResult" style="background:#f8f9fa;padding:15px;max-height:240px;overflow:auto;margin-bottom:15px;font-family:monospace;border-radius:8px;border:2px solid #e9ecef;display:none;"></div>
+  </details>
   <details class="raw-export"><summary>Raw data export</summary><p><a data-full-json href="/results?include_raw=1" download="status-full.json">Download full legacy JSON (raw facts; may be large)</a></p></details>
 </div>
 
 <div id="query" class="section">
-  <h3>🔎 Query</h3>
+  <h3>Query</h3>
   <p>IPv4 uses the local IP index. Other input, including IPv6, is matched as text against current values and the history of currently listed targets—not a server-wide history search.</p>
   <label>IPv4 address or observed-value text fragment
     <input id="queryValue" type="text" placeholder="1.2.3.4 or example-txt" />
   </label>
-  <button id="doQuery">🔍 Search</button>
-  <button id="cancelQuery" disabled>Cancel browser read</button>
+  <button id="doQuery"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM16 16l5 5"/></svg>Search</button>
+  <button class="button-secondary" id="cancelQuery" disabled>Cancel browser read</button>
   <p id="queryStatus" role="status">Not searched. Search explicitly reads local data and, for operator/admin, MISP.</p>
   <h4>Current observations</h4>
   <p id="queryLocalStatus" role="status">Not read.</p>
@@ -435,12 +493,13 @@
 
 <div id="domainanalysis" class="section" aria-labelledby="domainAnalysisHeading">
   <h3 id="domainAnalysisHeading">Domain Analysis</h3>
+  <p id="domainanalysis-refresh-status" role="status"></p>
   <p>Status is domain-wide; IP, AS and country evidence is current-page only. A domain may span pages.</p>
   <div class="domain-analysis-tools">
     <label>Search all domains (substring)<input id="domain_analysis_query" type="search" maxlength="253" placeholder="Domain substring" /></label>
     <label><input id="domain_analysis_include_vt" type="checkbox" checked /> Include AS context (VT)</label>
     <button id="refreshDomainAnalysisBtn">Refresh</button>
-  <button id="domainAnalysisManageBtn" data-access="operator" aria-expanded="false" aria-controls="domainAnalysisManageTools" hidden>Manage domains</button>
+  <button class="button-secondary" id="domainAnalysisManageBtn" data-access="operator" aria-expanded="false" aria-controls="domainAnalysisManageTools" hidden>Manage domains</button>
   </div>
   <div id="domainAnalysisManageTools" class="domain-analysis-tools" data-access="operator" hidden>
     <span>Manage non-resolving domains on this page only.</span>
@@ -475,7 +534,7 @@
 </div>
 
 <div id="ipintel" class="section" aria-labelledby="ipIntelHeading">
-  <h3 id="ipIntelHeading">🛰️ Botnet IP Analysis</h3>
+  <h3 id="ipIntelHeading">Botnet IP Analysis</h3>
   <p class="section-intro">Find infrastructure relationships in an IP list with initially unknown roles, then inspect or export the evidence.</p>
 
   <section class="ipintel-input-panel" aria-labelledby="ipIntelInputHeading">
@@ -486,7 +545,7 @@
     <p id="ipIntelInputStats" class="input-stats" role="status" aria-live="polite" aria-atomic="true">No IPs entered.</p>
 
     <div class="iprel-action-row">
-      <button id="runIpRelationshipBtn" data-access="operator" class="button-primary" type="button">🧬 Analyze Relationships</button>
+      <button id="runIpRelationshipBtn" data-access="operator" class="button-primary" type="button"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM5 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM19 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM6.5 15.5l4-7M17.5 15.5l-4-7M8 18h8"/></svg>Analyze Relationships</button>
       <button id="cancelIpRelationshipBtn" data-access="operator" class="button-danger" type="button" disabled="disabled" hidden="hidden">Cancel analysis</button>
       <label class="misp-event-control" for="ipIntelMispEventId">
         <span>MISP Event ID</span>
@@ -496,8 +555,8 @@
         <span>Lookback days (0 = all)</span>
         <input id="ipRelLookbackDays" type="number" min="0" max="365" step="1" value="30" inputmode="numeric" />
       </label>
-      <button id="loadIpIntelMispBtn" data-access="operator" class="button-secondary" type="button">📥 Load from MISP</button>
-      <button id="runIpIntelBtn" data-access="operator" class="button-secondary" type="button">🔍 Enrich Per-IP Details</button>
+      <button id="loadIpIntelMispBtn" data-access="operator" class="button-secondary" type="button">Load from MISP</button>
+      <button id="runIpIntelBtn" data-access="operator" class="button-secondary" type="button">Enrich Per-IP Details</button>
     </div>
     <p id="ipRelRunStatus" class="run-status" role="status" aria-live="polite" aria-atomic="true">Ready to analyze relationships.</p>
     <span id="ipIntelMeta" class="supporting-status"></span>
@@ -632,7 +691,8 @@
 </div>
 
 <div id="ips" class="section">
-  <h3>📍 All IPs</h3>
+  <h3>All IPs</h3>
+  <p id="ips-refresh-status" role="status"></p>
   <p>All recorded IPs (current + history): <span id="metricIps">—</span>. Count describes retained entries, not independent queries or infections.</p>
   <p><a data-full-json href="/ips?include_vt=0&amp;limit=5000" download="ips-legacy.json">Download legacy IP JSON (first 5,000 rows; use offset for more)</a> · <a href="/results?include_raw=1" download="dns-raw.json">Download full current DNS raw facts</a></p>
   <div class="toolbar-row" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
@@ -661,38 +721,43 @@
     </label>
     </details>
 
-    <button id="ips_prev_btn">◀ Prev</button>
-    <button id="ips_next_btn">Next ▶</button>
-    <button id="ips_refresh_btn">🔄 Refresh</button>
+    <button id="ips_prev_btn">Previous</button>
+    <button id="ips_next_btn">Next</button>
+    <button id="ips_refresh_btn">Refresh</button>
 
     <span id="ips_page_meta" role="status"></span>
     <span id="ips_meta" style="font-size:.78rem;color:#5b6a77;">-</span>
   </div>
 
-  <table id="ipsTable">
-    <thead><tr><th>IP</th><th>Related targets</th><th>Last observed</th><th>Enrichment</th><th>Details</th></tr></thead>
-    <tbody></tbody>
-  </table>
+  <div class="table-scroll" role="region" aria-label="All IPs results" tabindex="0">
+    <table id="ipsTable">
+      <thead><tr><th>IP</th><th>Related targets</th><th>Last observed</th><th>Enrichment</th><th>Details</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
 </div>
 
 <div id="validips" class="section">
-  <h3>✅ Valid IPs (syntactically valid)</h3>
+  <h3>Valid IPs (syntactically valid)</h3>
+  <p id="validips-refresh-status" role="status"></p>
   <p>Matching the last accepted recent-time filter: <span id="metricValidIps">—</span>. Validity is syntax, not safety. Count describes retained entries, not independent queries or infections.</p>
   <p>Legacy IP download does not apply this view's validity or recent-time filters.</p>
   <p><a data-full-json href="/ips?include_vt=0&amp;limit=5000" download="validips-legacy.json">Download legacy IP JSON (first 5,000 rows; use offset for more)</a> · <a href="/results?include_raw=1" download="dns-raw.json">Download full current DNS raw facts</a></p>
   <label>Recent seconds:
     <input id="valid_since" type="number" min="0" value="3600" />
-    <button id="refreshValidBtn">🔄 Refresh</button>
+    <button id="refreshValidBtn">Refresh</button>
   </label>
   <div class="toolbar-row">
     <button id="validips_prev_btn" disabled>Previous</button>
     <button id="validips_next_btn" disabled>Next</button>
     <span id="validips_page_meta" role="status">Preparing page...</span>
   </div>
-  <table id="validIpsTable">
-    <thead><tr><th>IP</th><th>Related targets</th><th>Last observed</th><th>Validity</th><th>Details</th></tr></thead>
-    <tbody></tbody>
-  </table>
+  <div class="table-scroll" role="region" aria-label="Valid IPs results" tabindex="0">
+    <table id="validIpsTable">
+      <thead><tr><th>IP</th><th>Related targets</th><th>Last observed</th><th>Validity</th><th>Details</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
 </div>
 </main>
 </div>

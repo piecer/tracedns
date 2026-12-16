@@ -5,6 +5,21 @@ grouped into Monitoring, Lookup & verify, Analysis and Operations. Account,
 password, session and audit links are in **Account**. Server RBAC remains the
 permission boundary; hiding a control is not authorization.
 
+On wide screens the navigation stays in a side rail. On smaller screens scroll
+its compact strip, or open **Switch workspace** in the header. Outside a form
+field, Ctrl+K or Cmd+K opens the same switcher. Type part of a view or group
+name, use the arrow keys and Enter, or press Escape to cancel. Only available
+menu destinations appear. Opening a view runs its normal reads, not an extra
+search, validation or configuration change.
+
+**Filter this page** matches target names and managed IPs in the current Status
+page, including addresses beyond the row preview. It does not change the server
+page or snapshot metrics. Changing to a different page clears the filter once
+that page is accepted. **Verify domain** opens the Domain Verify form without
+submitting it. The legacy bulk action remains under **Legacy verification**;
+it addresses the full current page, not just matches, and needs `/verify`
+support (not implemented by the current server).
+
 ## Basic, selected and advanced views
 
 | View | Basic view | Explicit detail or advanced action |
@@ -81,9 +96,13 @@ available; a decoded address is not proof of infection or reachability.
 
 - Unread metrics start as `—`, not zero. Failure, no matches, first read, partial
   coverage and stale previous data have different meanings.
-- **Targets in Status snapshot (total)** comes from that accepted snapshot.
-  **Managed IPs · current Status page** is not a global IP total or configured
-  target count. **Status read (browser)** is not an observation timestamp.
+- **Snapshot targets** is the total in the last accepted snapshot. **Unique
+  managed IPs** counts distinct addresses on this page. **Targets with IPs**
+  counts rows with at least one managed address against all rows on this page,
+  including retained results; it does not measure DNS success or reachability.
+  Raw non-address records are not IPs. Mixed results without reliable attribution
+  use decoded IPs only. The selected detail still shows the raw observations.
+  **Status read (browser)** is not an observation timestamp.
 - All-IP and Valid-IP counts belong to their last accepted reads. Valid means
   syntactically valid, not safe. The recent-time filter belongs to Valid IPs.
 - Retained occurrence counts are not independent DNS queries, infections or
