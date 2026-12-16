@@ -15,6 +15,12 @@ for(const role of ['admin','operator','viewer']) for(const size of sizes){
       const context=await browser.newContext({viewport:size.viewport,deviceScaleFactor:size.deviceScaleFactor});
       try{
         const actor=await context.newPage(),errors=[],requests=[];
+        const refusedStyles = [];
+        actor.on('response', response => {
+          if (response.request().resourceType() === 'stylesheet' && response.status() >= 400) {
+            refusedStyles.push(response.status());
+          }
+        });
         actor.on('pageerror',error=>errors.push(error.message));
         actor.on('request',r=>requests.push({path:new URL(r.url()).pathname,origin:new URL(r.url()).origin,method:r.method()}));
         if(role==='admin') await loginView(actor,origin);
@@ -27,6 +33,14 @@ for(const role of ['admin','operator','viewer']) for(const size of sizes){
           await loginView(actor,origin,role,'changed-password');
         }
         expect(await actor.evaluate(()=>document.body.dataset.role)).toBe(role);
+        expect(refusedStyles).toEqual([]);
+        await actor.locator('#switchWorkspace').click();
+        const options = actor.locator('#pickerOptions > button');
+        await expect(options).toHaveCount(role === 'viewer' ? 6 : 9);
+        if (role === 'viewer') {
+          await expect(options.filter({hasText:/Settings|Delivery|Domain Verify/})).toHaveCount(0);
+        }
+        await actor.keyboard.press('Escape');
         await actor.locator('.skip-link').focus();await actor.keyboard.press('Enter');
         await expect(actor.locator('#workspace')).toBeFocused();
         const before=requests.length;
