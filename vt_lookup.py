@@ -19,7 +19,6 @@ import time
 import threading
 import tempfile
 import urllib.request
-import urllib.error
 from contextlib import contextmanager
 
 try:
@@ -260,9 +259,6 @@ def _fetch_from_vt(ip, api_key):
                 'raw': data,
             }
             return result
-    except urllib.error.HTTPError as e:
-        # Non-200 responses
-        return None
     except Exception:
         return None
 

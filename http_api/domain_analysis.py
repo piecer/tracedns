@@ -29,7 +29,8 @@ def _add_ips(target, values):
             continue
 
 
-def _domain_map(configured, current, history_meta, storage_name):
+def build_domain_map(configured, current, history_meta, storage_name):
+    """Combine configured targets and observed roles without running lookups."""
     types = {}
     for item in configured:
         if isinstance(item, dict):
@@ -63,7 +64,9 @@ def _domain_map(configured, current, history_meta, storage_name):
 
     domains = {name: entry(name, {typ}) for name, typ in types.items()}
     for name, servers in current.items():
-        row = domains.setdefault(name, entry(name, set()))
+        if name not in domains:
+            domains[name] = entry(name, set())
+        row = domains[name]
         for _, info in (servers or {}).items():
             record_type = str(info.get('type') or 'A').upper()
             row['record_types'].add(record_type)
@@ -125,6 +128,10 @@ def _domain_row(name, row, report_for):
     }
 
 
+def project_domain_rows(domains, report_for):
+    return [_domain_row(name, domains[name], report_for) for name in sorted(domains)]
+
+
 def _enriched_rows(domains, include_vt, vt_mode, cache, deps):
     def report_for(ip):
         if not include_vt or not deps.report_provider() or not deps.is_global_external_lookup_ip(ip):
@@ -155,7 +162,7 @@ def _enriched_rows(domains, include_vt, vt_mode, cache, deps):
         deps.begin_cache_batch()
         batch_started = True
     try:
-        return [_domain_row(name, domains[name], report_for) for name in sorted(domains)]
+        return project_domain_rows(domains, report_for)
     finally:
         if batch_started:
             deps.end_cache_batch(flush=True)
@@ -181,7 +188,7 @@ def handle_domain_analysis(handler, qs, shared_config, deps: DomainAnalysisDepen
         configured = shared_config.get('domains', []) or []
         _, current = deps.snapshot_current()
         _, history_meta = deps.snapshot_history_meta()
-        domains = _domain_map(configured, current, history_meta, deps.domain_storage_name)
+        domains = build_domain_map(configured, current, history_meta, deps.domain_storage_name)
         cache = {}
         enrichment = {'status': 'disabled'}
         if vt_mode == 'background' and include_vt:

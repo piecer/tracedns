@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
 from copy import deepcopy
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 
 from config_manager import domain_identity
 from rpc_query import PROFILE as DEFAULT_RPC_PROFILE

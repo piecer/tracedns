@@ -27,12 +27,15 @@ assert(rpcEvidenceText({}, {status:'error'}).includes('No authenticated C2 confi
 """)
 
 
-def test_rpc_fallback_aggregation_preserves_record_and_endpoints():
-    run_js(['aggregateResultsByDomain', 'managedIpsForResult'], r"""
+def test_rpc_server_aggregation_preserves_record_and_endpoints():
+    snapshot = {'type': 'RPC', 'values': ['0x1234'], 'decoded_ips': ['192.0.2.10'],
+                'decoded_endpoints': ['192.0.2.10:443'], 'ts': 100,
+                'rpc_record': {'profile': 'polygon_aes_gcm_v1', 'authentication': 'aes-128-gcm',
+                               'roles': {'relay': ['203.0.113.1:443']}}}
+    run_js(['managedIpsForResult'], r"""
 const record = {profile:'polygon_aes_gcm_v1',authentication:'aes-128-gcm',roles:{relay:['203.0.113.1:443']}};
-const snapshot = {type:'RPC',values:['0x1234'],decoded_ips:['192.0.2.10'],decoded_endpoints:['192.0.2.10:443'],rpc_record:record,ts:100};
-const agg = aggregateResultsByDomain({label:{RPC:snapshot}}).label;
+const agg = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 assert.deepEqual(agg.rpc_record, record);
 assert.deepEqual(agg.decoded_endpoints, ['192.0.2.10:443']);
 assert.deepEqual(managedIpsForResult(agg), ['192.0.2.10']);
-""")
+""", snapshot=snapshot)

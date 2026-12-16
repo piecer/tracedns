@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict
 
 try:
     from vt_lookup import set_api_key, set_cache_ttl_days, get_cache_ttl_days

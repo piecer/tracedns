@@ -1,4 +1,5 @@
 """Execute shipped frontend helpers in Node; no DHT/external network traffic."""
+import json
 import pathlib
 import re
 import subprocess
@@ -7,7 +8,7 @@ import subprocess
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def run_js(names, assertions):
+def run_js(names, assertions, *, snapshot=None):
     source = (ROOT / "dns_frontend.js").read_text()
     functions = []
     for name in names:
@@ -15,7 +16,12 @@ def run_js(names, assertions):
         assert match, f"Missing shipped helper: {name}"
         functions.append(match.group())
     script = "const assert = require('node:assert/strict');\n" + "\n".join(functions) + "\n" + assertions
-    result = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True, timeout=20)
+    payload = None
+    if snapshot is not None:
+        from http_api.read_source import build_read_views
+        current = {'label': {snapshot['type']: snapshot}}
+        payload = json.dumps(build_read_views((current, {}, []))['results']['results_agg']['label'])
+    result = subprocess.run(["node", "-e", script], input=payload, cwd=ROOT, text=True, capture_output=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -40,18 +46,18 @@ assert.deepEqual(parseDhtInputs(key, JSON.stringify(options)).value.dht_options,
 
 
 def test_dht_aggregation_preserves_decimal_strings_and_only_decoded_managed_ips():
-    run_js(["aggregateResultsByDomain", "managedIpsForResult"], r"""
-const seq = '9223372036854775807';
-const raw = {type:'DHT', values:['signed-packet-not-an-IP'], decoded_ips:['192.0.2.9'],
-  dht_public_key:'ab'.repeat(32), dht_record:{seq, target:'cd'.repeat(20), signature_valid:true}, ts:100};
-const agg = aggregateResultsByDomain({label:{DHT:raw}}).label;
-assert.deepEqual(agg.dht_public_keys, [raw.dht_public_key]);
-assert.deepEqual(agg.dht_targets, [raw.dht_record.target]);
-assert.deepEqual(agg.dht_sequences, [seq]);
+    snapshot = {'type': 'DHT', 'values': ['signed-packet-not-an-IP'], 'decoded_ips': ['192.0.2.9'],
+                'dht_public_key': 'ab' * 32, 'ts': 100,
+                'dht_record': {'seq': '9223372036854775807', 'target': 'cd' * 20, 'signature_valid': True}}
+    run_js(["managedIpsForResult"], r"""
+const agg = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+assert.deepEqual(agg.dht_public_keys, ['ab'.repeat(32)]);
+assert.deepEqual(agg.dht_targets, ['cd'.repeat(20)]);
+assert.deepEqual(agg.dht_sequences, ['9223372036854775807']);
 assert.deepEqual(managedIpsForResult(agg), ['192.0.2.9']);
 assert.deepEqual(managedIpsForResult({type:'A',values:['192.0.2.1'],decoded_ips:[]}), ['192.0.2.1']);
 assert.deepEqual(managedIpsForResult({type:'TXT',values:['txt'],decoded_ips:['192.0.2.2']}), ['192.0.2.2']);
-""")
+""", snapshot=snapshot)
 
 
 def test_dht_attempt_text_keeps_last_confirmed_and_reports_unknown_coverage():

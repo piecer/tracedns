@@ -73,7 +73,7 @@ class TestAlertBatching(unittest.TestCase):
         query_fail_counts = {}
 
         with mock.patch.object(engine, 'run_domain_cycle', return_value=[]) as mocked_cycle:
-            out = engine.run_full_cycle(
+            engine.run_full_cycle(
                 domains_raw=domains_raw,
                 servers=['8.8.8.8'],
                 current_results=current_results,

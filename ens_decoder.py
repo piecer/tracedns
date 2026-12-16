@@ -234,13 +234,6 @@ def decode_ens_endpoints(
     return sorted(endpoints)
 
 
-def _rol8(value: int, shift: int) -> int:
-    shift = int(shift) % 8
-    if shift == 0:
-        return int(value) & 0xFF
-    return ((int(value) << shift) | (int(value) >> (8 - shift))) & 0xFF
-
-
 def _ror8(value: int, shift: int) -> int:
     shift = int(shift) % 8
     if shift == 0:
