@@ -7,6 +7,36 @@ import threading
 from http_api_handlers import attach_api_handlers
 
 
+def test_worker_and_live_reads_share_the_ip_projection():
+    from http_api.ip_projection import project_ip_rows
+    from http_api.read_views import build_ip_rows
+
+    assert build_ip_rows is project_ip_rows
+
+
+def test_domain_projection_keeps_roles_and_report_order_for_repeated_ips():
+    from http_api.read_views import build_domain_rows
+
+    current = {'a.test': {'r': {'values': ['bad', '192.0.2.1', '192.0.2.1'],
+                                'decoded_ips': ['2001:db8:0:0::1', '192.0.2.1'], 'ts': 7}}}
+    calls = []
+
+    def report(ip):
+        calls.append(ip)
+        return {'asn': 42} if ip == '192.0.2.1' else None
+
+    rows = build_domain_rows(current, {}, ['z.test'], report_for=report)
+    assert [row['domain'] for row in rows] == ['a.test', 'z.test']
+    assert calls == ['192.0.2.1', '192.0.2.1', '2001:db8:0:0::1']
+    assert rows[0]['ip_rows'] == [
+        {'role': 'resolved', 'ip': '192.0.2.1', 'vt': {'asn': 42}},
+        {'role': 'decoded', 'ip': '192.0.2.1', 'vt': {'asn': 42}},
+        {'role': 'decoded', 'ip': '2001:db8:0:0::1', 'vt': None},
+    ]
+    assert rows[0]['as_summary'] == [{'asn': 42, 'as_owner': None, 'country': None, 'count': 2}]
+    assert rows[1]['ip_rows'] == []
+
+
 def test_pure_read_views_match_legacy_source_semantics():
     assert importlib.util.find_spec('http_api.read_views') is not None, 'pure read builders missing'
     from http_api.read_views import build_domain_rows, build_ip_rows

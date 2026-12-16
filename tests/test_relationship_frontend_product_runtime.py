@@ -709,7 +709,6 @@ global.isIPv4 = () => true;
 let opened = '';
 global.openQueryForValue = value => { opened = value; };
 global.summarizeEvidence = () => '-';
-global.formatEvidenceDetails = () => '-';
 const tbody = new Element('tbody');
 renderIpRelationshipPairsTable(tbody, [{a:'1.1.1.1', b:'8.8.8.8', score:84, evidence:[]}]);
 const row = tbody.children[0].children[0];

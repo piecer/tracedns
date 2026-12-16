@@ -620,7 +620,7 @@ def _extend_xor_key(known_key: Union[bytes, list], enc_list: list, ip_list: list
     
     for i in range(len(known_key), 64):
         if extended_key_candidates[i]:
-            best_key, count = extended_key_candidates[i].most_common(1)[0]
+            best_key, _ = extended_key_candidates[i].most_common(1)[0]
             final_full_key.append(best_key)
         else:
             break

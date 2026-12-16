@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 from a_decoder import decode_a_hidden_ips
 from ens_decoder import (
@@ -10,7 +10,7 @@ from ens_decoder import (
     parse_ens_options, watch_target_from_config,
 )
 from ens_query import EnsQueryError, fetch_ens_text_record
-from lookup_context import checkpoint, lookup_scope, owned_lookup, transport_timeout
+from lookup_context import checkpoint, lookup_scope as lookup_scope, owned_lookup, transport_timeout
 from monitor.diagnostics import query_error
 from sns_query import fetch_sns_record
 from dns_query import query_dns
