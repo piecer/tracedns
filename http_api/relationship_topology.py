@@ -69,7 +69,11 @@ def build_buckets(ip_features, ip_similarity_context, *, missing, network_keys, 
 
 def visit_candidates(buckets, *, bucket_max, overflow, candidate_limit, work_limit, bounded_members, stats, score):
     """Charge duplicates to work, and stop every loop at the first denied pair."""
-    seen_pairs = set()
+    # Group right endpoints into fixed-width bitmaps. Each block stores masks
+    # only for left endpoints with neighbors in that block, so a sparse chain
+    # never allocates the empty columns between its edges.
+    columns = {}
+    blocks = defaultdict(dict)
 
     def offer(a, b):
         if not a or not b or a == b:
@@ -79,8 +83,13 @@ def visit_candidates(buckets, *, bucket_max, overflow, candidate_limit, work_lim
             return
         if a > b:
             a, b = b, a
-        pair_key = (a, b)
-        if pair_key in seen_pairs:
+        column = columns.get(b)
+        if column is None:
+            block_id, bit = divmod(len(columns), 128)
+            column = columns[b] = (blocks[block_id], 1 << bit)
+        block, mask = column
+        neighbors = block.get(a, 0)
+        if neighbors & mask:
             stats.candidate_enumeration_count += 1
             stats.deduped_candidate_count += 1
             return
@@ -89,7 +98,7 @@ def visit_candidates(buckets, *, bucket_max, overflow, candidate_limit, work_lim
             return
         stats.candidate_enumeration_count += 1
         stats.candidate_count += 1
-        seen_pairs.add(pair_key)
+        block[a] = neighbors | mask
         score(a, b)
 
     bucket_priority = {
@@ -242,27 +251,26 @@ class RankedPairs:
         self.heap = []
         self.truncated = False
 
-    def add(self, item):
-        key = (item["relationship_strength"], str(item["a"]), str(item["b"]), item)
+    def add(self, a, b, strength, gate_reason):
+        # Candidate endpoints are unique. Keep only rank and gate metadata until
+        # selection; the details of evicted and neighbor-limited edges are unused.
+        key = (strength, a, b, gate_reason)
         if len(self.heap) < self.limit:
             heapq.heappush(self.heap, key)
         else:
             self.truncated = True
-            if key[:3] > self.heap[0][:3]:
+            if key > self.heap[0]:
                 heapq.heapreplace(self.heap, key)
 
     def select(self, top_pairs, max_neighbors_per_ip):
-        ranked_pairs = [entry[3] for entry in sorted(self.heap, key=lambda x: (-x[0], x[1], x[2]))]
+        ranked_pairs = sorted(self.heap, key=lambda x: (-x[0], x[1], x[2]))
 
         # Neighbor cap per IP (keep strongest edges per node from bounded ranked set)
-        kept: List[Dict[str, Any]] = []
+        kept = []
         neigh_count = defaultdict(int)
 
         for it in ranked_pairs:
-            a = str(it.get("a") or "")
-            b = str(it.get("b") or "")
-            if not a or not b:
-                continue
+            _, a, b, _ = it
             if neigh_count[a] >= max_neighbors_per_ip or neigh_count[b] >= max_neighbors_per_ip:
                 continue
             kept.append(it)

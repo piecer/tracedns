@@ -546,6 +546,45 @@ class TestRelationshipJobLimit(unittest.TestCase):
             "reason": "already_running",
         })
 
+    def test_parent_logs_phase_costs_without_exposing_inputs_or_changing_result(self):
+        elapsed = 0
+        ips = ['2001:db8::1', '2001:db8::2']
+        context = {ip: {'domains': ['private.test'], 'decoders': ['TXT:private']} for ip in ips}
+        reports, visit = rh._relationship_reports, rh.topology.visit_candidates
+
+        def timed_reports(*args, **kwargs):
+            nonlocal elapsed
+            elapsed += 2
+            return reports(*args, **kwargs)
+
+        def timed_visit(*args, **kwargs):
+            nonlocal elapsed
+            elapsed += 3
+            return visit(*args, **kwargs)
+
+        with (
+            mock.patch.object(rh.time, 'perf_counter', side_effect=lambda: elapsed),
+            mock.patch.object(rh, '_relationship_reports', timed_reports),
+            mock.patch.object(rh.topology, 'visit_candidates', timed_visit),
+        ):
+            job = rh.start_ip_relationship_job({'ips': ips, 'include_vt': False},
+                                               local_dns_context=context, service=self.service)
+            executor = cast(PendingExecutor, self.service.executor)
+            (worker, *args), kwargs = executor.submissions[0]
+            elapsed += 7  # Time before the submitted worker starts.
+            result = worker(*args, **kwargs)
+            with self.assertLogs(rh.logger, 'INFO') as captured:
+                executor.futures[0].set_result(result)
+
+        self.assertEqual([record.getMessage() for record in captured.records], [
+            'Relationship job submit_to_result_ms=12000 worker_ms=5000 vt_ms=2000 pairs_ms=3000 '
+            'candidates=1 enumerated=1 candidate_limit_reached=False work_limit_reached=False'
+        ])
+        public, code = rh.get_ip_relationship_job(job['job_id'], include_result=True, service=self.service)
+        self.assertEqual(code, 200)
+        self.assertEqual(public['result']['pair_count'], 1)
+        self.assertNotIn('pairs_ms', json.dumps(public))
+
     def test_worker_payload_returns_public_analysis_response(self):
         result = rh._run_ip_relationship_analysis_payload({
             "ips": ["1.1.1.1"],

@@ -30,6 +30,71 @@ def test_scoring_helpers_preserve_legacy_values(scoring):
     assert scoring._short_token('abcdefghijk', head=2, tail=3) == 'ab..ijk'
 
 
+@pytest.mark.parametrize('offset', [0, 299, 300, 301])
+def test_dns_change_comparison_finds_exact_minimum_without_a_cartesian_scan(monkeypatch, offset):
+    from http_api import relationship_scoring as leaf
+
+    # The closest changes are neither the first aligned pair nor the newest pair.
+    left = [1000 * n for n in range(1, 17)]
+    right = [t + 450 for t in left]
+    right[-1] = left[7] - offset
+    expected = min(abs(a - b) for a in left for b in right)
+    calls = 0
+
+    def distance(delta):
+        nonlocal calls
+        calls += 1
+        return abs(delta)
+
+    monkeypatch.setattr(leaf, 'abs', distance, raising=False)
+
+    def feature(times):
+        return {'local_dns': {'domains': ['shared.test'], 'change_timestamps': times}}
+
+    _, evidence = leaf._compare_features('::1', '::2', feature(left[::-1]), feature(right))
+    changes = [item['value'] for item in evidence if item['type'] == 'coincident_dns_change']
+    assert changes == ([f'{expected}s'] if expected <= 300 else [])
+    assert 0 < calls <= len(left) + len(right)
+
+
+def test_unrelated_observations_do_not_read_domain_or_event_dependent_fields(scoring):
+    row = {'local_dns': {'domains': ['a.test'], 'change_timestamps': ['not a timestamp']},
+           'misp': {'event_id': '1', 'campaigns': [{}]}}
+    other = {'local_dns': {'domains': ['b.test']}, 'misp': {'event_id': '2'}}
+    assert scoring._compare_features('::1', '::2', row, other) == (0, [])
+
+
+def test_same_decision_never_reuses_pair_values_or_crosses_gate_policies():
+    from http_api.relationship_scoring import PairScorer
+
+    rows = {ip: {'local_dns': {'domains': [domain], 'change_timestamps': times}}
+            for ip, domain, times in [('a', 'one.test', [100, 800]), ('b', 'one.test', [350, 801]),
+                                      ('c', 'two.test', [500]), ('d', 'two.test', [800])]}
+    contexts = {ip: {} for ip in rows}
+    scorer = PairScorer(rows, contexts, 40)
+    for a, b, domain, delta in [('a', 'b', 'one.test', '1s'), ('c', 'd', 'two.test', '300s')]:
+        assert scorer.evaluate(a, b) == (40, True, 'strong_signal')
+        legacy, evidence = scorer.describe(a, b)
+        assert legacy == 40
+        assert [e['value'] for e in evidence] == [domain, delta]
+    assert len(scorer.decisions) == 1
+    stricter = PairScorer(rows, contexts, 40, strong_min=2)
+    assert stricter.evaluate('a', 'b') == (40, False, 'weak_pair_filtered')
+    assert scorer.evaluate('a', 'b') == (40, True, 'strong_signal')
+
+
+def test_same_type_with_different_weights_uses_distinct_decisions():
+    from http_api.relationship_scoring import PairScorer
+
+    rows = {'a': {'last_analysis_date': 1}, 'b': {'last_analysis_date': 86401},
+            'c': {'last_analysis_date': 259201}, 'd': {'last_analysis_date': 259202}}
+    scorer = PairScorer(rows, {ip: {} for ip in rows}, 3, enabled=False)
+    assert scorer.evaluate('a', 'b') == (4, True, 'gate_disabled')
+    assert scorer.evaluate('a', 'c') == (2, False, None)
+    assert scorer.evaluate('a', 'd') == (0, False, None)
+    assert scorer.describe('a', 'c') == (2, [{'type': 'vt_time_proximity', 'value': '<=3d', 'weight': 2}])
+
+
 def test_score_evidence_order_family_caps_and_inputs_are_unchanged(scoring):
     features = {
         'asn': '64500', 'as_owner': 'Example', 'as_owner_norm': 'example',
