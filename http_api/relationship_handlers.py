@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from http_api import relationship_topology as topology
 from http_api.misp_context import redact_misp_context_for_export
 from http_api.relationship_scoring import (
+    PairScorer,
     _DIRECT_BOTNET_EVIDENCE_SCORES as _DIRECT_BOTNET_EVIDENCE_SCORES,
     _EVIDENCE_FAMILY_CAPS as _EVIDENCE_FAMILY_CAPS,
     _EVIDENCE_SEMANTICS as _EVIDENCE_SEMANTICS,
@@ -268,6 +269,8 @@ def _run_ip_relationship_analysis_payload(
     local_dns_context_metadata: Optional[Dict[str, Any]] = None,
     misp_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    worker_start = time.perf_counter()
+    timings: Dict[str, int] = {}
     if apply_vt_runtime_config is not None and vt_runtime_config is not None:
         apply_vt_runtime_config(vt_runtime_config)
     handler = _CapturingRelationshipHandler(data, shared_config)
@@ -276,8 +279,12 @@ def _run_ip_relationship_analysis_payload(
         trusted_local_dns_context=local_dns_context,
         trusted_local_dns_context_metadata=local_dns_context_metadata,
         trusted_misp_context=misp_context,
+        timings=timings,
     )
     if isinstance(result, dict) and "payload" in result:
+        if timings:
+            timings["worker_ms"] = round((time.perf_counter() - worker_start) * 1000)
+            result["_timings"] = timings  # Private worker envelope, never part of the API result.
         return result
     return {"status_code": handler.status_code, "payload": handler.response}
 
@@ -314,6 +321,8 @@ def _audit_job_terminal(job):
 def _ip_rel_job_done(job_id: str, fut, service=None):
     service = service if service is not None else _legacy_job_service
     now = time.time()
+    received = time.perf_counter()
+    timings = None
     with service.lock:
         job = service.jobs.get(job_id)
         if not job:
@@ -329,6 +338,8 @@ def _ip_rel_job_done(job_id: str, fut, service=None):
         try:
             result = fut.result()
             payload = result.get("payload") if isinstance(result, dict) else result
+            if isinstance(result, dict):
+                timings = result.get("_timings")
             payload_bytes = len(
                 json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             )
@@ -369,6 +380,17 @@ def _ip_rel_job_done(job_id: str, fut, service=None):
         current.update(job)
         _bound_terminal_jobs_locked(keep_job_id=job_id, service=service)
     _audit_job_terminal(current)
+    # Log in the server, not the spawned process. Do not log inputs or evidence.
+    if timings and job["status"] == "completed":
+        report = job["result"]
+        logger.info(
+            "Relationship job submit_to_result_ms=%d worker_ms=%d vt_ms=%d pairs_ms=%d "
+            "candidates=%d enumerated=%d candidate_limit_reached=%s work_limit_reached=%s",
+            round((received - job["_submitted_at"]) * 1000), timings["worker_ms"],
+            timings["vt_ms"], timings["pairs_ms"], report["candidate_count"],
+            report["candidate_enumeration_count"], report["candidate_limit_reached"],
+            report["candidate_work_limit_reached"],
+        )
 
 
 def _job_visible(job, principal):
@@ -453,6 +475,7 @@ def start_ip_relationship_job(
             if active_jobs >= _IP_REL_JOB_MAX_PENDING:
                 raise RelationshipJobCapacityError("relationship job queue is full")
             service.jobs[job_id] = job
+            job["_submitted_at"] = time.perf_counter()
             fut = (
                 _get_ip_rel_job_executor() if service is _legacy_job_service
                 else _get_ip_rel_job_executor(service=service)
@@ -1205,6 +1228,7 @@ def handle_ip_relationship_analysis(
     trusted_local_dns_context_metadata: Optional[Dict[str, Any]] = None,
     trusted_misp_context: Optional[Dict[str, Any]] = None,
     body: Optional[bytes] = None,
+    timings: Optional[Dict[str, int]] = None,
 ):
     """Similarity analysis among a user-supplied infected-host IP list.
 
@@ -1406,13 +1430,16 @@ def handle_ip_relationship_analysis(
     vt_eligible_count = len(vt_eligible_ips)
     vt_skipped_non_global = len(valid_ips) - vt_eligible_count
 
+    vt_start = time.perf_counter()
     vt_reports, live_ips, cache_ips, vt_attempted = _relationship_reports(
         vt_eligible_ips, vt_enabled=vt_enabled, vt_budget=vt_budget, vt_workers=vt_workers)
+    vt_end = time.perf_counter()
     ip_features, ip_similarity_context, country_summary = _relationship_features(
         valid_ips, ip_scope_metadata=ip_scope_metadata, vt_enabled=vt_enabled, vt_reports=vt_reports,
         vt_live_lookup_ips=live_ips, vt_cache_only_ips=cache_ips, geoip_reader=geoip_reader,
         local_dns_context=local_dns_context, misp_ip_context=misp_ip_context)
 
+    pairs_start = time.perf_counter()
     buckets = topology.build_buckets(
         ip_features, ip_similarity_context, missing=lambda *a, **kw: _is_missing_feature_value(*a, **kw),
         network_keys=lambda network: _network_candidate_keys(network), prefix24=lambda ip: _ipv4_prefix24(ip))
@@ -1432,53 +1459,43 @@ def handle_ip_relationship_analysis(
     stats = topology.PairStats()
     components = topology.Components(valid_ips)
     ranked = topology.RankedPairs(top_pairs)
+    scorer = PairScorer(
+        ip_features, ip_similarity_context, min_score,
+        enabled=pair_gate_enabled, strong_min=pair_gate_strong_min,
+        mid_min=pair_gate_mid_min, fallback_score=pair_gate_fallback_score,
+    )
 
     def _score_and_offer_pair(a: str, b: str):
-        fa = ip_features.get(a) or {}
-        fb = ip_features.get(b) or {}
-        legacy_score, ev = _compare_features(
-            a,
-            b,
-            fa,
-            fb,
-            ca=ip_similarity_context.get(a),
-            cb=ip_similarity_context.get(b),
-        )
-        assessment = _build_pair_assessment(ev)
-        relationship_strength = int(assessment["evidence_score"])
+        relationship_strength, gate_ok, gate_reason = scorer.evaluate(a, b)
         if relationship_strength < min_score:
             return
-        gate_ok, gate_reason = _pair_gate_decision(
-            relationship_strength,
-            ev,
-            min_score,
-            enabled=pair_gate_enabled,
-            strong_min=pair_gate_strong_min,
-            mid_min=pair_gate_mid_min,
-            fallback_score=pair_gate_fallback_score,
-        )
         if not gate_ok:
             stats.pair_gate_dropped += 1
             return
         stats.pair_gate_kept += 1
         components.add(a, b, relationship_strength)
-        item = {
-            "a": a,
-            "b": b,
-            "score": legacy_score,
-            "relationship_strength": relationship_strength,
-            "evidence": ev,
-            "assessment": assessment,
-            "gate_reason": gate_reason,
-        }
-        ranked.add(item)
+        ranked.add(a, b, relationship_strength, gate_reason)
 
     topology.visit_candidates(
         buckets, bucket_max=BUCKET_MAX, overflow=bucket_overflow_mode,
         candidate_limit=candidate_limit, work_limit=candidate_work_limit,
         bounded_members=lambda *args: _bounded_bucket_members(*args), stats=stats, score=_score_and_offer_pair)
-    kept = ranked.select(top_pairs, max_neighbors_per_ip)
+    kept: List[Dict[str, Any]] = []
+    for relationship_strength, a, b, gate_reason in ranked.select(top_pairs, max_neighbors_per_ip):
+        legacy_score, ev = scorer.describe(a, b)
+        kept.append({
+            "a": a,
+            "b": b,
+            "score": legacy_score,
+            "relationship_strength": relationship_strength,
+            "evidence": ev,
+            "assessment": _build_pair_assessment(ev),
+            "gate_reason": gate_reason,
+        })
     cluster_list = components.summaries(ip_features, vt_enabled=vt_enabled, short_token=lambda token: _short_token(token))
+    if timings is not None:
+        timings["pairs_ms"] = round((time.perf_counter() - pairs_start) * 1000)
+        timings["vt_ms"] = round((vt_end - vt_start) * 1000)
 
     # cleanup geoip reader
     try:
@@ -1555,12 +1572,12 @@ def handle_ip_relationship_analysis(
     }
 
     for pair in kept:
-        assessment = pair.get("assessment") if isinstance(pair.get("assessment"), dict) else {}
-        source_count = int((assessment or {}).get("independent_source_count") or 0)
-        verdict = str((assessment or {}).get("verdict") or "insufficient_evidence")
+        assessment = pair["assessment"]
+        source_count = assessment["independent_source_count"]
+        verdict = assessment["verdict"]
         if analysis_complete and source_count >= 2 and verdict == "same_botnet_likely":
             confidence_level = "high"
-        elif candidate_analysis_complete and int((assessment or {}).get("evidence_score") or 0) >= 35:
+        elif candidate_analysis_complete and assessment["evidence_score"] >= 35:
             confidence_level = "medium"
         else:
             confidence_level = "low"
@@ -1569,7 +1586,6 @@ def handle_ip_relationship_analysis(
             "analysis_complete": bool(analysis_complete),
             "limitations": list(warning_codes),
         }
-        pair["assessment"] = assessment
 
     exported_misp_context = (
         redact_misp_context_for_export(trusted_misp_context)

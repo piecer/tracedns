@@ -724,6 +724,71 @@ def test_candidate_limit_stops_bucket_generation_at_budget(monkeypatch):
     ]
 
 
+@pytest.mark.parametrize('mode', ['weak', 'gate', 'accepted'])
+def test_dense_analysis_defers_pair_details_but_counts_every_candidate(monkeypatch, mode):
+    from http_api import relationship_scoring as scoring
+
+    ips = [f'2001:db8::{i:x}' for i in range(1, 51)]
+    context = {ip: {'domains': ['shared.test'], 'decoders': [] if mode == 'weak' else ['TXT:example']}
+               for ip in ips}
+    counts = {'_build_pair_assessment': 0, '_normalize_hash': 0, '_pair_gate_decision': 0}
+
+    def counted(name, original):
+        def call(*args, **kwargs):
+            counts[name] += 1
+            return original(*args, **kwargs)
+        return call
+
+    for name in counts:
+        wrapper = counted(name, getattr(scoring, name))
+        monkeypatch.setattr(scoring, name, wrapper)
+        monkeypatch.setattr(rh, name, wrapper)
+
+    response = _analyze({
+        'ips': ips, 'include_vt': False, 'top_pairs': 3, 'max_neighbors_per_ip': 1,
+        'pair_gate_strong_min': 2 if mode == 'gate' else 1,
+    }, gather_ip_map_fn=lambda: context)
+    total = len(ips) * (len(ips) - 1) // 2
+    assert response['candidate_count'] == response['candidate_enumeration_count'] == total
+    assert response['pair_gate']['dropped'] == (total if mode == 'gate' else 0)
+    assert response['pair_gate']['kept'] == (total if mode == 'accepted' else 0)
+    assert response['quality']['cluster_topology_complete']
+    if mode == 'accepted':
+        assert response['quality']['pair_heap_truncated']
+        assert response['clusters'][0]['size'] == len(ips)
+        assert response['clusters'][0]['cohesion'] == 40
+        assert response['pair_count'] == 3
+        assert len({pair[end] for pair in response['pairs'] for end in ('a', 'b')}) == 6
+        for pair in response['pairs']:
+            assert pair['gate_reason'] == 'strong_signal'
+            assert pair['assessment']['family_scores'] == {'local_dns': 40}
+    else:
+        assert response['pairs'] == []
+        assert len(response['clusters']) == len(ips)
+    assert counts['_build_pair_assessment'] == response['pair_count']
+    assert counts['_normalize_hash'] <= 4 * len(ips)
+    assert counts['_pair_gate_decision'] <= 1
+
+
+def test_scoring_preparation_respects_small_work_limit(monkeypatch):
+    from http_api import relationship_scoring as scoring
+
+    ips = [f'2001:db8::{i:x}' for i in range(1, 101)]
+    prepared = []
+    original = scoring._ipv4_prefix24
+
+    def prefix(ip):
+        prepared.append(ip)
+        return original(ip)
+
+    monkeypatch.setattr(scoring, '_ipv4_prefix24', prefix)
+    response = _analyze({'ips': ips, 'include_vt': False, 'candidate_work_limit': 1},
+                        gather_ip_map_fn=lambda: {ip: {'domains': ['shared.test']} for ip in ips})
+    assert response['candidate_work_limit_reached']
+    assert response['candidate_count'] == 1
+    assert prepared == sorted(ips)[:2]
+
+
 def test_cluster_membership_is_independent_of_pair_display_limit(monkeypatch):
     ips = ["11.0.0.1", "11.0.0.2", "11.0.0.3"]
     report = {

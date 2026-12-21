@@ -82,6 +82,171 @@ def _pair_gate_decision(
     return False, "weak_pair_filtered"
 
 
+def _closest_change(left, right, *, exact):
+    """Merge sorted histories. Only displayed evidence needs the minimum within 300s."""
+    i = j = 0
+    best = 301
+    while i < len(left) and j < len(right):
+        delta = left[i] - right[j]
+        gap = abs(delta)
+        if gap < best:
+            if not exact or not gap:
+                return gap
+            best = gap
+        # Later times on the larger side cannot improve this gap.
+        if delta < 0:
+            i += 1
+        else:
+            j += 1
+    return best
+
+
+class _Features:
+    """Job-local matching keys; never replace the original exported feature rows."""
+
+    def __init__(self, ip, row, context):
+        def key(name, *, upper=False, csp=False):
+            text = str(row.get(name) or "").strip()
+            if upper:
+                text = text.upper()
+            return "" if _is_missing_feature_value(text, csp=csp) else text
+
+        self.row = row
+        self.asn = key("asn")
+        self.owner = key("as_owner_norm")
+        self.csp = key("csp", csp=True)
+        self.country = key("country", upper=True)
+        self.network = key("network")
+        self.rir = key("rir", upper=True)
+        self.rdap_name = key("rdap_name_norm")
+        self.rdap_type = key("rdap_type")
+        self.jarm = _normalize_hash(row.get("jarm"), expected_length=62)
+        self.cert = _normalize_hash(row.get("cert_sha256"), expected_length=64)
+        self.prefix = _ipv4_prefix24(ip)
+        self.hosted = bool(self.csp or row.get("csp_major"))
+        # The legacy /24 hint compares nonempty owner text, not the same_owner key.
+        self.owner_text = str(row.get("as_owner_norm") or "").strip()
+        self.network_obj = context.get("network_obj")
+        engines = context.get("positive_engines")
+        self.engines = engines if isinstance(engines, set) else set()
+        self.malicious = int(row.get("malicious") or 0)
+        self.suspicious = int(row.get("suspicious") or 0)
+        self.analysis_date = int(row.get("last_analysis_date") or 0)
+        self.local = row.get("local_dns") if isinstance(row.get("local_dns"), dict) else {}
+        self.domains = set(self.local.get("domains") or ())
+        self.misp = row.get("misp") if isinstance(row.get("misp"), dict) else {}
+        self.event = str(self.misp.get("event_id") or "").strip()
+        self._dns_details = None
+        self._campaigns = None
+
+    def dns_details(self):
+        if self._dns_details is None:
+            decoders = set(self.local.get("decoders") or ())
+            changes = sorted(ts for ts in map(int, self.local.get("change_timestamps") or ()) if ts > 0)
+            self._dns_details = decoders, changes
+        return self._dns_details
+
+    def campaigns(self):
+        if self._campaigns is None:
+            self._campaigns = set(self.misp.get("campaigns") or ())
+        return self._campaigns
+
+
+def _sample(shared):
+    return ",".join(sorted(shared)[:3])
+
+
+def _signals(a: _Features, b: _Features, *, details: bool):
+    """One ordered rule set. Without details emit only type, weight and a null value."""
+    if not a.domains.isdisjoint(b.domains):
+        yield "shared_observed_domain", 28, _sample(a.domains & b.domains) if details else None
+        a_decoders, a_changes = a.dns_details()
+        b_decoders, b_changes = b.dns_details()
+        if not a_decoders.isdisjoint(b_decoders):
+            yield "shared_decoder_provenance", 12, _sample(a_decoders & b_decoders) if details else None
+        if a_changes and b_changes:
+            delta = _closest_change(a_changes, b_changes, exact=details)
+            if delta <= 300:
+                yield "coincident_dns_change", 12, f"{delta}s" if details else None
+
+    if a.event and a.event == b.event:
+        yield "shared_misp_event", 20, a.event if details else None
+        campaigns_a, campaigns_b = a.campaigns(), b.campaigns()
+        if not campaigns_a.isdisjoint(campaigns_b):
+            yield "shared_misp_campaign", 5, _sample(campaigns_a & campaigns_b) if details else None
+
+    if a.asn and a.asn == b.asn:
+        yield "same_asn", 25, a.asn if details else None
+    if a.owner and a.owner == b.owner:
+        yield "same_owner", 20, (a.row.get("as_owner") or "-") if details else None
+    if a.csp and a.csp == b.csp:
+        yield "same_csp", 15, (a.row.get("csp_label") or a.csp) if details else None
+    if a.country and a.country == b.country:
+        yield "same_country", 5, a.country if details else None
+    if a.network and a.network == b.network:
+        yield "same_network_exact", 24, a.network if details else None
+    elif a.network_obj is not None and b.network_obj is not None:
+        left, right = a.network_obj, b.network_obj
+        try:
+            if left.version == right.version and left.overlaps(right):
+                weight = 10 if left.prefixlen <= 20 or right.prefixlen <= 20 else 7
+                value = None
+                if details:
+                    names = [str(f.row.get("network") or "").strip() or "-" for f in (a, b)]
+                    value = "~".join(names)
+                yield "same_network_overlap", weight, value
+        except Exception:
+            pass
+
+    if a.jarm and a.jarm == b.jarm:
+        yield "same_jarm", 34, _short_token(a.jarm) if details else None
+    if a.cert and a.cert == b.cert:
+        yield "same_cert_sha256", 36, _short_token(a.cert) if details else None
+    if a.rdap_name and a.rdap_name == b.rdap_name:
+        yield "same_rdap_name", 12, (a.row.get("rdap_name") or "-") if details else None
+    if a.rdap_type and a.rdap_type == b.rdap_type:
+        yield "same_rdap_type", 3, a.rdap_type if details else None
+    if a.rir and a.rir == b.rir:
+        yield "same_rir", 4, a.rir if details else None
+    if a.prefix and a.prefix == b.prefix:
+        hosted = a.hosted or b.hosted or (a.owner_text and a.owner_text == b.owner_text)
+        yield "same_prefix24", 15 if hosted else 3, a.prefix if details else None
+
+    if a.malicious > 0 and b.malicious > 0:
+        yield "vt_malicious_both", 8, f"{a.malicious}/{b.malicious}" if details else None
+    if a.suspicious > 0 and b.suspicious > 0:
+        yield "vt_suspicious_both", 4, f"{a.suspicious}/{b.suspicious}" if details else None
+    if a.engines and b.engines:
+        shared = a.engines & b.engines
+        if shared:
+            union_n = len(a.engines) + len(b.engines) - len(shared)
+            ratio = len(shared) / union_n
+            weight = 14 if ratio >= 0.65 else 10 if ratio >= 0.40 else 6
+            value = None
+            if details:
+                sample = _sample(shared)
+                value = f"{len(shared)}/{union_n}" + (f" ({sample})" if sample else "")
+            yield "vt_detector_overlap", weight, value
+    if a.analysis_date > 0 and b.analysis_date > 0:
+        delta = abs(a.analysis_date - b.analysis_date)
+        if delta <= 86400:
+            yield "vt_time_proximity", 4, "<=1d" if details else None
+        elif delta <= 3 * 86400:
+            yield "vt_time_proximity", 2, "<=3d" if details else None
+
+
+def _describe_pair(a, b):
+    evidence = []
+    score = 0
+    for kind, weight, value in _signals(a, b, details=True):
+        item = {"type": kind, "value": value, "weight": weight}
+        if kind == "same_prefix24":
+            item["note"] = "strong" if weight == 15 else "weak"
+        evidence.append(item)
+        score += weight
+    return min(score, 100), evidence
+
+
 def _compare_features(
     a_ip: str,
     b_ip: str,
@@ -91,211 +256,8 @@ def _compare_features(
     ca: Optional[Dict[str, Any]] = None,
     cb: Optional[Dict[str, Any]] = None,
 ) -> Tuple[int, List[Dict[str, Any]]]:
-    """Return (score, evidence list). Score is capped to 100."""
-
-    ca = ca or {}
-    cb = cb or {}
-    score = 0
-    ev: List[Dict[str, Any]] = []
-
-    a_asn = str(fa.get("asn") or "").strip()
-    b_asn = str(fb.get("asn") or "").strip()
-    a_owner_n = str(fa.get("as_owner_norm") or "").strip()
-    b_owner_n = str(fb.get("as_owner_norm") or "").strip()
-    a_csp = str(fa.get("csp") or "").strip()
-    b_csp = str(fb.get("csp") or "").strip()
-    a_country = str(fa.get("country") or "").strip().upper()
-    b_country = str(fb.get("country") or "").strip().upper()
-    a_network = str(fa.get("network") or "").strip()
-    b_network = str(fb.get("network") or "").strip()
-    a_rir = str(fa.get("rir") or "").strip().upper()
-    b_rir = str(fb.get("rir") or "").strip().upper()
-    a_jarm = _normalize_hash(fa.get("jarm"), expected_length=62)
-    b_jarm = _normalize_hash(fb.get("jarm"), expected_length=62)
-    a_cert = _normalize_hash(fa.get("cert_sha256"), expected_length=64)
-    b_cert = _normalize_hash(fb.get("cert_sha256"), expected_length=64)
-    a_rdap_name = str(fa.get("rdap_name_norm") or "").strip()
-    b_rdap_name = str(fb.get("rdap_name_norm") or "").strip()
-    a_rdap_type = str(fa.get("rdap_type") or "").strip()
-    b_rdap_type = str(fb.get("rdap_type") or "").strip()
-    a_net_obj = ca.get("network_obj")
-    b_net_obj = cb.get("network_obj")
-
-    a_local_raw = fa.get("local_dns")
-    b_local_raw = fb.get("local_dns")
-    a_local: Dict[str, Any] = a_local_raw if isinstance(a_local_raw, dict) else {}
-    b_local: Dict[str, Any] = b_local_raw if isinstance(b_local_raw, dict) else {}
-    shared_domains = sorted(
-        set(a_local.get("domains") or []).intersection(b_local.get("domains") or [])
-    )
-    if shared_domains:
-        score += 28
-        ev.append({
-            "type": "shared_observed_domain",
-            "value": ",".join(shared_domains[:3]),
-            "weight": 28,
-        })
-        shared_decoders = sorted(
-            set(a_local.get("decoders") or []).intersection(b_local.get("decoders") or [])
-        )
-        if shared_decoders:
-            score += 12
-            ev.append({
-                "type": "shared_decoder_provenance",
-                "value": ",".join(shared_decoders[:3]),
-                "weight": 12,
-            })
-        a_changes = [int(ts) for ts in a_local.get("change_timestamps") or [] if int(ts) > 0]
-        b_changes = [int(ts) for ts in b_local.get("change_timestamps") or [] if int(ts) > 0]
-        if a_changes and b_changes:
-            closest_change_delta = min(abs(a_ts - b_ts) for a_ts in a_changes for b_ts in b_changes)
-            if closest_change_delta <= 300:
-                score += 12
-                ev.append({
-                    "type": "coincident_dns_change",
-                    "value": f"{closest_change_delta}s",
-                    "weight": 12,
-                })
-
-    a_misp_raw = fa.get("misp")
-    b_misp_raw = fb.get("misp")
-    a_misp = a_misp_raw if isinstance(a_misp_raw, dict) else {}
-    b_misp = b_misp_raw if isinstance(b_misp_raw, dict) else {}
-    a_misp_event = str(a_misp.get("event_id") or "").strip()
-    b_misp_event = str(b_misp.get("event_id") or "").strip()
-    if a_misp_event and a_misp_event == b_misp_event:
-        score += 20
-        ev.append({"type": "shared_misp_event", "value": a_misp_event, "weight": 20})
-        shared_campaigns = sorted(
-            set(a_misp.get("campaigns") or []).intersection(
-                b_misp.get("campaigns") or []
-            )
-        )
-        if shared_campaigns:
-            score += 5
-            ev.append({
-                "type": "shared_misp_campaign",
-                "value": ",".join(shared_campaigns[:3]),
-                "weight": 5,
-            })
-
-    # Infra similarity signals
-    if not _is_missing_feature_value(a_asn) and not _is_missing_feature_value(b_asn) and a_asn == b_asn:
-        score += 25
-        ev.append({"type": "same_asn", "value": a_asn, "weight": 25})
-
-    if not _is_missing_feature_value(a_owner_n) and not _is_missing_feature_value(b_owner_n) and a_owner_n == b_owner_n:
-        score += 20
-        ev.append({"type": "same_owner", "value": fa.get("as_owner") or "-", "weight": 20})
-
-    if not _is_missing_feature_value(a_csp, csp=True) and not _is_missing_feature_value(b_csp, csp=True) and a_csp == b_csp:
-        score += 15
-        ev.append({"type": "same_csp", "value": fa.get("csp_label") or a_csp, "weight": 15})
-
-    if not _is_missing_feature_value(a_country) and not _is_missing_feature_value(b_country) and a_country == b_country:
-        score += 5
-        ev.append({"type": "same_country", "value": a_country, "weight": 5})
-
-    if not _is_missing_feature_value(a_network) and not _is_missing_feature_value(b_network) and a_network == b_network:
-        score += 24
-        ev.append({"type": "same_network_exact", "value": a_network, "weight": 24})
-    elif a_net_obj is not None and b_net_obj is not None:
-        try:
-            if a_net_obj.version == b_net_obj.version and a_net_obj.overlaps(b_net_obj):
-                w = 10 if (a_net_obj.prefixlen <= 20 or b_net_obj.prefixlen <= 20) else 7
-                score += w
-                ev.append({
-                    "type": "same_network_overlap",
-                    "value": f"{a_network or '-'}~{b_network or '-'}",
-                    "weight": w,
-                })
-        except Exception:
-            pass
-
-    if not _is_missing_feature_value(fa.get("jarm")) and not _is_missing_feature_value(fb.get("jarm")) and a_jarm and b_jarm and a_jarm == b_jarm:
-        score += 34
-        ev.append({"type": "same_jarm", "value": _short_token(a_jarm), "weight": 34})
-
-    if not _is_missing_feature_value(fa.get("cert_sha256")) and not _is_missing_feature_value(fb.get("cert_sha256")) and a_cert and b_cert and a_cert == b_cert:
-        score += 36
-        ev.append({"type": "same_cert_sha256", "value": _short_token(a_cert), "weight": 36})
-
-    if not _is_missing_feature_value(a_rdap_name) and not _is_missing_feature_value(b_rdap_name) and a_rdap_name == b_rdap_name:
-        score += 12
-        ev.append({"type": "same_rdap_name", "value": fa.get("rdap_name") or "-", "weight": 12})
-
-    if not _is_missing_feature_value(a_rdap_type) and not _is_missing_feature_value(b_rdap_type) and a_rdap_type == b_rdap_type:
-        score += 3
-        ev.append({"type": "same_rdap_type", "value": a_rdap_type, "weight": 3})
-
-    if not _is_missing_feature_value(a_rir) and not _is_missing_feature_value(b_rir) and a_rir == b_rir:
-        score += 4
-        ev.append({"type": "same_rir", "value": a_rir, "weight": 4})
-
-    # Network proximity: can be misleading for infected hosts on residential/mobile ISPs.
-    # Make it strong only when the IPs look like hosted infrastructure.
-    p24a = _ipv4_prefix24(a_ip)
-    p24b = _ipv4_prefix24(b_ip)
-    if p24a and p24b and p24a == p24b:
-        hosted_hint = False
-        if not _is_missing_feature_value(fa.get("csp"), csp=True) or not _is_missing_feature_value(fb.get("csp"), csp=True):
-            hosted_hint = True
-        if (fa.get("csp_major") or fb.get("csp_major")):
-            hosted_hint = True
-        if a_owner_n and b_owner_n and a_owner_n == b_owner_n:
-            hosted_hint = True
-
-        w = 15 if hosted_hint else 3
-        score += w
-        ev.append({"type": "same_prefix24", "value": p24a, "weight": w, "note": "strong" if hosted_hint else "weak"})
-
-    # VT-based weak signals
-    ma = int(fa.get("malicious") or 0)
-    mb = int(fb.get("malicious") or 0)
-    sa = int(fa.get("suspicious") or 0)
-    sb = int(fb.get("suspicious") or 0)
-    if ma > 0 and mb > 0:
-        score += 8
-        ev.append({"type": "vt_malicious_both", "value": f"{ma}/{mb}", "weight": 8})
-    if sa > 0 and sb > 0:
-        score += 4
-        ev.append({"type": "vt_suspicious_both", "value": f"{sa}/{sb}", "weight": 4})
-
-    a_eng = ca.get("positive_engines") or set()
-    b_eng = cb.get("positive_engines") or set()
-    if isinstance(a_eng, set) and isinstance(b_eng, set) and a_eng and b_eng:
-        inter = a_eng.intersection(b_eng)
-        if inter:
-            union_n = len(a_eng.union(b_eng))
-            ratio = len(inter) / max(1, union_n)
-            if ratio >= 0.65:
-                w = 14
-            elif ratio >= 0.40:
-                w = 10
-            else:
-                w = 6
-            score += w
-            sample = ",".join(sorted(inter)[:3])
-            val = f"{len(inter)}/{union_n}"
-            if sample:
-                val += f" ({sample})"
-            ev.append({"type": "vt_detector_overlap", "value": val, "weight": w})
-
-    ta = int(fa.get("last_analysis_date") or 0)
-    tb = int(fb.get("last_analysis_date") or 0)
-    if ta > 0 and tb > 0:
-        delta = abs(ta - tb)
-        if delta <= 86400:
-            score += 4
-            ev.append({"type": "vt_time_proximity", "value": "<=1d", "weight": 4})
-        elif delta <= (3 * 86400):
-            score += 2
-            ev.append({"type": "vt_time_proximity", "value": "<=3d", "weight": 2})
-
-    if score > 100:
-        score = 100
-
-    return (score, ev)
+    """Compatibility helper for callers comparing one pair outside a batch."""
+    return _describe_pair(_Features(a_ip, fa, ca or {}), _Features(b_ip, fb, cb or {}))
 
 
 _EVIDENCE_SEMANTICS: Dict[str, Tuple[str, str, str]] = {
@@ -341,6 +303,62 @@ _DIRECT_BOTNET_EVIDENCE_SCORES = {
 }
 
 
+def _capped_scores(raw_family_scores):
+    family_scores = {
+        family: min(score, _EVIDENCE_FAMILY_CAPS.get(family, 15))
+        for family, score in sorted(raw_family_scores.items())
+        if score > 0
+    }
+    return min(100, sum(family_scores.values())), family_scores
+
+
+class _PreparedRows(dict):
+    """Only prepare IPs reached before bucket and work limits stop discovery."""
+
+    def __init__(self, features, contexts):
+        super().__init__()
+        self.features = features
+        self.contexts = contexts
+
+    def __missing__(self, ip):
+        self[ip] = value = _Features(ip, self.features[ip], self.contexts[ip])
+        return value
+
+
+class PairScorer:
+    """Share only value-independent decisions within one analysis and gate policy."""
+
+    def __init__(self, features, contexts, min_score, **gate):
+        self.rows = _PreparedRows(features, contexts)
+        self.min_score = min_score
+        self.gate = gate
+        self.decisions = {}
+
+    def evaluate(self, a, b):
+        signature = tuple(_signals(self.rows[a], self.rows[b], details=False))
+        decision = self.decisions.get(signature)
+        if decision is not None:
+            return decision
+
+        totals = defaultdict(int)
+        for kind, weight, _ in signature:
+            totals[_EVIDENCE_SEMANTICS[kind][0]] += weight
+        strength, _ = _capped_scores(totals)
+        if strength < self.min_score:
+            decision = (strength, False, None)
+        else:
+            evidence = [{"type": kind, "weight": weight} for kind, weight, _ in signature]
+            ok, reason = _pair_gate_decision(strength, evidence, self.min_score, **self.gate)
+            decision = (strength, ok, reason)
+        # High-diversity inputs must not grow a second candidate-sized index.
+        if len(self.decisions) < 4096:
+            self.decisions[signature] = decision
+        return decision
+
+    def describe(self, a, b):
+        return _describe_pair(self.rows[a], self.rows[b])
+
+
 def _build_pair_assessment(evidence: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Build a conservative botnet verdict without changing legacy pair score."""
     raw_family_scores: Dict[str, int] = defaultdict(int)
@@ -376,12 +394,7 @@ def _build_pair_assessment(evidence: List[Dict[str, Any]]) -> Dict[str, Any]:
             "specificity": specificity,
         })
 
-    family_scores = {
-        family: min(score, _EVIDENCE_FAMILY_CAPS.get(family, 15))
-        for family, score in sorted(raw_family_scores.items())
-        if score > 0
-    }
-    evidence_score = min(100, sum(family_scores.values()))
+    evidence_score, family_scores = _capped_scores(raw_family_scores)
     botnet_evidence_score = min(100, sum(direct_botnet_scores.values()))
     independent_source_count = len(sources)
     if (
