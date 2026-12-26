@@ -6,11 +6,15 @@ from copy import deepcopy
 
 from config_manager import domain_storage_name
 from ens_decoder import WATCH_METHOD, canonical_ens_method, decode_watch_ipv4, ens_watch_target, watch_target_from_config
+from ens_decoder import record_options
+from tracedns import ens_record_evidence as evidence
 from .diagnostics import QUERY_REASONS
 
 
-def watch_provider_id(provider):
+def watch_provider_id(provider, definition=None):
     """An opaque match key; historical URLs can outlive config redaction."""
+    if definition and definition.ens_decode == evidence.METHOD:
+        provider = json.dumps([provider, evidence.METHOD, definition.ens_options], sort_keys=True)
     return 'ens-' + hashlib.sha256(provider.encode('utf-8')).hexdigest()
 
 
@@ -33,29 +37,38 @@ def scope_watch_sources(name, definition, provider, current, history):
     Called under the repository's configuration and state fences, including
     the first configuration after restart. Keep the leased mappings intact.
     """
-    watch = canonical_ens_method(definition.ens_decode) == WATCH_METHOD
+    method = canonical_ens_method(definition.ens_decode)
+    watch = method in (WATCH_METHOD, evidence.METHOD)
     if watch:
         try:
-            watch_target_from_config(vars(definition))
+            if method == evidence.METHOD:
+                record_options(definition.config_fields())
+            else:
+                watch_target_from_config(vars(definition))
         except ValueError:
             # A malformed saved definition can share a storage key with an
             # earlier valid watch. It cannot authorize even a cached answer.
             provider = None
     meta = history.get('meta', {})
     changed = False
-    if not watch or not provider or meta.get('ens_watch_source') != watch_provider_id(provider):
+    if not watch or not provider or meta.get('ens_watch_source') != watch_provider_id(provider, definition):
         for key in ('ens_watch_attempt', 'ens_watch_source'):
             if key in meta:
                 del meta[key]
                 changed = True
+
+    def matches(item):
+        return (item.get('ens_decode') == method and valid_watch_evidence(name, item)
+                and (method != evidence.METHOD or item.get('ens_options') == definition.ens_options))
+
     for server, item in list(current.items()):
-        is_watch = item.get('ens_decode') == WATCH_METHOD
-        if watch != is_watch or (watch and (server != provider or not valid_watch_evidence(name, item))):
+        is_watch = item.get('ens_decode') in (WATCH_METHOD, evidence.METHOD)
+        if watch != is_watch or (watch and (server != provider or not matches(item))):
             del current[server]
             changed = True
     if watch and provider and provider not in current:
         saved = history.get('current', {}).get(provider)
-        if saved and saved.get('ens_decode') == WATCH_METHOD and valid_watch_evidence(name, saved):
+        if saved and matches(saved):
             current[provider] = deepcopy(saved)
             changed = True
     return changed
@@ -94,6 +107,21 @@ def valid_watch_evidence(target, item, *, event_type=None):
     History event sides inherit their type from the enclosing event. Other
     decoders may have been used for this same name before the watch was enabled.
     """
+    if item.get('ens_decode') == evidence.METHOD or 'record_state' in item:
+        values = item.get('values')
+        if (item.get('ens_decode') != evidence.METHOD or item.get('type', event_type) != 'ENS'
+                or event_type not in (None, 'ENS') or item.get('decoded_endpoints', []) != []
+                or type(values) is not list or len(values) != 1 or not isinstance(target, str)
+                or type(item.get('ens_options')) is not dict
+                or any(k in item for k in ('ens_watch', 'ens_xor_byte', 'ens_node', 'ens_resolver'))):
+            return False
+        source = dict(item, type='ENS', name=target.partition(' [ENS:')[0])
+        try:
+            state, ips = evidence.interpret(values[0], record_options(source))
+        except ValueError:
+            return False
+        return (domain_storage_name(source) == target and item.get('record_state') == state
+                and item.get('decoded_ips') == ips)
     if canonical_ens_method(item.get('ens_decode')) != WATCH_METHOD and 'ens_watch' not in item:
         return True
     if (item.get('ens_decode') != WATCH_METHOD or item.get('type', event_type) != 'ENS'

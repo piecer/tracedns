@@ -108,6 +108,11 @@
         lines.push(dhtEvidenceText({...target, ...result}, result.dht_observation));
       }
       if(selectedType === 'RPC') lines.push(rpcEvidenceText(result, result.rpc_observation));
+      if(selectedType === 'ENS' && result.record_state){
+        const message = result.record_state === 'parked' ? 'valid record, no managed IP'
+          : result.record_state === 'candidate' ? 'unauthenticated IPv4' : 'no usable observation';
+        lines.unshift(`ENS record: ${result.record_state} · ${message}`);
+      }
       if(selectedType === 'ENS' && result.ens_watch && managedIps.length){
         lines.unshift(`Candidate IPv4: ${managedIps[0]} · unauthenticated record`);
       }
@@ -138,6 +143,7 @@
         const statusBadge = document.createElement('span');
         statusBadge.className = `verify-status-badge ${live.toVerifyStatusClass(row.status)}`;
         statusBadge.textContent = String(row.status || 'error').toUpperCase();
+        if(row.record_state) statusBadge.textContent += ` · ${row.record_state}`;
         if(rowErr) statusBadge.title = rowErr;
         tdStatus.appendChild(statusBadge);
         const tdVals = document.createElement('td');

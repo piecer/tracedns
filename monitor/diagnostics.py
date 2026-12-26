@@ -20,7 +20,7 @@ QUERY_REASONS = frozenset({
     'resolver_invalid', 'provider_init_failed', 'rpc_connect_check_failed',
     'rpc_not_connected', 'registry_init_failed', 'resolver_lookup_reverted',
     'resolver_lookup_failed', 'resolver_missing', 'resolver_contract_init_failed',
-    'resolver_text_reverted', 'resolver_text_failed', 'record_empty', 'invalid_watch_record',
+    'resolver_text_reverted', 'resolver_text_failed', 'record_empty', 'invalid_watch_record', 'invalid_ens_record',
     'rpc_invalid_profile', 'rpc_invalid_abi', 'rpc_auth_failed', 'rpc_invalid_plaintext',
     'rpc_timeout', 'rpc_http_status', 'rpc_content_encoding', 'rpc_read_timeout_unavailable',
     'rpc_body_limit', 'rpc_invalid_json', 'rpc_response_error', 'rpc_no_c2',

@@ -4,6 +4,10 @@ Use a clean checkout without service state and a new Linux Python 3.11 or 3.12
 virtual environment. Do not install into a running service's `.venv`. The
 loopback wrapper isolates networking, **not** the checkout or its data.
 
+## Record evidence regressions
+
+Use the isolated ENS profile and loopback wrapper below. Run `python -m pytest -q tests/test_ens_record_*.py tests/test_ens_distribution_watch.py tests/test_domain_vt_prepare.py` and `npm run test:e2e -- tests/e2e/ens-record-state.spec.js` inside that wrapper. A parked record must remain distinguishable from a failed lookup, including after restart. The fixtures do not establish live provider availability.
+
 ## Python-only feedback loop
 
 Run from the repository root. Set `PYTHON` explicitly so Make and the wrapper

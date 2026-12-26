@@ -359,6 +359,7 @@ Target and optional flags:
 
 Notable ENS methods:
 
+- `ipv6_last4_xor32_le_v1` (ENS only): explicitly select the low-byte-first format, exact text key and `ens_options.key_u32` (unsigned 32-bit integer or `0x` plus eight hex digits). A `parked` record is valid but has no managed address. A `candidate` is not authenticated. Invalid replies do not withdraw prior observations. Existing `ipv6_last4_xor32` settings are unchanged.
 - `hex_xor32_ipv4`: enter an ENS name and case-sensitive text key in **Domain Verify** to monitor changes in a four-byte hex record. Existing entries need no edits. [Setup and limitations](docs/ens/distribution-watch.md).
 - `ipv4_literals`: extract valid plain IPv4 literals from an ENS text record, including values embedded in URLs.
 - `ipv6_5to8_xor`: take IPv6 bytes 5:8 and XOR each byte into an IPv4.

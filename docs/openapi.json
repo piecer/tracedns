@@ -76,6 +76,104 @@
                 "ens_text_key"
               ]
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "ens_decode": {
+                  "const": "ipv6_last4_xor32_le_v1"
+                },
+                "type": {
+                  "const": "ENS"
+                }
+              },
+              "required": [
+                "type",
+                "ens_decode"
+              ]
+            },
+            "then": {
+              "properties": {
+                "ens_node": {
+                  "const": ""
+                },
+                "ens_options": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key_u32": {
+                          "oneOf": [
+                            {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "maxLength": 10,
+                              "pattern": "^0x[0-9A-Fa-f]{8}$",
+                              "type": "string"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "key_u32"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "JSON text of the same closed options object.",
+                      "pattern": "^\\s*\\{",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "ens_resolver": {
+                  "const": ""
+                },
+                "ens_text_key": {
+                  "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                  "type": "string"
+                },
+                "ens_xor_byte": false,
+                "name": {
+                  "maxLength": 128,
+                  "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ens_text_key",
+                "ens_options"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "SNS"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "ens_decode": {
+                  "not": {
+                    "const": "ipv6_last4_xor32_le_v1"
+                  }
+                },
+                "sns_decode": {
+                  "not": {
+                    "const": "ipv6_last4_xor32_le_v1"
+                  }
+                }
+              }
+            }
           }
         ],
         "properties": {
@@ -15010,9 +15108,9 @@
                       "type": "object"
                     },
                     "domains": {
-                      "description": "Complete list, not an append. Preserve identities/options. Removal deletes active history, not retained IP aggregates or quarantine.",
+                      "description": "A saved invalid_record marker requires explicit repair before resubmitting.",
                       "items": {
-                        "oneOf": [
+                        "anyOf": [
                           {
                             "type": "string"
                           },
@@ -15090,6 +15188,104 @@
                                   "required": [
                                     "ens_text_key"
                                   ]
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "ens_decode": {
+                                      "const": "ipv6_last4_xor32_le_v1"
+                                    },
+                                    "type": {
+                                      "const": "ENS"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "ens_decode"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "ens_node": {
+                                      "const": ""
+                                    },
+                                    "ens_options": {
+                                      "oneOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "key_u32": {
+                                              "oneOf": [
+                                                {
+                                                  "maximum": 4294967295,
+                                                  "minimum": 0,
+                                                  "type": "integer"
+                                                },
+                                                {
+                                                  "maxLength": 10,
+                                                  "pattern": "^0x[0-9A-Fa-f]{8}$",
+                                                  "type": "string"
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "key_u32"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "description": "JSON text of the same closed options object.",
+                                          "pattern": "^\\s*\\{",
+                                          "type": "string"
+                                        }
+                                      ]
+                                    },
+                                    "ens_resolver": {
+                                      "const": ""
+                                    },
+                                    "ens_text_key": {
+                                      "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                      "type": "string"
+                                    },
+                                    "ens_xor_byte": false,
+                                    "name": {
+                                      "maxLength": 128,
+                                      "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "ens_text_key",
+                                    "ens_options"
+                                  ]
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "type": {
+                                      "const": "SNS"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "ens_decode": {
+                                      "not": {
+                                        "const": "ipv6_last4_xor32_le_v1"
+                                      }
+                                    },
+                                    "sns_decode": {
+                                      "not": {
+                                        "const": "ipv6_last4_xor32_le_v1"
+                                      }
+                                    }
+                                  }
                                 }
                               }
                             ],
@@ -15205,6 +15401,24 @@
                             },
                             "required": [
                               "name"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": true,
+                            "properties": {
+                              "ens_decode": {
+                                "const": "ipv6_last4_xor32_le_v1"
+                              },
+                              "ens_options": {
+                                "const": {
+                                  "invalid_record": true
+                                }
+                              }
+                            },
+                            "required": [
+                              "ens_decode",
+                              "ens_options"
                             ],
                             "type": "object"
                           }
@@ -15496,6 +15710,104 @@
                                   "ens_text_key"
                                 ]
                               }
+                            },
+                            {
+                              "if": {
+                                "properties": {
+                                  "ens_decode": {
+                                    "const": "ipv6_last4_xor32_le_v1"
+                                  },
+                                  "type": {
+                                    "const": "ENS"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "ens_decode"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "ens_node": {
+                                    "const": ""
+                                  },
+                                  "ens_options": {
+                                    "oneOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "key_u32": {
+                                            "oneOf": [
+                                              {
+                                                "maximum": 4294967295,
+                                                "minimum": 0,
+                                                "type": "integer"
+                                              },
+                                              {
+                                                "maxLength": 10,
+                                                "pattern": "^0x[0-9A-Fa-f]{8}$",
+                                                "type": "string"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "key_u32"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "description": "JSON text of the same closed options object.",
+                                        "pattern": "^\\s*\\{",
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "ens_resolver": {
+                                    "const": ""
+                                  },
+                                  "ens_text_key": {
+                                    "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                    "type": "string"
+                                  },
+                                  "ens_xor_byte": false,
+                                  "name": {
+                                    "maxLength": 128,
+                                    "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "ens_text_key",
+                                  "ens_options"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "properties": {
+                                  "type": {
+                                    "const": "SNS"
+                                  }
+                                },
+                                "required": [
+                                  "type"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "ens_decode": {
+                                    "not": {
+                                      "const": "ipv6_last4_xor32_le_v1"
+                                    }
+                                  },
+                                  "sns_decode": {
+                                    "not": {
+                                      "const": "ipv6_last4_xor32_le_v1"
+                                    }
+                                  }
+                                }
+                              }
                             }
                           ],
                           "properties": {
@@ -15672,9 +15984,9 @@
                           "type": "object"
                         },
                         "domains": {
-                          "description": "Complete list, not an append. Preserve identities/options. Removal deletes active history, not retained IP aggregates or quarantine.",
+                          "description": "A saved invalid_record marker requires explicit repair before resubmitting.",
                           "items": {
-                            "oneOf": [
+                            "anyOf": [
                               {
                                 "type": "string"
                               },
@@ -15752,6 +16064,104 @@
                                       "required": [
                                         "ens_text_key"
                                       ]
+                                    }
+                                  },
+                                  {
+                                    "if": {
+                                      "properties": {
+                                        "ens_decode": {
+                                          "const": "ipv6_last4_xor32_le_v1"
+                                        },
+                                        "type": {
+                                          "const": "ENS"
+                                        }
+                                      },
+                                      "required": [
+                                        "type",
+                                        "ens_decode"
+                                      ]
+                                    },
+                                    "then": {
+                                      "properties": {
+                                        "ens_node": {
+                                          "const": ""
+                                        },
+                                        "ens_options": {
+                                          "oneOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "key_u32": {
+                                                  "oneOf": [
+                                                    {
+                                                      "maximum": 4294967295,
+                                                      "minimum": 0,
+                                                      "type": "integer"
+                                                    },
+                                                    {
+                                                      "maxLength": 10,
+                                                      "pattern": "^0x[0-9A-Fa-f]{8}$",
+                                                      "type": "string"
+                                                    }
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "key_u32"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "description": "JSON text of the same closed options object.",
+                                              "pattern": "^\\s*\\{",
+                                              "type": "string"
+                                            }
+                                          ]
+                                        },
+                                        "ens_resolver": {
+                                          "const": ""
+                                        },
+                                        "ens_text_key": {
+                                          "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                          "type": "string"
+                                        },
+                                        "ens_xor_byte": false,
+                                        "name": {
+                                          "maxLength": 128,
+                                          "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "ens_text_key",
+                                        "ens_options"
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "if": {
+                                      "properties": {
+                                        "type": {
+                                          "const": "SNS"
+                                        }
+                                      },
+                                      "required": [
+                                        "type"
+                                      ]
+                                    },
+                                    "then": {
+                                      "properties": {
+                                        "ens_decode": {
+                                          "not": {
+                                            "const": "ipv6_last4_xor32_le_v1"
+                                          }
+                                        },
+                                        "sns_decode": {
+                                          "not": {
+                                            "const": "ipv6_last4_xor32_le_v1"
+                                          }
+                                        }
+                                      }
                                     }
                                   }
                                 ],
@@ -15867,6 +16277,24 @@
                                 },
                                 "required": [
                                   "name"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": true,
+                                "properties": {
+                                  "ens_decode": {
+                                    "const": "ipv6_last4_xor32_le_v1"
+                                  },
+                                  "ens_options": {
+                                    "const": {
+                                      "invalid_record": true
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "ens_decode",
+                                  "ens_options"
                                 ],
                                 "type": "object"
                               }
@@ -16191,6 +16619,104 @@
                                   "ens_text_key"
                                 ]
                               }
+                            },
+                            {
+                              "if": {
+                                "properties": {
+                                  "ens_decode": {
+                                    "const": "ipv6_last4_xor32_le_v1"
+                                  },
+                                  "type": {
+                                    "const": "ENS"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "ens_decode"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "ens_node": {
+                                    "const": ""
+                                  },
+                                  "ens_options": {
+                                    "oneOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "key_u32": {
+                                            "oneOf": [
+                                              {
+                                                "maximum": 4294967295,
+                                                "minimum": 0,
+                                                "type": "integer"
+                                              },
+                                              {
+                                                "maxLength": 10,
+                                                "pattern": "^0x[0-9A-Fa-f]{8}$",
+                                                "type": "string"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "key_u32"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "description": "JSON text of the same closed options object.",
+                                        "pattern": "^\\s*\\{",
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "ens_resolver": {
+                                    "const": ""
+                                  },
+                                  "ens_text_key": {
+                                    "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                    "type": "string"
+                                  },
+                                  "ens_xor_byte": false,
+                                  "name": {
+                                    "maxLength": 128,
+                                    "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "ens_text_key",
+                                  "ens_options"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "properties": {
+                                  "type": {
+                                    "const": "SNS"
+                                  }
+                                },
+                                "required": [
+                                  "type"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "ens_decode": {
+                                    "not": {
+                                      "const": "ipv6_last4_xor32_le_v1"
+                                    }
+                                  },
+                                  "sns_decode": {
+                                    "not": {
+                                      "const": "ipv6_last4_xor32_le_v1"
+                                    }
+                                  }
+                                }
+                              }
                             }
                           ],
                           "properties": {
@@ -16367,9 +16893,9 @@
                           "type": "object"
                         },
                         "domains": {
-                          "description": "Complete list, not an append. Preserve identities/options. Removal deletes active history, not retained IP aggregates or quarantine.",
+                          "description": "A saved invalid_record marker requires explicit repair before resubmitting.",
                           "items": {
-                            "oneOf": [
+                            "anyOf": [
                               {
                                 "type": "string"
                               },
@@ -16447,6 +16973,104 @@
                                       "required": [
                                         "ens_text_key"
                                       ]
+                                    }
+                                  },
+                                  {
+                                    "if": {
+                                      "properties": {
+                                        "ens_decode": {
+                                          "const": "ipv6_last4_xor32_le_v1"
+                                        },
+                                        "type": {
+                                          "const": "ENS"
+                                        }
+                                      },
+                                      "required": [
+                                        "type",
+                                        "ens_decode"
+                                      ]
+                                    },
+                                    "then": {
+                                      "properties": {
+                                        "ens_node": {
+                                          "const": ""
+                                        },
+                                        "ens_options": {
+                                          "oneOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "key_u32": {
+                                                  "oneOf": [
+                                                    {
+                                                      "maximum": 4294967295,
+                                                      "minimum": 0,
+                                                      "type": "integer"
+                                                    },
+                                                    {
+                                                      "maxLength": 10,
+                                                      "pattern": "^0x[0-9A-Fa-f]{8}$",
+                                                      "type": "string"
+                                                    }
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "key_u32"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "description": "JSON text of the same closed options object.",
+                                              "pattern": "^\\s*\\{",
+                                              "type": "string"
+                                            }
+                                          ]
+                                        },
+                                        "ens_resolver": {
+                                          "const": ""
+                                        },
+                                        "ens_text_key": {
+                                          "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                          "type": "string"
+                                        },
+                                        "ens_xor_byte": false,
+                                        "name": {
+                                          "maxLength": 128,
+                                          "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "ens_text_key",
+                                        "ens_options"
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "if": {
+                                      "properties": {
+                                        "type": {
+                                          "const": "SNS"
+                                        }
+                                      },
+                                      "required": [
+                                        "type"
+                                      ]
+                                    },
+                                    "then": {
+                                      "properties": {
+                                        "ens_decode": {
+                                          "not": {
+                                            "const": "ipv6_last4_xor32_le_v1"
+                                          }
+                                        },
+                                        "sns_decode": {
+                                          "not": {
+                                            "const": "ipv6_last4_xor32_le_v1"
+                                          }
+                                        }
+                                      }
                                     }
                                   }
                                 ],
@@ -16562,6 +17186,24 @@
                                 },
                                 "required": [
                                   "name"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": true,
+                                "properties": {
+                                  "ens_decode": {
+                                    "const": "ipv6_last4_xor32_le_v1"
+                                  },
+                                  "ens_options": {
+                                    "const": {
+                                      "invalid_record": true
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "ens_decode",
+                                  "ens_options"
                                 ],
                                 "type": "object"
                               }
@@ -24024,6 +24666,109 @@
                         "ens_text_key"
                       ]
                     }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "ens_decode": {
+                          "const": "ipv6_last4_xor32_le_v1"
+                        },
+                        "type": {
+                          "const": "ENS"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "ens_decode"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "required": [
+                          "ens_rpc_url"
+                        ]
+                      },
+                      "properties": {
+                        "domain": {
+                          "maxLength": 128,
+                          "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                          "type": "string"
+                        },
+                        "ens_node": {
+                          "const": ""
+                        },
+                        "ens_options": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "key_u32": {
+                                  "oneOf": [
+                                    {
+                                      "maximum": 4294967295,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    {
+                                      "maxLength": 10,
+                                      "pattern": "^0x[0-9A-Fa-f]{8}$",
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "key_u32"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "description": "JSON text of the same closed options object.",
+                              "pattern": "^\\s*\\{",
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "ens_resolver": {
+                          "const": ""
+                        },
+                        "ens_text_key": {
+                          "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                          "type": "string"
+                        },
+                        "ens_xor_byte": false
+                      },
+                      "required": [
+                        "ens_text_key",
+                        "ens_options"
+                      ]
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "type": {
+                          "const": "SNS"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "ens_decode": {
+                          "not": {
+                            "const": "ipv6_last4_xor32_le_v1"
+                          }
+                        },
+                        "sns_decode": {
+                          "not": {
+                            "const": "ipv6_last4_xor32_le_v1"
+                          }
+                        }
+                      }
+                    }
                   }
                 ],
                 "properties": {
@@ -24228,6 +24973,13 @@
                             },
                             "type": "array"
                           },
+                          "record_state": {
+                            "enum": [
+                              "candidate",
+                              "parked",
+                              "invalid"
+                            ]
+                          },
                           "server": {
                             "type": "string"
                           },
@@ -24362,6 +25114,104 @@
                             "required": [
                               "ens_text_key"
                             ]
+                          }
+                        },
+                        {
+                          "if": {
+                            "properties": {
+                              "ens_decode": {
+                                "const": "ipv6_last4_xor32_le_v1"
+                              },
+                              "type": {
+                                "const": "ENS"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "ens_decode"
+                            ]
+                          },
+                          "then": {
+                            "properties": {
+                              "ens_node": {
+                                "const": ""
+                              },
+                              "ens_options": {
+                                "oneOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key_u32": {
+                                        "oneOf": [
+                                          {
+                                            "maximum": 4294967295,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          {
+                                            "maxLength": 10,
+                                            "pattern": "^0x[0-9A-Fa-f]{8}$",
+                                            "type": "string"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "key_u32"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "description": "JSON text of the same closed options object.",
+                                    "pattern": "^\\s*\\{",
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "ens_resolver": {
+                                "const": ""
+                              },
+                              "ens_text_key": {
+                                "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                "type": "string"
+                              },
+                              "ens_xor_byte": false,
+                              "name": {
+                                "maxLength": 128,
+                                "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "ens_text_key",
+                              "ens_options"
+                            ]
+                          }
+                        },
+                        {
+                          "if": {
+                            "properties": {
+                              "type": {
+                                "const": "SNS"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          },
+                          "then": {
+                            "properties": {
+                              "ens_decode": {
+                                "not": {
+                                  "const": "ipv6_last4_xor32_le_v1"
+                                }
+                              },
+                              "sns_decode": {
+                                "not": {
+                                  "const": "ipv6_last4_xor32_le_v1"
+                                }
+                              }
+                            }
                           }
                         }
                       ],
@@ -24517,6 +25367,13 @@
                         "type": "string"
                       },
                       "type": "array"
+                    },
+                    "record_state": {
+                      "enum": [
+                        "candidate",
+                        "parked",
+                        "invalid"
+                      ]
                     },
                     "requested_type": {
                       "type": "string"
@@ -29926,6 +30783,104 @@
                                   "ens_text_key"
                                 ]
                               }
+                            },
+                            {
+                              "if": {
+                                "properties": {
+                                  "ens_decode": {
+                                    "const": "ipv6_last4_xor32_le_v1"
+                                  },
+                                  "type": {
+                                    "const": "ENS"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "ens_decode"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "ens_node": {
+                                    "const": ""
+                                  },
+                                  "ens_options": {
+                                    "oneOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "key_u32": {
+                                            "oneOf": [
+                                              {
+                                                "maximum": 4294967295,
+                                                "minimum": 0,
+                                                "type": "integer"
+                                              },
+                                              {
+                                                "maxLength": 10,
+                                                "pattern": "^0x[0-9A-Fa-f]{8}$",
+                                                "type": "string"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "key_u32"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "description": "JSON text of the same closed options object.",
+                                        "pattern": "^\\s*\\{",
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "ens_resolver": {
+                                    "const": ""
+                                  },
+                                  "ens_text_key": {
+                                    "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                                    "type": "string"
+                                  },
+                                  "ens_xor_byte": false,
+                                  "name": {
+                                    "maxLength": 128,
+                                    "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ee][Tt][Hh]$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "ens_text_key",
+                                  "ens_options"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "properties": {
+                                  "type": {
+                                    "const": "SNS"
+                                  }
+                                },
+                                "required": [
+                                  "type"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "ens_decode": {
+                                    "not": {
+                                      "const": "ipv6_last4_xor32_le_v1"
+                                    }
+                                  },
+                                  "sns_decode": {
+                                    "not": {
+                                      "const": "ipv6_last4_xor32_le_v1"
+                                    }
+                                  }
+                                }
+                              }
                             }
                           ],
                           "properties": {
@@ -30459,6 +31414,12 @@
                               },
                               "method_summary": {
                                 "type": "string"
+                              },
+                              "record_state": {
+                                "enum": [
+                                  "candidate",
+                                  "parked"
+                                ]
                               },
                               "record_types": {
                                 "items": {

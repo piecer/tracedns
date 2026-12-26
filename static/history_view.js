@@ -33,8 +33,8 @@
     function historyEventText(h){
       const t = formatUnixTsLocal(h.ts);
       if(h.new && h.old){
-        if(h.type === 'ENS' && (h.new.ens_watch || h.old.ens_watch)){
-          const kind = side => side.ens_watch ? 'IPv4 candidate' : 'Other decoder';
+        if(h.type === 'ENS' && (h.new.ens_watch || h.old.ens_watch || h.new.record_state || h.old.record_state)){
+          const kind = side => side.record_state || (side.ens_watch ? 'IPv4 candidate' : 'Other decoder');
           const label = kind(h.old) === kind(h.new) ? kind(h.new) : `${kind(h.old)} → ${kind(h.new)}`;
           const ips = side => (side.decoded_ips || []).join(', ') || '(none)';
           return `${t} [${h.server}] (ENS) ${label}: ${ips(h.old)} → ${ips(h.new)}\n` +

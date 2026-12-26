@@ -508,6 +508,16 @@ def add_approved_a(api, approved_revision, name):
 최근 시도다. 실패 후 남아 있는 IP를 신규 관측이나 철회로 판단하지 않는다. 이 값은
 주소 후보이며 인증·접속 성공의 증거가 아니다. [상세 안내](ens/distribution-watch.md).
 
+### ENS 레코드 대기 상태
+
+`ipv6_last4_xor32_le_v1`은 위와 같은 이름·텍스트 키 제한과 저장 RPC를 사용한다. `ens_options`에 `key_u32`만 필수로 지정한다(0..4294967295 정수 또는 `0x`와 ASCII 16진수 8자리). 인증이나 비밀 보관 기능이 아니므로 공개된 포맷 값만 사용한다. CLI도 `--key`와 `--ens-options`를 명시한다. 별도 노드·리졸버·`ens_xor_byte`·포트 옵션 및 SNS는 허용하지 않는다. 자동 선택 또는 과거 결과 변환은 없다.
+
+ASCII 4,096바이트 이하, 쉼표 구분 IPv6 1..64개, 각 항목 양쪽 공백만 허용한다. 문법 오류·비공인 주소 혼합 시 전체가 무효다. `POST /domain-precheck`의 `record_state`와 `by_server[].record_state`는 `candidate`(공인 IPv4 후보), `parked`(유일한 결과가 루프백 대기 표시), `invalid`(잘못된 레코드 또는 조회 오류)다. `parked`는 등록할 수 있지만 IP·포트가 없고, 기존 주소에는 제거 유예를 적용한다. `invalid`는 등록할 수 없고 `by_server[].error`로 원인을 구분한다. 실패를 새 관측으로 집계하지 않는다.
+
+`/results`의 서버별 상세·단일 소스 집계와 `/history` 변경 양쪽에는 유효 상태만 남는다. `domain_meta[].ens_watch_attempt`의 최근 시도와 보존된 스냅샷은 다르다. 키·옵션·제공자가 바뀌면 다른 소스의 관측을 현재 결과로 사용하지 않는다. 레코드 하나의 대기는 전체 서비스 중단 증거가 아니다.
+
+이 형식에서는 `ens_xor_byte`, `ens_node`, `ens_resolver`의 명시적 `null`도 거절한다. 잘못된 저장 프로필은 `/config`에서 `ens_options: {"invalid_record":true}`로 표시한다. 비공개 필드를 생략하는 과정에서 대상이 활성화되지 않도록 해당 행을 명시적으로 고치기 전까지 전체 대상 목록 저장을 거절한다.
+
 ### ENS 이름 정규화
 
 ENS 이름은 조회 node 계산 시 ENSIP-15/Unicode 17 규칙으로 정규화한다.

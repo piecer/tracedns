@@ -7,6 +7,7 @@ import copy
 from typing import Any
 
 from decoder_registry import MAX_CUSTOM_DECODERS
+from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
 from http_api.rest import PATTERNS, PREFIX, ROUTES
 from http_api.local_ai_schema import (
     REQUEST_SCHEMA as AI_REQUEST, EMPTY_SCHEMA as AI_EMPTY, STATUS_SCHEMA as AI_STATUS,
@@ -58,11 +59,20 @@ DHT_OPTIONS = {
 }
 ENS_WATCH = {'properties': {'type': {'const': 'ENS'}, 'ens_decode': {'const': 'hex_xor32_ipv4'}},
              'required': ['type', 'ens_decode']}
+RECORD_STATE = {'enum': ['candidate', 'parked']}
+VERIFY_RECORD_STATE = {'enum': [*RECORD_STATE['enum'], 'invalid']}
+RECORD_OPTIONS = {
+    'type': 'object', 'required': ['key_u32'], 'additionalProperties': False,
+    'properties': {'key_u32': {'oneOf': [
+        {'type': 'integer', 'minimum': 0, 'maximum': 4294967295},
+        {'type': 'string', 'pattern': '^0x[0-9A-Fa-f]{8}$', 'maxLength': 10},
+    ]}},
+}
 
 
 def _target_conditions(name_field):
     # Precheck uses domain; saved entries and the suggested domain_object use name.
-    watch = {'required': ['ens_text_key'], 'properties': {
+    watch: dict[str, Any] = {'required': ['ens_text_key'], 'properties': {
         name_field: {'type': 'string', 'maxLength': 128,
                      'pattern': r'^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[Ee][Tt][Hh]$'},
         'ens_text_key': {'type': 'string', 'pattern': '^[A-Za-z0-9_.-]{1,64}$'},
@@ -72,10 +82,18 @@ def _target_conditions(name_field):
     }}
     if name_field == 'domain':
         watch['not'] = {'required': ['ens_rpc_url']}
+    record = copy.deepcopy(watch)
+    record['required'].append('ens_options')
+    record['properties'].update(ens_xor_byte=False, ens_options={'oneOf': [RECORD_OPTIONS,
+        {'type': 'string', 'pattern': r'^\s*\{', 'description': 'JSON text of the same closed options object.'}]})
     return [
         {'if': {'properties': {'type': {'const': 'DHT'}}, 'required': ['type']},
          'then': {'required': ['dht_public_key']}},
         {'if': ENS_WATCH, 'then': watch},
+        {'if': {'required': ['type', 'ens_decode'], 'properties': {
+            'type': {'const': 'ENS'}, 'ens_decode': {'const': RECORD_METHOD}}}, 'then': record},
+        {'if': {'required': ['type'], 'properties': {'type': {'const': 'SNS'}}},
+         'then': {'properties': {field: {'not': {'const': RECORD_METHOD}} for field in ('ens_decode', 'sns_decode')}}},
     ]
 
 
@@ -318,7 +336,11 @@ DESCRIPTIONS = {
 
 USER = obj({'id': STRING, 'username': STRING, 'role': {'enum': ['admin', 'operator', 'viewer']},
             'active': BOOLEAN, 'must_change_password': BOOLEAN}, ('id', 'username', 'role'))
-CONFIG_READ = obj({'revision': REVISION, 'domains': DOMAINS, 'domain_metadata': OBJECT,
+INVALID_SAVED_RECORD = obj({'ens_decode': {'const': RECORD_METHOD},
+                            'ens_options': {'const': {'invalid_record': True}}}, ('ens_decode', 'ens_options'))
+READ_DOMAINS = {'type': 'array', 'items': {'anyOf': [STRING, DOMAIN, INVALID_SAVED_RECORD]},
+                'description': 'A saved invalid_record marker requires explicit repair before resubmitting.'}
+CONFIG_READ = obj({'revision': REVISION, 'domains': READ_DOMAINS, 'domain_metadata': OBJECT,
                    'servers': STRINGS, 'interval': {'type': ['integer', 'null']}, 'max_workers': INTEGER, 'configured': OBJECT},
                   ('revision', 'domains', 'servers'))
 JOB_ID = {**STRING, 'pattern': '^[a-f0-9]{32}$'}
@@ -338,7 +360,7 @@ WATCH = obj({'name': STRING, 'text_key': STRING}, ('name', 'text_key'))
 AGGREGATE = obj({
     'type': STRING, 'record_types': STRINGS, 'ts': INTEGER, 'servers': STRINGS,
     'values': STRINGS, 'decoded_ips': STRINGS, 'decoded_endpoints': STRINGS, 'method_summary': STRING,
-    'ens_watch': WATCH, 'dht_sequences': STRINGS, 'dht_record': OBJECT, 'rpc_record': OBJECT,
+    'ens_watch': WATCH, 'record_state': RECORD_STATE, 'dht_sequences': STRINGS, 'dht_record': OBJECT, 'rpc_record': OBJECT,
 }, ('type', 'values', 'decoded_ips', 'ts'))
 DOMAIN_META = obj({
     'nxdomain_active': BOOLEAN, 'dht_observation': OBJECT, 'rpc_observation': OBJECT,
@@ -364,7 +386,9 @@ VT_PLAN = obj({
 PRECHECK = obj({
     'status': {'const': 'ok'}, 'domain': STRING, 'requested_type': STRING, 'selected_type': STRING,
     'detected_types': STRINGS, 'servers': STRINGS, 'can_add': BOOLEAN, 'domain_object': DOMAIN,
+    'record_state': VERIFY_RECORD_STATE,
     'by_server': {'type': 'array', 'items': obj({'server': STRING, 'type': STRING, 'status': STRING,
+                  'record_state': VERIFY_RECORD_STATE,
                   'error': NULLABLE_STRING, 'values': STRINGS, 'managed_ips': STRINGS}, ('server', 'status', 'type'))},
     'resolved_ips': STRINGS, 'managed_ips': STRINGS, 'decoded_endpoints': STRINGS, 'ip_rows': RECORDS,
     'decoder_candidates': RECORDS, 'notes': STRINGS, 'ens_watch': WATCH,

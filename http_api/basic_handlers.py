@@ -5,7 +5,8 @@ from copy import deepcopy
 import hashlib
 import re
 
-from ens_decoder import WATCH_METHOD, ens_options_signature
+from ens_decoder import WATCH_METHOD, ens_options_signature, record_options
+from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
 from monitor.ens_watch import valid_watch_attempt, valid_watch_evidence
 from monitor.runtime_state import get_state_version, snapshot_results_inputs
 
@@ -18,12 +19,24 @@ def handle_config(ctx: HttpContext, handler) -> None:
     send_json(handler, config_payload(get_config_service(ctx).snapshot()))
 
 
+def _public_target(target):
+    # Do not let redaction or form defaults turn an invalid saved profile
+    # into an executable one on an unrelated full-list save.
+    if isinstance(target, dict) and str(target.get('ens_decode')).strip() == RECORD_METHOD:
+        try:
+            record_options(target)
+        except ValueError:
+            return dict(target, ens_options={'invalid_record': True})
+    return target
+
+
 def config_payload(snapshot):
     """The existing HTTP projection, not the complete persistent bootstrap file."""
     from .settings_handlers import redacted_config
+    domains = snapshot.get('domains', [])
     cfg = {
         'revision': snapshot.get('config_revision', 0),
-        'domains': snapshot.get('domains', []),
+        'domains': [_public_target(d) for d in domains] if isinstance(domains, list) else _public_target(domains),
         'domain_metadata': snapshot.get('domain_metadata') or {},
         'servers': snapshot.get('servers', []),
         'interval': snapshot.get('interval'),
@@ -113,6 +126,8 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
             if rtype == 'ENS' and info.get('ens_decode'):
                 if entry is not None:
                     entry['ens_decode'] = info.get('ens_decode')
+                    if info['ens_decode'] == RECORD_METHOD:
+                        entry['record_state'] = info['record_state']
                     if info['ens_decode'] == WATCH_METHOD and isinstance(info.get('ens_watch'), dict):
                         entry['ens_watch'] = deepcopy(info['ens_watch'])
                 agg_entry['ens_decodes'].add(str(info.get('ens_decode')))
@@ -242,6 +257,8 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
             'sns_options': sorted(list(agg_entry['sns_options'])),
             'method_summary': ' / '.join(method_parts) if method_parts else '-',
         }
+        if domain_type == 'ENS' and len(m) == 1 and agg_entry['ens_decodes'] == {RECORD_METHOD}:
+            data_agg[d]['record_state'] = next(iter(m.values()))['record_state']
         if domain_type == 'ENS' and agg_entry['ens_decodes'] == {WATCH_METHOD}:
             # Don't attribute other providers' older, differently decoded IPs.
             watch = next(iter(m.values())).get('ens_watch')

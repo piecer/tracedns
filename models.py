@@ -39,6 +39,10 @@ class DomainSpec:
     dht_options: Optional[Dict[str, Any]] = None
     rpc_profile: Optional[str] = DEFAULT_RPC_PROFILE
 
+    def config_fields(self):
+        """Optional fields absent from configuration have None defaults in memory."""
+        return {key: value for key, value in vars(self).items() if value is not None}
+
 
 @dataclass
 class Snapshot:
@@ -64,6 +68,7 @@ class Snapshot:
     rpc_profile: Optional[str] = None
     rpc_record: Optional[Dict[str, Any]] = None
     ens_watch: Optional[Dict[str, Any]] = None
+    record_state: Optional[str] = None
 
     def managed_ips(self) -> Set[str]:
         r = str(self.type or '').upper()
@@ -107,7 +112,7 @@ class Snapshot:
             out['sns_decode'] = self.sns_decode
         if isinstance(self.sns_options, dict) and self.sns_options:
             out['sns_options'] = self.sns_options
-        for key in ('dht_public_key', 'dht_options', 'dht_record', 'rpc_profile', 'rpc_record', 'ens_watch'):
+        for key in ('dht_public_key', 'dht_options', 'dht_record', 'rpc_profile', 'rpc_record', 'ens_watch', 'record_state'):
             if d.get(key) is not None:
                 out[key] = d[key]
         return out
@@ -140,6 +145,7 @@ class Snapshot:
             rpc_profile=obj.get('rpc_profile'),
             rpc_record=deepcopy(obj.get('rpc_record')),
             ens_watch=deepcopy(obj.get('ens_watch')),
+            record_state=obj.get('record_state'),
         )
         return snap
 
