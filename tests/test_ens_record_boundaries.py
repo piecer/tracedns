@@ -1,4 +1,7 @@
 """Admission, provider isolation and persisted evidence checks."""
+from pathlib import Path
+import subprocess
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -12,6 +15,37 @@ from monitor.repository import MonitorStateRepository, normalized_domain_specs
 from monitor.collect import collect_snapshot
 from test_ens_record_evidence import TARGET, PROVIDER, collect
 from test_http_auth_integration import app as app
+
+
+@pytest.mark.parametrize('package', ['tracedns/__init__.py', '__init__.py'])
+def test_fresh_history_worker_loads_ens_in_both_package_layouts(package):
+    # A spawned worker has no cached imports. Select the checkout package
+    # explicitly so this also exercises CI's path order in a renamed worktree.
+    code = '''
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location('tracedns', sys.argv[1])
+pkg = sys.modules['tracedns'] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pkg)
+from monitor.raw_history_retry import RawHistoryRetry
+import config_manager, decoder_validation, ens_decoder, ens_ipv6_decoder
+from http_api import basic_handlers, domain_precheck, openapi
+from monitor import collect, engine, ens_watch
+
+prefix = 'tracedns.' if sys.argv[1] == '__init__.py' else ''
+record = importlib.import_module(prefix + 'tracedns.ens_record_evidence')
+assert record.METHOD in ens_decoder.ENS_DECODE_METHODS
+for consumer in (ens_ipv6_decoder, domain_precheck, collect, ens_watch):
+    assert consumer.evidence is record
+for consumer in (config_manager, decoder_validation, basic_handlers, openapi, engine):
+    assert consumer.RECORD_METHOD == record.METHOD
+'''
+    result = subprocess.run(
+        [sys.executable, '-B', '-c', code, package], cwd=Path(__file__).resolve().parents[1],
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize('prefix,mode', [('', 'inline'), ('/api/v1', 'prepare')])

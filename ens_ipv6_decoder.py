@@ -5,11 +5,12 @@ import argparse
 import json
 import sys
 
-from ens_decoder import WATCH_METHOD, canonical_ens_method, decode_ens_hidden_ips, ens_watch_target, parse_ens_options
+from ens_decoder import (
+    WATCH_METHOD, canonical_ens_method, decode_ens_hidden_ips, ens_watch_target, parse_ens_options,
+    record_evidence as evidence, record_options,
+)
 from ens_query import EnsQueryError, fetch_ens_text_record, format_ens_error
 from monitor.diagnostics import diagnostic_reason
-from ens_decoder import record_options
-from tracedns import ens_record_evidence as evidence
 
 
 def main() -> int:

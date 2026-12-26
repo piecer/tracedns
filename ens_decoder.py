@@ -15,11 +15,21 @@ import re
 from typing import Any, Callable, Dict, List
 
 from a_decoder import decode_a_xor32_ipv4
-from tracedns import ens_record_evidence as record_evidence
+
+try:
+    import tracedns.ens_record_evidence as record_evidence
+except ModuleNotFoundError as exc:
+    # Spawned workers may see the legacy checkout package before the inner one.
+    # Only retry the missing leaf, never a missing dependency inside it.
+    if exc.name != 'tracedns.ens_record_evidence':
+        raise
+    from importlib import import_module
+    record_evidence = import_module('tracedns.tracedns.ens_record_evidence')
 
 
 ENS_DECODE_METHODS: Dict[str, Callable[..., List[str]]] = {}
 WATCH_METHOD = 'hex_xor32_ipv4'
+RECORD_METHOD = record_evidence.METHOD
 # SHA-256 of the retired, sample-derived decoder ID. Match only that exact
 # spelling on input, without advertising it or rewriting saved settings.
 _LEGACY_WATCH_ID = '064c2d4fd161bc958bf7361b72cedc80c7a93a33c2876e45b25e4f02834fab4c'
@@ -208,7 +218,7 @@ def decode_ens_endpoints(
     ens_options=None,
 ) -> List[str]:
     """Recover authenticated endpoints or attach a legacy bracketed suffix port."""
-    if canonical_ens_method(str(method or '').strip()) in (WATCH_METHOD, record_evidence.METHOD):
+    if canonical_ens_method(str(method or '').strip()) in (WATCH_METHOD, RECORD_METHOD):
         return []  # Four address bytes contain no port.
     if str(method or '').strip() == 'sha256_hmac_xor':
         options = parse_ens_options(ens_options, strict=False)
@@ -421,7 +431,7 @@ def record_options(domain):
     return options
 
 
-@ens_decode_register(record_evidence.METHOD)
+@ens_decode_register(RECORD_METHOD)
 def decode_record_candidates(record: str, *, ens_options=None, domain=None, text_key=None) -> List[str]:
     return record_evidence.interpret(record, strict_decoder_options(ens_options))[1]
 
@@ -491,7 +501,7 @@ def decode_ens_hidden_ips(record: str, method: str = 'ipv6_5to8_xor', ens_option
     fn = ENS_DECODE_METHODS.get(selected)
     if not fn:
         return []
-    if selected in (WATCH_METHOD, record_evidence.METHOD):
+    if selected in (WATCH_METHOD, RECORD_METHOD):
         # Only the caller can supply a source; decoder options are not context.
         try:
             return fn(record, ens_options=ens_options, **kwargs)

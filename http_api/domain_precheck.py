@@ -8,8 +8,7 @@ import ipaddress
 import json
 from typing import Callable, Mapping, Sequence
 
-from ens_decoder import WATCH_METHOD, canonical_ens_method, ens_watch_target
-from tracedns import ens_record_evidence as evidence
+from ens_decoder import WATCH_METHOD, canonical_ens_method, ens_watch_target, record_evidence as evidence
 
 
 @dataclass(frozen=True)

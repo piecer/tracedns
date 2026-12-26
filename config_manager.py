@@ -13,9 +13,7 @@ from copy import deepcopy
 from ipaddress import ip_address
 from urllib.parse import quote
 
-from ens_decoder import WATCH_METHOD, canonical_ens_method, watch_target_from_config
-from ens_decoder import record_options
-from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
+from ens_decoder import RECORD_METHOD, WATCH_METHOD, canonical_ens_method, record_options, watch_target_from_config
 
 
 def _parse_json_object(value):

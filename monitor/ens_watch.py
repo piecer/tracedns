@@ -6,8 +6,7 @@ from copy import deepcopy
 
 from config_manager import domain_storage_name
 from ens_decoder import WATCH_METHOD, canonical_ens_method, decode_watch_ipv4, ens_watch_target, watch_target_from_config
-from ens_decoder import record_options
-from tracedns import ens_record_evidence as evidence
+from ens_decoder import record_evidence as evidence, record_options
 from .diagnostics import QUERY_REASONS
 
 
