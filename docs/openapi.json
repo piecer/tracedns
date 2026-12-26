@@ -24564,7 +24564,7 @@
     },
     "/domain-precheck": {
       "post": {
-        "description": "Run DNS/ENS/SNS/DHT/RPC queries before registration; does not add a monitoring target. DHT/RPC disable VT and decoder sweeps; RPC reads a fixed Polygon AES-GCM C2 profile without contacting C2. Other types DEFAULT include_vt=true; prefer false unless external sharing is authorized. AUTO queries TXT+A. Inspect by_server errors/can_add; HTTP 200 and can_add do not prove a successful lookup. vt_lookup_budget only bounds decoder-candidate sweep, not initial selected-IP enrichment. This is the legacy inline contract. vt_mode=prepare instead returns DNS/decoder facts, fixed phase timings and a bounded vt_plan without calling VT or creating a job. Only with approval and a ready nonempty plan, submit exactly ips, budget and workers from vt_plan to /domain-precheck/vt-jobs for one shared selected/candidate budget; its polling never repeats DNS. Plan overflow is unavailable/plan_limit, not a clean VT result.",
+        "description": "Run DNS/ENS/SNS/DHT/RPC queries before registration; does not add a monitoring target. DHT/RPC disable VT and decoder sweeps; RPC reads a fixed Polygon AES-GCM C2 profile without contacting C2. Other types DEFAULT include_vt=true; prefer false unless external sharing is authorized. AUTO queries TXT+A. Inspect by_server errors/can_add; HTTP 200 and can_add do not prove a successful lookup. vt_lookup_budget only bounds decoder-candidate sweep, not initial selected-IP enrichment. For A/AUTO an explicit nonblank a_xor_key with missing or none a_decode implies xor32_ipv4. Raw-only transformed A input is excluded from inline and prepared VT work. This is the legacy inline contract. vt_mode=prepare instead returns DNS/decoder facts, fixed phase timings and a bounded vt_plan without calling VT or creating a job. Only with approval and a ready nonempty plan, submit exactly ips, budget and workers from vt_plan to /domain-precheck/vt-jobs for one shared selected/candidate budget; its polling never repeats DNS. Plan overflow is unavailable/plan_limit, not a clean VT result.",
         "operationId": "post_domain_precheck",
         "parameters": [
           {
@@ -27166,6 +27166,275 @@
                     },
                     "history": {
                       "additionalProperties": true,
+                      "properties": {
+                        "current": {
+                          "additionalProperties": {
+                            "additionalProperties": true,
+                            "if": {
+                              "anyOf": [
+                                {
+                                  "required": [
+                                    "raw_a_values"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "raw_a_ts"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "raw_a_omitted"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "raw_a_count"
+                                  ]
+                                }
+                              ]
+                            },
+                            "properties": {
+                              "raw_a_count": {
+                                "exclusiveMaximum": 9007199254740992,
+                                "exclusiveMinimum": 256,
+                                "type": "integer"
+                              },
+                              "raw_a_omitted": {
+                                "const": true
+                              },
+                              "raw_a_ts": {
+                                "description": "Retention time of A evidence, independent of the managed snapshot ts.",
+                                "exclusiveMaximum": 9007199254740992,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "raw_a_values": {
+                                "description": "Original set before A transformation. [] is observed empty, not missing.",
+                                "items": {
+                                  "format": "ipv4",
+                                  "type": "string"
+                                },
+                                "maxItems": 256,
+                                "type": "array",
+                                "uniqueItems": true
+                              }
+                            },
+                            "then": {
+                              "oneOf": [
+                                {
+                                  "properties": {
+                                    "raw_a_count": false,
+                                    "raw_a_omitted": false
+                                  },
+                                  "required": [
+                                    "raw_a_values"
+                                  ]
+                                },
+                                {
+                                  "properties": {
+                                    "raw_a_values": false
+                                  },
+                                  "required": [
+                                    "raw_a_omitted",
+                                    "raw_a_count"
+                                  ]
+                                }
+                              ],
+                              "properties": {
+                                "type": {
+                                  "const": "A"
+                                }
+                              },
+                              "required": [
+                                "raw_a_ts",
+                                "a_decode"
+                              ]
+                            },
+                            "type": "object"
+                          },
+                          "type": "object"
+                        },
+                        "events": {
+                          "items": {
+                            "additionalProperties": true,
+                            "properties": {
+                              "new": {
+                                "additionalProperties": true,
+                                "if": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "raw_a_values"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "raw_a_ts"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "raw_a_omitted"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "raw_a_count"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "properties": {
+                                  "raw_a_count": {
+                                    "exclusiveMaximum": 9007199254740992,
+                                    "exclusiveMinimum": 256,
+                                    "type": "integer"
+                                  },
+                                  "raw_a_omitted": {
+                                    "const": true
+                                  },
+                                  "raw_a_ts": {
+                                    "description": "Retention time of A evidence, independent of the managed snapshot ts.",
+                                    "exclusiveMaximum": 9007199254740992,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "raw_a_values": {
+                                    "description": "Original set before A transformation. [] is observed empty, not missing.",
+                                    "items": {
+                                      "format": "ipv4",
+                                      "type": "string"
+                                    },
+                                    "maxItems": 256,
+                                    "type": "array",
+                                    "uniqueItems": true
+                                  }
+                                },
+                                "then": {
+                                  "oneOf": [
+                                    {
+                                      "properties": {
+                                        "raw_a_count": false,
+                                        "raw_a_omitted": false
+                                      },
+                                      "required": [
+                                        "raw_a_values"
+                                      ]
+                                    },
+                                    {
+                                      "properties": {
+                                        "raw_a_values": false
+                                      },
+                                      "required": [
+                                        "raw_a_omitted",
+                                        "raw_a_count"
+                                      ]
+                                    }
+                                  ],
+                                  "properties": {
+                                    "type": {
+                                      "const": "A"
+                                    }
+                                  },
+                                  "required": [
+                                    "raw_a_ts",
+                                    "a_decode"
+                                  ]
+                                },
+                                "type": "object"
+                              },
+                              "old": {
+                                "additionalProperties": true,
+                                "if": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "raw_a_values"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "raw_a_ts"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "raw_a_omitted"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "raw_a_count"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "properties": {
+                                  "raw_a_count": {
+                                    "exclusiveMaximum": 9007199254740992,
+                                    "exclusiveMinimum": 256,
+                                    "type": "integer"
+                                  },
+                                  "raw_a_omitted": {
+                                    "const": true
+                                  },
+                                  "raw_a_ts": {
+                                    "description": "Retention time of A evidence, independent of the managed snapshot ts.",
+                                    "exclusiveMaximum": 9007199254740992,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "raw_a_values": {
+                                    "description": "Original set before A transformation. [] is observed empty, not missing.",
+                                    "items": {
+                                      "format": "ipv4",
+                                      "type": "string"
+                                    },
+                                    "maxItems": 256,
+                                    "type": "array",
+                                    "uniqueItems": true
+                                  }
+                                },
+                                "then": {
+                                  "oneOf": [
+                                    {
+                                      "properties": {
+                                        "raw_a_count": false,
+                                        "raw_a_omitted": false
+                                      },
+                                      "required": [
+                                        "raw_a_values"
+                                      ]
+                                    },
+                                    {
+                                      "properties": {
+                                        "raw_a_values": false
+                                      },
+                                      "required": [
+                                        "raw_a_omitted",
+                                        "raw_a_count"
+                                      ]
+                                    }
+                                  ],
+                                  "properties": {
+                                    "type": {
+                                      "const": "A"
+                                    }
+                                  },
+                                  "required": [
+                                    "raw_a_ts",
+                                    "a_decode"
+                                  ]
+                                },
+                                "type": "object"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
                       "type": "object"
                     }
                   },
@@ -31367,7 +31636,94 @@
                           "type": "object"
                         },
                         "results": {
-                          "additionalProperties": true,
+                          "additionalProperties": {
+                            "additionalProperties": {
+                              "additionalProperties": true,
+                              "if": {
+                                "anyOf": [
+                                  {
+                                    "required": [
+                                      "raw_a_values"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
+                                      "raw_a_ts"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
+                                      "raw_a_omitted"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
+                                      "raw_a_count"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "properties": {
+                                "raw_a_count": {
+                                  "exclusiveMaximum": 9007199254740992,
+                                  "exclusiveMinimum": 256,
+                                  "type": "integer"
+                                },
+                                "raw_a_omitted": {
+                                  "const": true
+                                },
+                                "raw_a_ts": {
+                                  "description": "Retention time of A evidence, independent of the managed snapshot ts.",
+                                  "exclusiveMaximum": 9007199254740992,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "raw_a_values": {
+                                  "description": "Original set before A transformation. [] is observed empty, not missing.",
+                                  "items": {
+                                    "format": "ipv4",
+                                    "type": "string"
+                                  },
+                                  "maxItems": 256,
+                                  "type": "array",
+                                  "uniqueItems": true
+                                }
+                              },
+                              "then": {
+                                "oneOf": [
+                                  {
+                                    "properties": {
+                                      "raw_a_count": false,
+                                      "raw_a_omitted": false
+                                    },
+                                    "required": [
+                                      "raw_a_values"
+                                    ]
+                                  },
+                                  {
+                                    "properties": {
+                                      "raw_a_values": false
+                                    },
+                                    "required": [
+                                      "raw_a_omitted",
+                                      "raw_a_count"
+                                    ]
+                                  }
+                                ],
+                                "properties": {
+                                  "type": {
+                                    "const": "A"
+                                  }
+                                },
+                                "required": [
+                                  "raw_a_ts",
+                                  "a_decode"
+                                ]
+                              },
+                              "type": "object"
+                            },
+                            "type": "object"
+                          },
                           "type": "object"
                         },
                         "results_agg": {
@@ -31411,6 +31767,13 @@
                                   "text_key"
                                 ],
                                 "type": "object"
+                              },
+                              "managed_a_ips": {
+                                "description": "Managed A addresses only in mixed-type results. Do not treat TXT values as IPs.",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
                               },
                               "method_summary": {
                                 "type": "string"

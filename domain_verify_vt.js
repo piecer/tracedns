@@ -126,7 +126,7 @@
     const reports = data.reports || {};
     for(const row of owner.result.ip_rows || []){
       row.vt = Object.hasOwn(reports,row.ip) ? reports[row.ip] : null;
-      row.vt_status = coverage(1,Number(!!row.vt),data.status);
+      row.vt_status = owner.planned && !owner.planned.has(row.ip) ? 'excluded' : coverage(1,Number(!!row.vt),data.status);
     }
     for(const row of owner.result.decoder_candidates || []){
       row.vt_status = data.status === 'disabled' ? 'disabled' : 'unavailable';
@@ -138,7 +138,7 @@
       // Duplicate IP contributions and denominators match the actual Python
       // producer. sample_ips is never an enrichment input.
       const found = cohort.ips.filter(ip=>Object.hasOwn(reports,ip)).map(ip=>reports[ip]);
-      row.vt_status = coverage(cohort.ip_count,found.length,data.status);
+      row.vt_status = cohort.ips.some(ip=>owner.planned.has(ip)) ? coverage(cohort.ip_count,found.length,data.status) : 'excluded';
       const calculated = found.length ? anomaly(found,cohort.ip_count) : null;
       row.anomaly_score = calculated ? calculated.score : null;
       row.vt_summary = calculated ? {...calculated.signals,completed:found.length,total:cohort.ip_count,
@@ -185,6 +185,7 @@
       return;
     }
     owner.cohorts = plan.candidates;
+    owner.planned = new Set(plan.ips);
     project(owner, {status:'pending',reports:{}});
     status(owner, 'VT pending — DNS facts available; preparing enrichment.');
     try {

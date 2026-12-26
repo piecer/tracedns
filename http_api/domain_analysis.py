@@ -72,7 +72,8 @@ def build_domain_map(configured, current, history_meta, storage_name):
             row['record_types'].add(record_type)
             row['last_ts'] = max(row['last_ts'], int(info.get('ts') or 0))
             if record_type == 'A':
-                _add_ips(row['resolved_ips'], info.get('values'))
+                transformed = str(info.get('a_decode') or '').strip().lower() not in ('', 'none')
+                _add_ips(row['decoded_ips' if transformed else 'resolved_ips'], info.get('values'))
             _add_ips(row['decoded_ips'], info.get('decoded_ips'))
     return domains
 

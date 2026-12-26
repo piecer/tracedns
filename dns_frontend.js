@@ -3796,6 +3796,7 @@ function managedIpsForResult(info){
   if(type === 'MIXED' && info.record_types?.length && info.record_types.every(t => t === 'A' || t === 'AAAA')){
     return values.concat(decoded);
   }
+  if(type === 'MIXED' && Array.isArray(info.managed_a_ips)) return [...new Set([...info.managed_a_ips, ...decoded])];
   return decoded;
 }
 
@@ -3991,12 +3992,76 @@ function statusObservation(info, meta){
   if(meta.dns_error_only_active) return 'Latest attempts failed · retained data';
   return info.ts ? 'Recorded result · not a live check' : 'Unknown · no observation time';
 }
+function transformedA(method){
+  return typeof method === 'string' && !['', 'none'].includes(method.trim().toLowerCase());
+}
+function aSnapshotText(snapshot){
+  const values = (snapshot.values || []).join(', ') || '(empty)';
+  if(!transformedA(snapshot.a_decode)) return `Plain A: ${values}`;
+  const raw = snapshot.raw_a_omitted === true ? `omitted (${snapshot.raw_a_count} addresses)` :
+    Array.isArray(snapshot.raw_a_values) ? snapshot.raw_a_values.join(', ') || '(empty)' : 'not retained';
+  const lines = [`Managed IPs (A:${snapshot.a_decode}): ${values}`, `Managed snapshot: ${formatUnixTsLocal(snapshot.ts)}`,
+    `Raw A: ${raw}`];
+  if(snapshot.raw_a_ts != null) lines.push(`Raw snapshot: ${formatUnixTsLocal(snapshot.raw_a_ts)}`);
+  return lines.join('\n');
+}
+function currentAText(servers){
+  const records = Object.entries(servers || {}).filter(([,s]) => s?.type);
+  if(!records.some(([,s]) => s.type === 'A' && transformedA(s.a_decode))) return '';
+  return 'Saved snapshots by server (raw-only changes are not events)\n' +
+    records.map(([server,s]) => {
+      const text = s.type === 'A' ? aSnapshotText(s) : `${s.type}: ${(s.values || []).join(', ') || '(empty)'}\n` +
+        `Decoded IPs: ${(s.decoded_ips || []).join(', ') || '(none)'}\nSnapshot: ${formatUnixTsLocal(s.ts)}`;
+      return `[${server}]\n${text}`;
+    }).join('\n\n');
+}
+function aEventText(event){
+  if(event.old && event.new){
+    if(![event.old, event.new].some(s => transformedA(s.a_decode))) return '';
+    const previous = transformedA(event.old.a_decode) ? aSnapshotText(event.old) : (event.old.values || []).join(', ');
+    const next = event.type === 'A' ? aSnapshotText(event.new) : (event.new.values || []).join(', ');
+    return `Old · ${previous}\nNew · ${next}`;
+  }
+  return transformedA(event.a_decode) ? aSnapshotText(event) : '';
+}
+async function loadAResponse(selection, output){
+  const {domain} = selection;
+  output.textContent = 'Loading saved A responses…';
+  selection.rawController?.abort();
+  const controller = selection.rawController = new AbortController();
+  const feedback = viewFeedbackOwner('target-raw-a', 'targetEvidence');
+  const token = feedback?.begin(domain);
+  const current = () => selectedTarget === selection && !controller.signal.aborted && output.isConnected &&
+    !window.TraceAuth.accessInvalidated && feedbackCurrent(token);
+  try{
+    // One bounded prepared row. Positions can move; never substitute a neighbor's response.
+    const offset = statusPageRows.get(domain)?.offset;
+    const data = await window.TraceAuth.readJSON(`/results?read_mode=background&include_raw=1&limit=1&offset=${offset}`,
+      {signal:controller.signal, feedback:token});
+    if(!current()) return;
+    const text = currentAText(data.results?.[domain]);
+    if(!text || JSON.stringify(data.results_agg?.[domain]) !== JSON.stringify(selection.info)){
+      feedback?.fail(token, 'invalid_response');
+      output.textContent = 'Matching A snapshot unavailable. Refresh and reopen details, or select History.';
+      return;
+    }
+    output.textContent = (data.snapshot?.stale ? 'Stale prepared data.\n' : '') + text;
+    feedback?.succeed(token);
+  }catch(error){
+    if(!current()) return;
+    feedbackFailure(feedback, token, error);
+    output.textContent = error.status === 422 ? 'A evidence exceeds the prepared limit. Use the full JSON download.' :
+      'Could not read saved A responses. Reopen details to retry.';
+  }
+}
 function closeTargetDetail(restoreFocus = true){
   const previous = selectedTarget;
   previous?.opener?.setAttribute('aria-expanded','false');
   selectedTarget = null;
   historyView.reset();
   if(previous?.controller) previous.controller.abort();
+  previous?.rawController?.abort();
+  localFeedbackOwners.get('target-raw-a')?.invalidate();
   localFeedbackOwners.get('target-action')?.invalidate();
   const panel = document.getElementById('targetDetail');
   if(panel){ panel.replaceChildren(); panel.hidden = true; }
@@ -4012,7 +4077,8 @@ function openTargetDetail(domain, opener, focus = true){
   const panel = document.getElementById('targetDetail');
   const heading = viewNode('h4', domain); heading.id = 'targetDetailHeading'; heading.tabIndex = -1;
   const close = viewNode('button', 'Close details'); close.id = 'closeTargetDetail'; close.onclick = () => closeTargetDetail();
-  const when = viewNode('p', 'Last observed: '+formatUnixTsLocal(entry.info.ts)); when.id = 'targetObserved';
+  const hasTransformedA = entry.info.a_decodes?.some(transformedA);
+  const when = viewNode('p', (hasTransformedA ? 'Managed snapshot: ' : 'Last observed: ')+formatUnixTsLocal(entry.info.ts)); when.id = 'targetObserved';
   const update = viewNode('button', 'Update selected details from current page'); update.id = 'targetDetailUpdate'; update.hidden = true;
   update.onclick = () => {
     if(selectedTarget === selection) openTargetDetail(domain, selection.opener);
@@ -4024,8 +4090,16 @@ function openTargetDetail(domain, opener, focus = true){
     const info = selection.info;
     body.appendChild(viewNode('h5', 'Managed IPs · selected target'));
     const ips = viewNode('div'); renderPreparedValues(ips, managedIpsForResult(info)); body.appendChild(ips);
-    body.appendChild(viewNode('h5', 'Observed values'));
-    const raw = viewNode('div'); renderPreparedValues(raw, info.values); body.appendChild(raw);
+    if(hasTransformedA){
+      const output = viewNode('pre');
+      const refresh = viewNode('button', 'Refresh saved evidence');
+      refresh.onclick = () => { if(selectedTarget === selection) loadAResponse(selection, output); };
+      body.append(refresh, output);
+      loadAResponse(selection, output);
+    }else{
+      body.appendChild(viewNode('h5', 'Observed values'));
+      const raw = viewNode('div'); renderPreparedValues(raw, info.values); body.appendChild(raw);
+    }
     body.appendChild(viewNode('p', 'Decoder: '+(info.method_summary || 'not reported')));
 
     if(selection.meta.ens_watch_attempt) body.appendChild(viewNode('p', 'Last ENS attempt: '+formatUnixTsLocal(selection.meta.ens_watch_attempt.observed_at)));
@@ -4149,7 +4223,19 @@ async function refreshResults(){
       return tr;
     }, 4);
     statusPageRows.clear();
-    for(const d of rows) statusPageRows.set(d, {info:resultsAgg[d] || {}, meta:domainMeta[d] || {},
+    // JSON object enumeration moves integer keys first. The server sorts by
+    // Unicode code point, not by locale or UTF-16 code unit.
+    const keys = Object.keys(resultsAgg).sort((a,b)=>{
+      let i = 0;
+      while(i < a.length && i < b.length){
+        const left = a.codePointAt(i), right = b.codePointAt(i);
+        if(left !== right) return left - right;
+        i += left > 0xffff ? 2 : 1;
+      }
+      return a.length - b.length;
+    });
+    const offsets = new Map(keys.map((d,i)=>[d, (j.page?.offset || 0) + i]));
+    for(const d of rows) statusPageRows.set(d, {info:resultsAgg[d] || {}, meta:domainMeta[d] || {}, offset:offsets.get(d),
       row:tbody._preparedRows.get(d).row, snapshot:formatUnixTsLocal(j.snapshot?.generated_at)});
     const previousPage = preparedViews.get('status')?.page;
     if(statusFilter && previousPage && j.page && previousPage.offset !== j.page.offset) statusFilter.value = '';
@@ -4180,7 +4266,7 @@ async function refreshResults(){
 
 const historyView = window.TraceHistoryView.create({
   getSelection: () => selectedTarget, getAuth: () => window.TraceAuth,
-  ensureTargetHistory, formatUnixTsLocal, viewNode, lazyViewDetails,
+  ensureTargetHistory, formatUnixTsLocal, viewNode, lazyViewDetails, aEventText, currentAText,
   viewFeedbackOwner, feedbackCurrent, feedbackFailure
 });
 const {loadHistory, cancelHistoryRead} = historyView;

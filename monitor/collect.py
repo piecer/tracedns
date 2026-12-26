@@ -15,7 +15,7 @@ from lookup_context import checkpoint, lookup_scope as lookup_scope, owned_looku
 from monitor.diagnostics import query_error
 from sns_query import fetch_sns_record
 from dns_query import query_dns
-from models import DomainSpec, Snapshot, QueryResult
+from models import RAW_A_LIMIT, DomainSpec, Snapshot, QueryResult
 from txt_decoder import decode_txt_hidden_ips
 
 
@@ -238,9 +238,17 @@ def _collect_snapshot(domain: DomainSpec, server: str, *, cancelled=None) -> Col
     a_decode = (domain.a_decode or 'none')
     a_decode_active = str(a_decode).strip().lower() not in ('', 'none')
     if a_decode_active:
+        # Preserve the response as a set before handing it to a custom decoder.
+        raw = set(snap_values)
         transformed = decode_a_hidden_ips(snap_values, method=a_decode, key_hex=domain.a_xor_key, domain=name)
         snap_values = sorted(set([str(v) for v in (transformed or []) if str(v or '').strip()]))
-        snap = Snapshot(type='A', values=snap_values, decoded_ips=[], ts=ts, a_decode=a_decode, a_xor_key=domain.a_xor_key)
+        snap = Snapshot(type='A', values=snap_values, ts=ts, a_decode=a_decode, a_xor_key=domain.a_xor_key,
+                        raw_a_ts=ts)
+        if len(raw) <= RAW_A_LIMIT:
+            snap.raw_a_values = sorted(raw)
+        else:
+            snap.raw_a_omitted = True
+            snap.raw_a_count = len(raw)
         return Collected(query=query, snapshot=snap)
 
     snap = Snapshot(type='A', values=snap_values, decoded_ips=[], ts=ts)

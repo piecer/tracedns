@@ -4,6 +4,7 @@ import threading
 from copy import deepcopy
 from typing import Any, Dict, Tuple
 
+from models import raw_a_evidence
 from .ens_watch import watch_provider_id
 
 
@@ -37,6 +38,8 @@ def clone_snapshot(snapshot_obj: Any) -> Dict[str, Any]:
         'decoded_endpoints': list(snapshot_obj.get('decoded_endpoints') or []),
         'ts': int(snapshot_obj.get('ts') or 0),
     }
+    if out['type'] == 'A':
+        out.update(raw_a_evidence(snapshot_obj))
     for key in (
         'txt_decode', 'a_decode', 'a_xor_key', 'ens_text_key', 'ens_decode',
         'ens_xor_byte', 'ens_node', 'ens_resolver', 'sns_decode', 'record_state',

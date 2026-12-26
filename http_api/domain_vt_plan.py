@@ -7,7 +7,7 @@ def _milliseconds(start):
     return min(1_000_000_000, max(0, round((time.monotonic() - start) * 1000, 3)))
 
 
-def _plan(result, request, deps):
+def _plan(result, request, deps, raw_only_a=frozenset()):
     enabled = bool(request.include_vt and deps.get_ip_report)
     plan = {'version': 1, 'ips': [], 'candidates': [], 'budget': request.vt_lookup_budget,
             'workers': request.vt_workers, 'status': 'ready' if enabled else 'disabled',
@@ -17,17 +17,21 @@ def _plan(result, request, deps):
     for index, candidate in enumerate(result['decoder_candidates']):
         ips = candidate.pop('_vt_ips', None)
         if enabled and not overflow and ips is not None:
+            # Candidate previews describe the decoder; cohorts cover eligible work only.
+            if raw_only_a:
+                ips = [ip for ip in ips if ip.strip() not in raw_only_a]
             if len(ips) > 200 or len(cohorts) >= 100:
                 overflow = True
             else:
-                cohorts.append({'index': index, 'ips': ips, 'ip_count': candidate['ip_count']})
+                cohorts.append({'index': index, 'ips': ips, 'ip_count': len(ips)})
     if not enabled:
         return plan
     # Strip every private field above, but never publish a truncated cohort.
     if overflow:
         return dict(plan, status='unavailable', reason='plan_limit')
     targets = {}
-    for group in ((row['ip'] for row in result['ip_rows']), *(item['ips'] for item in cohorts)):
+    selected = (row['ip'] for row in result['ip_rows'] if row['ip'] not in raw_only_a)
+    for group in (selected, *(item['ips'] for item in cohorts)):
         for ip in group:
             if deps.is_global_external_lookup_ip(ip):
                 targets[ip] = None
@@ -56,6 +60,6 @@ def prepare_response(request, data, shared_config, config_lock, deps):
     result['vt_enabled'] = bool(request.include_vt and deps.get_ip_report)
     result['vt_unavailable_reason'] = ('vt_lookup_not_available'
                                         if request.include_vt and not deps.get_ip_report else None)
-    result['vt_plan'] = _plan(result, request, deps)
+    result['vt_plan'] = _plan(result, request, deps, observations.raw_only_a)
     result['timings'] = {'dns_ms': dns_ms, 'analysis_ms': analysis_ms, 'total_ms': _milliseconds(started)}
     return result

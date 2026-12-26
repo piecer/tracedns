@@ -70,6 +70,7 @@ class Observations:
     type_resolved_ip_sets: dict
     type_managed_ip_sets: dict
     type_decoded_endpoint_sets: dict
+    raw_only_a: set
     detected_types: set
     by_server: list
 
@@ -105,6 +106,10 @@ def _parse_request(handler, data, deps):
     txt_decode = str(data.get('txt_decode') or 'cafebabe_xor_base64').strip() or 'cafebabe_xor_base64'
     a_decode = str(data.get('a_decode') or 'none').strip() or 'none'
     a_xor_key = str(data.get('a_xor_key') or '').strip()
+    # The Add flow already treats an explicit key as selecting this decoder.
+    # Apply that same choice before observing, classifying and planning VT.
+    if requested_type in ('AUTO', 'A') and a_xor_key and a_decode.lower() == 'none':
+        a_decode = 'xor32_ipv4'
     ens_text_key = str(data.get('ens_text_key') or 'ipv6').strip() or 'ipv6'
     ens_node = str(data.get('ens_node') or '').strip()
     ens_resolver = str(data.get('ens_resolver') or '').strip()
@@ -391,6 +396,8 @@ def _observe_providers(request, servers, ens_rpc_url, deps):
         type_resolved_ip_sets=type_resolved_ip_sets,
         type_managed_ip_sets=type_managed_ip_sets,
         type_decoded_endpoint_sets=type_decoded_endpoint_sets,
+        raw_only_a=(type_resolved_ip_sets.get('A', set()).difference(*type_managed_ip_sets.values())
+                    if request.a_decode_active else set()),
         detected_types=detected_types,
         by_server=by_server,
     )
@@ -418,7 +425,7 @@ def _select_results(request, observations):
     return Selection(selected_type, resolved_ips, managed_ips, decoded_endpoints)
 
 
-def _enrich_ips(request, selected, deps):
+def _enrich_ips(request, selected, deps, raw_only_a):
     """Enrich selected IPs in a batch; candidate lookups have a separate budget."""
     role_map = {}
     for ip in selected.resolved_ips:
@@ -439,7 +446,7 @@ def _enrich_ips(request, selected, deps):
     try:
         for ip in sorted(role_map.keys()):
             vt = None
-            if vt_enabled and deps.is_global_external_lookup_ip(ip):
+            if vt_enabled and ip not in raw_only_a and deps.is_global_external_lookup_ip(ip):
                 try:
                     rep = deps.get_ip_report(ip)
                 except Exception:
@@ -472,8 +479,6 @@ def _domain_object(request, selected):
         if request.a_decode_active:
             domain_obj['a_decode'] = request.a_decode
         if request.a_xor_key:
-            if 'a_decode' not in domain_obj:
-                domain_obj['a_decode'] = 'xor32_ipv4'
             domain_obj['a_xor_key'] = request.a_xor_key
     elif selected.selected_type == 'ENS':
         if request.ens_text_key:
@@ -662,14 +667,8 @@ def _append_txt_candidates(decoder_candidates, request, observations, vt_enabled
                 candidate_ips[name] = ips
                 all_ips.extend(ips)
 
-            # stable de-dup order
-            seen_ip = set()
-            uniq_ips = []
-            for ip in all_ips:
-                if ip in seen_ip:
-                    continue
-                seen_ip.add(ip)
-                uniq_ips.append(ip)
+            # Filter before spending the shared budget, preserving candidate order.
+            uniq_ips = [ip for ip in dict.fromkeys(all_ips) if ip.strip() not in observations.raw_only_a]
             vt_reports, vt_attempted = _candidate_vt_reports(uniq_ips, vt_enabled, request, deps)
             for name, info in ranked:
                 ips = candidate_ips.get(name, [])
@@ -685,7 +684,8 @@ def _append_txt_candidates(decoder_candidates, request, observations, vt_enabled
                                 'malicious': int(rep.get('malicious', 0) or 0),
                                 'suspicious': int(rep.get('suspicious', 0) or 0),
                             })
-                anomaly_score, signals = _calc_anomaly(vt_rows, len(ips))
+                eligible_count = sum(ip.strip() not in observations.raw_only_a for ip in ips)
+                anomaly_score, signals = _calc_anomaly(vt_rows, eligible_count)
                 vt_summary = None
                 if vt_enabled:
                     vt_summary = {
@@ -774,7 +774,7 @@ def _analyze_decoders(request, observations, selected, vt_enabled, deps):
 
 
 def _build_response(request, observations, selected, servers, ens_rpc_url, deps):
-    ip_rows, vt_enabled, vt_unavailable_reason = _enrich_ips(request, selected, deps)
+    ip_rows, vt_enabled, vt_unavailable_reason = _enrich_ips(request, selected, deps, observations.raw_only_a)
     domain_obj = _domain_object(request, selected)
     notes = _notes(request, observations, selected, ens_rpc_url, vt_unavailable_reason, deps)
     can_add = bool(selected.managed_ips or selected.resolved_ips or observations.detected_types)

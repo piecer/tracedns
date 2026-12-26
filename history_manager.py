@@ -3,6 +3,7 @@
 히스토리 관리 모듈
 """
 import os
+import ipaddress
 import json
 import math
 import logging
@@ -10,6 +11,7 @@ import stat
 import tempfile
 from urllib.parse import quote, unquote
 
+from models import RAW_A_FIELDS, RAW_A_LIMIT
 from monitor.diagnostics import diagnostic_reason
 from monitor.ens_watch import normalize_loaded_watch, valid_watch_attempt, valid_watch_evidence
 
@@ -99,10 +101,35 @@ def _check_timestamp(ts):
         raise ValueError('invalid timestamp')
 
 
-def _check_snapshot(snapshot, target, *, event_type=None):
+def _check_raw_a(snapshot, event_type):
+    fields = snapshot.keys() & RAW_A_FIELDS
+    if not fields:  # Legacy snapshots have no retained response, not an empty one.
+        return
+    method = snapshot.get('a_decode')
+    if (snapshot.get('type', event_type) != 'A' or event_type not in (None, 'A')
+            or not isinstance(method, str) or method.strip().lower() in ('', 'none')
+            or type(snapshot.get('raw_a_ts')) is not int or not 0 <= snapshot['raw_a_ts'] < 2**53):
+        raise ValueError('invalid raw A provenance')
+    if fields == {'raw_a_ts', 'raw_a_omitted', 'raw_a_count'}:
+        count = snapshot['raw_a_count']
+        if snapshot['raw_a_omitted'] is True and type(count) is int and RAW_A_LIMIT < count < 2**53:
+            return
+    if fields == {'raw_a_ts', 'raw_a_values'}:
+        values = snapshot['raw_a_values']
+        if (isinstance(values, list) and len(values) <= RAW_A_LIMIT
+                and all(isinstance(v, str) and str(ipaddress.IPv4Address(v)) == v for v in values)
+                and len(set(values)) == len(values)):
+            return
+    raise ValueError('invalid raw A retention state')
+
+
+def _check_snapshot(snapshot, target, *, event_type=None, old_side=False):
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get('type', ''), str):
         raise ValueError('invalid history snapshot')
     _check_timestamp(snapshot.get('ts', 0))
+    # DNS type changes reuse the same target. Only the new side inherits the
+    # enclosing event's type; the old side can still have its A decoder.
+    _check_raw_a(snapshot, 'A' if old_side else event_type)
     normalize_loaded_watch(target, snapshot)
     if not valid_watch_evidence(target, snapshot, event_type=event_type):
         raise ValueError('inconsistent ENS watch evidence')
@@ -140,7 +167,7 @@ def _decode_history(data, target):
         _check_snapshot(event, target)
         for key in ('old', 'new'):
             if key in event:
-                _check_snapshot(event[key], target, event_type=event.get('type'))
+                _check_snapshot(event[key], target, event_type=event.get('type'), old_side=key == 'old')
     return history_document(data)
 
 

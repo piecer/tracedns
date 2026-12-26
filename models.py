@@ -18,6 +18,13 @@ from rpc_query import PROFILE as DEFAULT_RPC_PROFILE
 
 
 RecordType = str  # 'A' | 'TXT' | 'ENS' | 'SNS' | 'DHT' | 'RPC' | 'MIXED'
+RAW_A_LIMIT = 256
+RAW_A_FIELDS = ('raw_a_values', 'raw_a_ts', 'raw_a_count', 'raw_a_omitted')
+
+
+def raw_a_evidence(snapshot: dict) -> dict:
+    """Copy only retained evidence. An observed empty set is not a legacy omission."""
+    return {key: deepcopy(snapshot[key]) for key in RAW_A_FIELDS if snapshot.get(key) is not None}
 
 
 @dataclass(frozen=True)
@@ -69,6 +76,10 @@ class Snapshot:
     rpc_record: Optional[Dict[str, Any]] = None
     ens_watch: Optional[Dict[str, Any]] = None
     record_state: Optional[str] = None
+    raw_a_values: Optional[List[str]] = None
+    raw_a_ts: Optional[int] = None
+    raw_a_count: Optional[int] = None
+    raw_a_omitted: Optional[bool] = None
 
     def managed_ips(self) -> Set[str]:
         r = str(self.type or '').upper()
@@ -94,6 +105,8 @@ class Snapshot:
             out['txt_decode'] = self.txt_decode
         if self.a_decode is not None:
             out['a_decode'] = self.a_decode
+        if self.type == 'A' and str(self.a_decode or '').strip().lower() not in ('', 'none'):
+            out.update({key: d[key] for key in RAW_A_FIELDS if d[key] is not None})
         if self.a_xor_key:
             out['a_xor_key'] = self.a_xor_key
         if self.ens_text_key:
@@ -146,6 +159,7 @@ class Snapshot:
             rpc_record=deepcopy(obj.get('rpc_record')),
             ens_watch=deepcopy(obj.get('ens_watch')),
             record_state=obj.get('record_state'),
+            **raw_a_evidence(obj),
         )
         return snap
 

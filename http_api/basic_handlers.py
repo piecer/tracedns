@@ -6,6 +6,7 @@ import hashlib
 import re
 
 from ens_decoder import WATCH_METHOD, ens_options_signature, record_options
+from models import raw_a_evidence
 from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
 from monitor.ens_watch import valid_watch_attempt, valid_watch_evidence
 from monitor.runtime_state import get_state_version, snapshot_results_inputs
@@ -62,6 +63,7 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
         if include_raw:
             data[d] = {}
 
+        managed_a = set()
         agg_entry = {
             'record_types': set(),
             'values': set(),
@@ -112,6 +114,7 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
             if rtype == 'A' and info.get('a_decode'):
                 if entry is not None:
                     entry['a_decode'] = info.get('a_decode')
+                    entry.update(raw_a_evidence(info))
                 agg_entry['a_decodes'].add(str(info.get('a_decode')))
 
             if rtype == 'A' and info.get('a_xor_key'):
@@ -179,6 +182,8 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
                 data[d][srv] = entry
 
             agg_entry['record_types'].add(rtype)
+            if rtype == 'A':
+                managed_a.update(values)
             agg_entry['values'].update(values)
             agg_entry['decoded_ips'].update(decoded_ips)
             agg_entry['decoded_endpoints'].update(decoded_endpoints)
@@ -257,6 +262,9 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
             'sns_options': sorted(list(agg_entry['sns_options'])),
             'method_summary': ' / '.join(method_parts) if method_parts else '-',
         }
+        if domain_type == 'MIXED' and 'A' in record_types:
+            # The combined values array can include arbitrary TXT strings.
+            data_agg[d]['managed_a_ips'] = sorted(managed_a)
         if domain_type == 'ENS' and len(m) == 1 and agg_entry['ens_decodes'] == {RECORD_METHOD}:
             data_agg[d]['record_state'] = next(iter(m.values()))['record_state']
         if domain_type == 'ENS' and agg_entry['ens_decodes'] == {WATCH_METHOD}:

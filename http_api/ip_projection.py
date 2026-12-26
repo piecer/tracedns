@@ -24,10 +24,10 @@ def _new_entry():
 
 
 def _history_ips(source, record_type):
-    # Raw A values count as observations, but not as decoder output.
+    # A values are managed addresses, with provenance on the same snapshot.
     if record_type == 'A':
         for ip in source.get('values', []):
-            yield ip, None
+            yield ip, source
     if record_type in ('TXT', 'A', 'ENS', 'SNS', 'DHT', 'RPC'):
         for ip in source.get('decoded_ips', []):
             yield ip, source
@@ -56,7 +56,7 @@ def project_ip_rows(current_snapshot, history_snapshot):
             ts = info.get('ts', 0)
             if info.get('type') == 'A':
                 for ip in info.get('values', []):
-                    observe(ip, domain, ts, None, 'A')
+                    observe(ip, domain, ts, info, 'A')
             for ip in info.get('decoded_ips', []):
                 observe(ip, domain, ts, info)
 

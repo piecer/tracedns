@@ -317,6 +317,23 @@ Timeout/transport error 후에는 전송됐을 수도 있으므로 Teams를 확�
   참이어도 offset 페이지는 없다. `vt`가 null이거나 `vt_source`가 조회 불가라면 0점이
   안전하다는 뜻이 아니다. `include_vt:false`는 별도로 요청한 MISP 조회를 끄지 않는다.
 
+### 변환 A의 원본 응답과 관리 IP
+
+`GET /results?include_raw=1`의 `results[저장 이름][서버]`와 `/history`의 `history.current[서버]`에서
+변환 A의 `values`는 기존처럼 관리 IP다. `raw_a_values`는 **같은 응답**에서 변환 전에 받은
+중복 없는 IPv4 집합으로, 주소별 일대일 대응을 뜻하지 않는다. `[]`는 실제 빈 집합이다.
+256개를 넘으면 배열 없이 `raw_a_omitted:true`와 `raw_a_count`(전체 개수)를 남긴다.
+과거 자료에 이 필드들이 모두 없으면 원본 미보존이다. `results_agg`에는 원본 배열을 넣지 않는다.
+
+`raw_a_ts`는 원본 근거를 보존한 시각(Unix 초)이며 마지막 조회 시각이 아니다. 원본만 바뀌면
+관리 `ts`, `last_changed`, 변경 이벤트, 관계 분석과 알림은 바뀌지 않는다. 관리 변경 시에는
+`events[].old`와 `new`에서 각 시점의 근거를 본다. 승인된 새 관측의 관리 IP 장기 집계는 계속된다.
+`/ips`의 `A:<방식>`과 `/domain-analysis`의 `decoded`는 변환 결과를 가리킨다. `/domain-precheck`의
+`resolved_ips`는 원본을 보여 주지만 원본에만 있는 주소는 inline·prepare VT 대상에서 제외한다.
+이 사전 검증에서 A/AUTO의 `a_xor_key`가 비어 있지 않고 `a_decode`가 생략되거나 `none`이면
+등록 제안과 동일하게 `xor32_ipv4`를 적용한다. `MIXED` 집계의 `managed_a_ips`는 A 서버의 관리
+주소만 담는다. 다른 유형의 원문이 섞인 `values` 전체를 관리 주소로 해석하지 않는다.
+
 ### Domain Verify의 단계별 VT 보강
 
 새 화면은 `/domain-precheck`에 `vt_mode:"prepare"`를 보내 DNS·디코딩 결과부터 표시한다.
