@@ -11,7 +11,7 @@ from config_manager import domain_storage_name
 from ens_decoder import WATCH_METHOD, canonical_ens_method
 from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
 from history_manager import persist_history_entry, trim_history_events
-from models import RAW_A_FIELDS, DomainSpec, coerce_domains, raw_a_evidence, Snapshot
+from models import RAW_A_FIELDS, DnsViewSpec, DomainSpec, coerce_domains, raw_a_evidence, Snapshot
 
 from .collect import collect_snapshot
 from .diagnostics import diagnostic_reason, provider_label
@@ -22,6 +22,7 @@ from .removal_grace import IpRemovalGraceTracker
 from .repository import MonitorStateRepository, normalized_domain_specs
 from .runtime_state import bump_state_version, clone_history_entry, state_lock
 from .state_utils import collect_active_ip_map, collect_domain_managed_ips
+from .targets import providers_for
 
 
 logger = logging.getLogger(__name__)
@@ -152,15 +153,7 @@ def _dedupe_alert(action: str, entries: List[Tuple[str, str, str]]) -> List[Tupl
 
 
 def _domain_storage_name(domain: DomainSpec) -> str:
-    return domain_storage_name({
-        'name': domain.name,
-        'type': domain.type,
-        'ens_text_key': domain.ens_text_key,
-        'ens_node': domain.ens_node,
-        'ens_resolver': domain.ens_resolver,
-        'dht_public_key': domain.dht_public_key,
-        'rpc_profile': domain.rpc_profile,
-    })
+    return domain_storage_name(vars(domain))
 
 
 def _is_ens_watch(domain):
@@ -173,6 +166,17 @@ def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
                      target_deadline=None, owned_dht_token=None, dht_finish_out=None,
                      eligible=None, target_complete=None, **kwargs):
     """Production collects privately, admits once, then publishes independently."""
+    domain = kwargs['domain']
+    if isinstance(domain, DnsViewSpec):
+        # Direct cycles can receive the whole server list; recursive owned
+        # calls receive one selected provider and the full active set.
+        active = providers_for(domain, kwargs.get('active_servers', kwargs['servers']))
+        selected = providers_for(domain, active, selection=kwargs['servers'])
+        if not selected:
+            if cycle_quality is not None:
+                cycle_quality.append(False)
+            return []
+        kwargs.update(servers=selected, active_servers=active)
     if lookup_runtime is not None:
         from .lookup_runtime import NotDispatched
         entries, quality, statuses = [], [], []
@@ -679,7 +683,10 @@ def _collect_domain_cycle(
         if collected_results is None:
             results.close()
 
-    if summarize:
+    # As in _owned_lifecycle, a partial view may clear an absence on success
+    # but must not activate one on behalf of unobserved group members.
+    if summarize and (not isinstance(domain, DnsViewSpec) or domain_success_count
+                      or (not domain_error_count and domain_query_total == len(active_servers))):
         # Update per-domain NXDOMAIN lifecycle metadata once per domain cycle.
         try:
             ts_cycle = int(time.time())
@@ -772,7 +779,6 @@ class OwnedScan:
         self.iterator = self._descriptors(targets)
 
     def _descriptors(self, targets):
-        from .targets import providers_for
         args, job = self.args, self.job or {}
         for domain in targets:
             name = _domain_storage_name(domain)
@@ -781,9 +787,9 @@ class OwnedScan:
             if not self.repo.valid(lease):
                 quality.append(False)
                 continue
-            servers = providers_for(domain, job.get('servers', args['servers']),
+            servers = providers_for(domain, args['servers'],
                 job.get('ens_rpc_url', args.get('ens_rpc_url')),
-                job.get('sns_proxy_hosts', args.get('sns_proxy_hosts')))
+                job.get('sns_proxy_hosts', args.get('sns_proxy_hosts')), selection=job.get('servers'))
             if not servers:
                 quality.append(False)
                 continue
@@ -905,12 +911,18 @@ def run_full_cycle(
             if not state_repository.valid(target_lease):
                 cycle_quality.append(False)
                 continue
-            from .targets import providers_for
+            # Even the compatibility force adapter must use configured
+            # membership, not a replacement definition from the envelope.
+            if isinstance(target_lease.target.definition, DnsViewSpec):
+                ds = target_lease.target.definition
             svr_list = providers_for(
-                ds, target_servers_override if target_servers_override is not None else servers,
+                ds, servers,
                 force_req.get('ens_rpc_url', ens_rpc_url) if force_req else ens_rpc_url,
-                force_req.get('sns_proxy_hosts', sns_proxy_hosts) if force_req else sns_proxy_hosts)
+                force_req.get('sns_proxy_hosts', sns_proxy_hosts) if force_req else sns_proxy_hosts,
+                selection=target_servers_override)
             if not svr_list:
+                if isinstance(ds, DnsViewSpec):
+                    cycle_quality.append(False)
                 continue
             yield dict(domain=ds, servers=svr_list, current_results=current_results,
                 history=history, history_dir=history_dir, query_fail_counts=query_fail_counts,

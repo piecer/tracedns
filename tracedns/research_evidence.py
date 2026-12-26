@@ -262,6 +262,10 @@ def target_name(target, kind):
     # Only compare their name; RPC/DHT labels need not be names at all.
     if kind in ('RPC', 'DHT'):
         return None
+    if kind in ('A', 'AAAA', 'TXT'):
+        name, marker, suffix = target.partition(f' [DNS:{kind}:')
+        if marker and re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,31}\]', suffix):
+            target = name
     if kind in ('ENS', 'SNS'):
         name, marker, suffix = target.partition(f' [{kind}:')
         if marker and suffix.endswith(']') and len(suffix) > 1:

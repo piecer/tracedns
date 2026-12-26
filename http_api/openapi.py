@@ -98,9 +98,20 @@ def _target_conditions(name_field):
     ]
 
 
+DNS_VIEW_FIELDS = {
+    'resolver_group_id': {**STRING, 'pattern': r'^[a-z0-9][a-z0-9_-]{0,31}(?![\s\S])',
+                          'description': 'Opt-in DNS view identity with normalized name and RR type.'},
+    'resolver_servers': {'type': 'array', 'minItems': 1, 'maxItems': 64, 'uniqueItems': True,
+                         'items': {**STRING, 'not': {'pattern': '%'},
+                                   'anyOf': [{'format': 'ipv4'}, {'format': 'ipv6'}]},
+                         'description': 'Explicit subset of approved servers. Every row of one group must agree.'},
+}
+NO_VIEW_FIELDS = {'not': {'pattern': '^resolver_'}}
 DOMAIN = {
     'type': 'object', 'required': ['name'], 'additionalProperties': True,
+    'propertyNames': {'anyOf': [NO_VIEW_FIELDS, {'enum': list(DNS_VIEW_FIELDS)}]},
     'properties': {
+        **DNS_VIEW_FIELDS,
         'name': STRING, 'type': {'type': 'string', 'description': 'DNS record type (A, AAAA, TXT, MX, CNAME, NS, SOA, SRV, CAA, etc.), ENS, SNS, DHT or RPC. DHT/RPC name is a display label.'},
         **{name: STRING for name in ('txt_decode', 'a_decode', 'a_xor_key', 'ens_node', 'ens_resolver',
                                     'ens_xor_byte', 'sns_decode')},
@@ -114,7 +125,15 @@ DOMAIN = {
                         'description': 'Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.'},
     },
     'allOf': _target_conditions('name'),
+    'dependentRequired': {'resolver_group_id': ['resolver_servers'], 'resolver_servers': ['resolver_group_id']},
+    'if': {'required': ['resolver_group_id']},
+    'then': {'required': ['type'], 'properties': {
+        'type': {'pattern': r'^(?:[Aa]|[Tt][Xx][Tt]|[Aa]{4})(?![\s\S])'},
+        'name': {'maxLength': 254, 'pattern': r'^[A-Za-z0-9_-]{1,63}(?:\.[A-Za-z0-9_-]{1,63})*\.?(?![\s\S])',
+                 'description': 'Escaped view history filename must fit in 255 bytes including .json.'},
+    }},
 }
+FORCE_TARGET = {**DOMAIN, 'dependentRequired': {'resolver_servers': ['resolver_group_id']}}
 DOMAINS = {'type': 'array', 'items': {'oneOf': [STRING, DOMAIN]},
            'description': 'Complete list, not an append. Preserve identities/options. Removal deletes active history, not retained IP aggregates or quarantine.'}
 IP_INPUT = {'oneOf': [{**STRING, 'minLength': 1}, {**STRINGS, 'minItems': 1}],
@@ -167,7 +186,7 @@ CONFIG = obj({
 }, ('revision',))
 DECODER = obj({'revision': REVISION, 'name': STRING, 'decoder_type': {'enum': ['TXT', 'A'], 'default': 'TXT'},
                'steps': DECODER_STEPS}, ('revision', 'name', 'steps'))
-BODIES = {
+BODIES: dict[str, dict[str, Any]] = {
     '/ai/settings': AI_SETTINGS_REQUEST,
     '/ai/jobs': AI_REQUEST,
     '/ai/jobs/{job_id}/cancel': AI_EMPTY,
@@ -190,13 +209,14 @@ BODIES = {
         'vt_api_key', 'api_key', 'misp_key', 'misp_url', 'misp_ca_bundle', 'teams_webhook',
         'DEFAULT_SNS_PROXY_HOSTS', 'DEFAULT_SOLAR_PROXY_HOSTS']}}}, ('revision', 'alerts')),
     '/resolve': obj({'domains': {**DOMAINS, 'minItems': 1, 'maxItems': 64,
-                                'description': 'Subset of configured targets, NOT a config replacement. Copy typed entries from GET /config.'},
+                                'items': {'oneOf': [STRING, FORCE_TARGET]},
+                                'description': 'Subset of configured targets, NOT a config replacement. Copy typed entries from GET /config. DNS views may omit resolver_servers; if supplied, match saved membership.'},
                      'domain': {**STRING, 'minLength': 1},
                      'servers': {'type': 'array', 'items': STRING, 'maxItems': 64,
                                  'description': 'Configured DNS resolver subset. DHT/RPC use their logical provider independently; ENS/SNS require chain providers. These targets may use an empty DNS subset; DNS targets require a configured resolver.'}}),
     '/ip': obj({'ip': STRING}, ('ip',)),
     '/analyze': obj({'domain': STRING, 'txt': STRING, 'sample': STRING}, ('domain',)),
-    '/domain-precheck': obj({**{k: v for k, v in DOMAIN['properties'].items() if k != 'name'}, 'domain': STRING,
+    '/domain-precheck': obj({**{k: v for k, v in DOMAIN['properties'].items() if k != 'name' and k not in DNS_VIEW_FIELDS}, 'domain': STRING,
                              'type': {'enum': ['AUTO', 'A', 'TXT', 'ENS', 'SNS', 'DHT', 'RPC'], 'default': 'AUTO'},
                              'servers': {'oneOf': [STRING, STRINGS], 'description': 'DNS only. Defaults to configured servers; an empty selection falls back to public resolvers. Not an offline mode.'},
                              'ens_rpc_url': {'type': 'string', 'writeOnly': True},
@@ -233,6 +253,9 @@ BODIES = {
     '/admin/audit/export': obj(AUDIT_FILTERS),
 }
 BODIES['/resolve']['anyOf'] = [{'required': ['domains']}, {'required': ['domain']}]
+for _path in ('/resolve', '/domain-precheck'):
+    BODIES[_path]['propertyNames'] = NO_VIEW_FIELDS
+CONFIG['propertyNames'] = {'not': {'enum': [*DNS_VIEW_FIELDS, 'resolver_groups', 'dns_view_revisions']}}
 BODIES['/domain-precheck']['allOf'] = _target_conditions('domain')
 BODIES['/admin/users/{user_id}/update'].update(minProperties=1, additionalProperties=False)
 BODIES['/analyze']['anyOf'] = [{'required': ['txt']}, {'required': ['sample']}]
@@ -298,7 +321,7 @@ DESCRIPTIONS = {
     '/settings': 'Admin-only alert/integration settings. GET returns settings.alerts and revision. Writes merge alerts. Secret values are blank on reads, configured flags indicate presence; blank writes preserve secrets, clear_fields explicitly removes them.',
     '/results': 'Read current results/results_agg/domain_meta. aggregate=1 omits raw results unless include_raw=1. Observed values are not a maliciousness verdict.',
     '/domains': 'Read domains with resolving/last_ts/samples and NXDOMAIN state. resolving is a historical observation hint, not a current health guarantee.',
-    '/history': 'Read history for an exact storage-name domain. Preserve bracketed ENS/SNS identities; URL-encode query values.',
+    '/history': 'Read history for an exact storage-name domain. Preserve bracketed ENS/SNS and DNS view identities; URL-encode query values.',
     '/ips': 'Read paginated stored IP rows (ips,ips_total_count,ips_displayed_count,ips_offset,ips_limit,ips_truncated). include_vt=1 performs external enrichment, needs operator/admin and CSRF.',
     '/ip': 'GET: read IP-related history/current observations. POST: search only current observations (matches).',
     '/domain-analysis': 'Read grouped domain analysis. DEFAULT include_vt=1 can cause external lookups. Live synchronous VT does not honor vt_budget.',

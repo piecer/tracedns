@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 import re
 
+from config_manager import domain_identity, normalize_domains
 from ens_decoder import WATCH_METHOD, ens_options_signature, record_options
 from models import raw_a_evidence
 from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
@@ -31,14 +32,39 @@ def _public_target(target):
     return target
 
 
+def _config_domain_rows(domains):
+    """Expose one name per string, without migrating saved decoder options."""
+    rows = []
+    items = domains if isinstance(domains, list) else [domains]
+    for item in items:
+        if isinstance(item, str):
+            rows.extend(target['name'] for target in normalize_domains(item))
+        elif item is not None:
+            rows.append(_public_target(item))
+    return rows
+
+
+def _domain_dates(domains, metadata):
+    # These keys are identities (including e.g. _dmarc), not config fields.
+    # Only expose dates for actual targets, never arbitrary private entries.
+    result = {}
+    if isinstance(metadata, dict) and metadata:
+        for target in normalize_domains(domains):
+            key = domain_identity(target)
+            dates = metadata.get(key)
+            if isinstance(dates, dict):
+                result[key] = {field: dates[field] for field in ('created_at', 'updated_at')
+                               if isinstance(dates.get(field), str)}
+    return result
+
+
 def config_payload(snapshot):
     """The existing HTTP projection, not the complete persistent bootstrap file."""
     from .settings_handlers import redacted_config
     domains = snapshot.get('domains', [])
     cfg = {
         'revision': snapshot.get('config_revision', 0),
-        'domains': [_public_target(d) for d in domains] if isinstance(domains, list) else _public_target(domains),
-        'domain_metadata': snapshot.get('domain_metadata') or {},
+        'domains': _config_domain_rows(domains),
         'servers': snapshot.get('servers', []),
         'interval': snapshot.get('interval'),
         'max_workers': snapshot.get('max_workers', 8),
@@ -47,7 +73,9 @@ def config_payload(snapshot):
     }
     if 'alerts' in snapshot:
         cfg['alerts'] = snapshot['alerts']
-    return redacted_config(cfg)
+    public = redacted_config(cfg)
+    public['domain_metadata'] = _domain_dates(cfg['domains'], snapshot.get('domain_metadata'))
+    return public
 
 
 def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Dict[str, Any], include_raw: bool) -> Dict[str, Any]:

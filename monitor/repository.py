@@ -7,9 +7,9 @@ from copy import deepcopy
 import os
 import threading
 
-from config_manager import domain_storage_name, normalize_domains
+from config_manager import configured_dns_views, domain_storage_name, normalize_domains
 from history_manager import history_file_path
-from models import DomainSpec, coerce_domains
+from models import DnsViewSpec, DomainSpec, coerce_domains
 from .ens_watch import scope_watch_sources
 from .runtime_state import bump_state_version, state_lock
 
@@ -19,6 +19,30 @@ def normalized_domain_specs(domains):
     return coerce_domains(normalize_domains([
         item.config_fields() if isinstance(item, DomainSpec) else item for item in items
     ]))
+
+
+def _scope_dns_view(definition, current, history, revision):
+    """Retain events, but only restore votes from this membership lifetime."""
+    meta = history.setdefault('meta', {})
+    membership = ','.join(definition.resolver_servers)
+    saved_revision = meta.get('dns_view_revision', 0)
+    rebound = (meta.get('dns_view_servers') != membership
+               or type(saved_revision) is not int or saved_revision != revision)
+    if rebound:
+        for key in list(meta):
+            if key.startswith(('dns_', 'nxdomain_')):
+                del meta[key]
+        meta['dns_view_servers'] = membership
+        meta['dns_view_revision'] = revision
+    changed = rebound
+    # A partial scan may persist history before every provider has answered.
+    # Do not stamp the new lifetime onto a retired provider's cached answer.
+    for votes in (current, history.get('current', {})):
+        for server, snapshot in list(votes.items()):
+            if rebound or server not in definition.resolver_servers or snapshot.get('type') != definition.type:
+                del votes[server]
+                changed = True
+    return changed
 
 
 @dataclass(eq=False)
@@ -130,15 +154,16 @@ class MonitorStateRepository:
         rollback. Call validate_config before persistence to block pending re-adds.
         Retries coordinate with history commits and touch only obsolete names.
         """
+        configured_dns_views(config)
         definitions = {domain_storage_name(vars(domain)): deepcopy(domain)
                        for domain in normalized_domain_specs(config.get('domains') or [])}
         providers = deepcopy({key: config.get(key) for key in (
             'servers', 'ens_rpc_url', 'DEFAULT_SNS_PROXY_HOSTS', 'DEFAULT_SOLAR_PROXY_HOSTS',
             'custom_decoders', 'custom_a_decoders')})
         with self._coord:
-            return self._configure_state(definitions, providers, removed)
+            return self._configure_state(definitions, providers, removed, config.get('dns_view_revisions', {}))
 
-    def _configure_state(self, definitions, providers, removed):
+    def _configure_state(self, definitions, providers, removed, view_revisions):
         with state_lock():
             retired = (set(self._targets) - set(definitions)) | set(removed)
             changed_providers = self._providers is not None and self._providers != providers
@@ -166,6 +191,11 @@ class MonitorStateRepository:
             scoped = False
             provider = str(providers.get('ens_rpc_url') or '').strip()
             for name, definition in definitions.items():
+                if isinstance(definition, DnsViewSpec):
+                    history = self.history.setdefault(name, {'meta': {}, 'events': [], 'current': {}})
+                    revision = view_revisions.get(definition.resolver_group_id, 0)
+                    if _scope_dns_view(definition, self.current.get(name, {}), history, revision):
+                        scoped = True
                 if definition.type == 'ENS' and (name in self.current or name in self.history):
                     if scope_watch_sources(name, definition, provider, self.current.get(name, {}),
                                            self.history.get(name, {})):

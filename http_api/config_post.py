@@ -54,6 +54,46 @@ def handle_config_post(ctx: HttpContext, handler) -> None:
         result['config'] = config_payload(result['config'])
         send_json(handler, result)
 
+
+def _resolve_targets(data, config):
+    """Resolve a selector against the saved view, never caller-supplied authority."""
+    from config_manager import (configured_dns_views, dns_view_bindings, domain_identity, normalize_domains,
+                                validate_dht_domains, validate_rpc_domains)
+    if any(key.startswith('resolver_') for key in data):
+        raise ValueError('use domains for DNS view selectors')
+    saved = config.get('domains') or []
+    groups = configured_dns_views(config)
+    if 'domains' in data:
+        requested = data['domains']
+        if not isinstance(requested, list):
+            raise ValueError('domains must be a list')
+        validate_dht_domains(requested)
+        validate_rpc_domains(requested)
+        for row in requested:
+            if isinstance(row, dict) and isinstance(row.get('resolver_group_id'), str):
+                row.setdefault('resolver_servers', list(groups.get(row['resolver_group_id'], ())))
+        for group, members in dns_view_bindings(requested).items():
+            if groups.get(group) != members:
+                raise ValueError('resolver group must match configured membership')
+            if 'servers' in data and (not isinstance(data['servers'], list)
+                    or any(server not in members for server in data['servers'])):
+                raise ValueError('servers must belong to each selected resolver group')
+    elif 'domain' in data:
+        requested = [{'name': str(data['domain'] or '').strip(), 'type': 'A'}]
+    else:
+        raise ValueError('domain or domains required')
+    domains = normalize_domains(requested)
+    if not domains:
+        raise ValueError('domain or domains required')
+    if len(domains) > 64:
+        raise ValueError('domains must contain at most 64 entries')
+    configured = {domain_identity(d): d for d in normalize_domains(saved)}
+    try:
+        return [configured[domain_identity(d)] for d in domains]
+    except KeyError:
+        raise ValueError('domains must be configured') from None
+
+
 def handle_resolve(ctx: HttpContext, handler) -> None:
     body = _read_body(handler, ctx)
     if body is None:
@@ -62,46 +102,18 @@ def handle_resolve(ctx: HttpContext, handler) -> None:
     if data is None:
         send_json(handler, {"error": "invalid json"}, 400)
         return
-    from config_manager import domain_identity, normalize_domains, validate_dht_domains, validate_rpc_domains
-
     lock = ctx.config_lock if ctx.config_lock is not None else _NullCtx()
     with lock:
         if (ctx.shared_config.get('_monitor_stopped') or
                 getattr(ctx.shared_config.get('_signal_stop'), 'requested', False)):
             send_json(handler, {'error': 'monitor stopped'}, 503)
             return
-        if "domains" in data:
-            if not isinstance(data["domains"], list):
-                send_json(handler, {"error": "domains must be a list"}, 400)
-                return
-            try:
-                validate_dht_domains(data['domains'])
-                validate_rpc_domains(data['domains'])
-            except ValueError as error:
-                send_json(handler, {'error': str(error)}, 400)
-                return
-            domains = normalize_domains(data["domains"])
-        elif "domain" in data:
-            domains = normalize_domains([
-                {"name": str(data["domain"] or "").strip(), "type": "A"},
-            ])
-        else:
-            send_json(handler, {"error": "domain or domains required"}, 400)
-            return
-        if not domains:
-            send_json(handler, {"error": "domain or domains required"}, 400)
-            return
-        if len(domains) > 64:
-            send_json(handler, {"error": "domains must contain at most 64 entries"}, 400)
-            return
-
         from copy import deepcopy
-        configured_domains = normalize_domains(ctx.shared_config.get("domains", []) or [])
-        configured_by_id = {domain_identity(domain): domain for domain in configured_domains}
-        if any(domain_identity(domain) not in configured_by_id for domain in domains):
-            send_json(handler, {"error": "domains must be configured"}, 400)
+        try:
+            domains = deepcopy(_resolve_targets(data, ctx.shared_config))
+        except ValueError as error:
+            send_json(handler, {'error': str(error)}, 400)
             return
-        domains = [deepcopy(configured_by_id[domain_identity(domain)]) for domain in domains]
 
         configured_servers = [
             str(server).strip()
@@ -124,7 +136,7 @@ def handle_resolve(ctx: HttpContext, handler) -> None:
         ens_rpc_url = str(ctx.shared_config.get('ens_rpc_url') or '').strip()
         sns_proxy_hosts = list(ctx.shared_config.get('DEFAULT_SNS_PROXY_HOSTS',
                               ctx.shared_config.get('DEFAULT_SOLAR_PROXY_HOSTS', [])) or [])
-        if any(not providers_for(d, servers, ens_rpc_url, sns_proxy_hosts)
+        if any(not providers_for(d, configured_servers, ens_rpc_url, sns_proxy_hosts, selection=servers)
                for d in normalized_domain_specs(domains)):
             send_json(handler, {'error': 'configured provider required'}, 400)
             return

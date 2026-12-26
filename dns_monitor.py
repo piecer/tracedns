@@ -18,7 +18,7 @@ from copy import deepcopy
 
 from alerts import init_from_alerts as alerts_init_from_dict  # noqa: F401 - legacy import seam
 from alerts import init_from_config as alerts_init  # noqa: F401 - legacy import seam
-from config_manager import normalize_domains, read_config
+from config_manager import configured_dns_views, normalize_domains, read_config
 from sns_query import DEFAULT_SOLAR_PROXY_HOSTS
 from history_manager import ensure_history_dir, load_history_files
 from http_server import ThreadingHTTPServer, make_handler
@@ -211,10 +211,18 @@ def main():
 
     # load file config once
     file_cfg = read_config(config_path)
+    # Check the file before legacy CLI defaults or coercions can authorize a
+    # saved view. The effective configuration is checked again before cleanup.
+    try:
+        configured_dns_views(file_cfg)
+    except ValueError:
+        logger.error('Invalid saved DNS resolver view; monitor not started')
+        raise SystemExit(2) from None
     domains0 = domains_arg if cli_specified['domains'] else file_cfg.get('domains', domains_arg or [])
     if isinstance(domains0, str):
         domains0 = [s.strip() for s in domains0.replace(',', '\n').splitlines() if s.strip()]
 
+    implicit_servers = False
     if cli_specified['servers']:
         servers0 = servers_arg
     else:
@@ -225,6 +233,7 @@ def main():
             servers0 = [s.strip() for s in fs.split(',') if s.strip()]
         else:
             servers0 = servers_arg
+            implicit_servers = True
 
     interval0 = interval_arg if cli_specified['interval'] else bounded_int(file_cfg.get('interval'), interval_arg, 1, 86400)
     max_workers0 = max_workers_arg if cli_specified['max_workers'] else bounded_int(file_cfg.get('max_workers'), max_workers_arg, 1, 64)
@@ -233,6 +242,7 @@ def main():
     config_lock = threading.RLock()
     shared_config = deepcopy({k: v for k, v in file_cfg.items() if not k.startswith('_')})
     shared_config.update({
+        '_implicit_dns_servers': implicit_servers,
         '_raw_history_session_only': not config_path or not file_cfg or cli_specified['domains'] or cli_specified['servers'],
         '_config_revision': int(file_cfg.get('config_revision') or 0),
         'config_revision': int(file_cfg.get('config_revision') or 0),

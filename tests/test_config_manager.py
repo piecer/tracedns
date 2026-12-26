@@ -14,6 +14,34 @@ from models import coerce_domains
 
 
 class TestConfigManager(unittest.TestCase):
+    def test_dns_view_siblings_do_not_change_legacy_first_wins_or_storage(self):
+        from monitor.repository import normalized_domain_specs
+        from monitor.targets import active_target_projection
+
+        a = {'name': 'App.Example.', 'type': 'A'}
+        txt = {'name': 'app.example', 'type': 'TXT'}
+        west = dict(a, resolver_group_id='west', resolver_servers=['192.0.2.1'])
+        text = dict(west, type='TXT')
+        east = dict(west, resolver_group_id='east', resolver_servers=['192.0.2.2'])
+        servers = ['192.0.2.1', '192.0.2.2']
+        for first, last in [(a, txt), (txt, a)]:
+            rows = [west, first, text, last, east, dict(west, name='app.example')]
+            expected = [west, first, text, east]
+            self.assertEqual(cm.normalize_domains(rows), expected)
+            self.assertEqual(cm.domain_identity(first), 'app.example')
+            self.assertEqual(cm.domain_identity(text), 'app.example|DNS|TXT|west')
+            self.assertEqual(cm.domain_storage_name(first), first['name'].rstrip('.'))
+            specs = normalized_domain_specs(rows)
+            self.assertEqual(specs, coerce_domains(rows))
+            self.assertEqual(specs, normalized_domain_specs(specs))
+            self.assertNotIn('resolver_group_id', vars(specs[1]))  # persisted delivery signature
+            self.assertEqual(active_target_projection(specs, servers), {
+                'app.example [DNS:A:west]': {servers[0]},
+                cm.domain_storage_name(first): set(servers),
+                'app.example [DNS:TXT:west]': {servers[0]},
+                'app.example [DNS:A:east]': {servers[1]},
+            })
+
     def test_normalize_domains_preserves_a_decoder_fields(self):
         value = [{
             "name": "example.com",

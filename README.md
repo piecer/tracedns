@@ -240,6 +240,11 @@ tracked and cannot be used to reconstruct historical dates.
 Most users can configure TraceDNS through **Settings**. The saved file is
 `dns_config.json`; keep its programmatic keys unchanged.
 
+To monitor the same name under multiple record types, add separate [DNS views](docs/DNS_VIEWS.md)
+for A, TXT or AAAA. Each view needs a `resolver_group_id` and `resolver_servers` drawn from
+explicitly approved servers. Keep the original row to preserve its history. To compare two
+saved internal DNS logs without starting monitoring, use [passive DNS comparison](docs/PASSIVE_DNS.md).
+
 | Key | Purpose |
 | --- | --- |
 | `domains` | Targets to monitor, including their type and decoder options. |

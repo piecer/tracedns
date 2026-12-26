@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, asdict
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set
 
-from config_manager import domain_identity
+from config_manager import dns_view_bindings, domain_identity
 from rpc_query import PROFILE as DEFAULT_RPC_PROFILE
 
 
@@ -49,6 +49,17 @@ class DomainSpec:
     def config_fields(self):
         """Optional fields absent from configuration have None defaults in memory."""
         return {key: value for key, value in vars(self).items() if value is not None}
+
+
+@dataclass(frozen=True, kw_only=True)
+class DnsViewSpec(DomainSpec):
+    # Do not add nullable fields to legacy vars(DomainSpec): that exact map
+    # participates in persisted delivery and recovery signatures.
+    resolver_group_id: str
+    resolver_servers: tuple[str, ...]
+
+    def config_fields(self):
+        return dict(super().config_fields(), resolver_servers=list(self.resolver_servers))
 
 
 @dataclass
@@ -259,6 +270,7 @@ class SnapshotChange:
 
 def coerce_domains(domains: List[Any]) -> List[DomainSpec]:
     """Convert normalize_domains()-like structures into DomainSpec list."""
+    groups = dns_view_bindings(domains)
     out: List[DomainSpec] = []
     for d in domains or []:
         if isinstance(d, DomainSpec):
@@ -268,8 +280,12 @@ def coerce_domains(domains: List[Any]) -> List[DomainSpec]:
             name = str(d.get('name') or '').strip()
             if not name:
                 continue
+            view: dict[str, Any] = {}
+            if 'resolver_group_id' in d:
+                view = dict(resolver_group_id=d['resolver_group_id'],
+                            resolver_servers=groups[d['resolver_group_id']])
             out.append(
-                DomainSpec(
+                (DnsViewSpec if view else DomainSpec)(
                     name=name,
                     type=str(d.get('type') or 'A').upper(),
                     txt_decode=d.get('txt_decode'),
@@ -286,6 +302,7 @@ def coerce_domains(domains: List[Any]) -> List[DomainSpec]:
                     dht_public_key=d.get('dht_public_key'),
                     dht_options=deepcopy(d.get('dht_options')),
                     rpc_profile=d.get('rpc_profile', DEFAULT_RPC_PROFILE),
+                    **view,
                 )
             )
         else:
@@ -297,15 +314,7 @@ def coerce_domains(domains: List[Any]) -> List[DomainSpec]:
     seen = set()
     uniq = []
     for ds in out:
-        ident = domain_identity({
-            'name': ds.name,
-            'type': ds.type,
-            'ens_text_key': ds.ens_text_key,
-            'ens_node': ds.ens_node,
-            'ens_resolver': ds.ens_resolver,
-            'dht_public_key': ds.dht_public_key,
-            'rpc_profile': ds.rpc_profile,
-        })
+        ident = domain_identity(vars(ds))
         if ident in seen:
             continue
         seen.add(ident)

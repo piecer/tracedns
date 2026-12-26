@@ -11,6 +11,73 @@ async function config(page, data) {
 
 const longName = `${'long-domain-'.repeat(5)}.${'another-label-'.repeat(4)}.example.test`;
 
+const view = {name:'app.example', type:'TXT', resolver_group_id:'west', resolver_servers:['192.0.2.1']};
+const underscore = {...view, name:'_Dmarc.Example.'};
+const plain = {name:'app.example', type:'A'};
+const other = {name:'other.example', type:'A'};
+for (const [shape, raw, expected] of [
+  ['mixed CSV and view', ['app.example,other.example', view], [plain, other, view]],
+  ['multiline string', ' App.Example. , \r\nother.example\nAPP.EXAMPLE ', [{...plain, name:'App.Example.'}, other]],
+  ['single view', underscore, [underscore]],
+]) {
+  test(`Settings and Verify preserve startup targets: ${shape}`, async ({page}) => {
+    await page.goto('/login.html');
+    await expect(page.locator('#login-submit')).toBeEnabled();
+    await page.fill('#username', 'admin');
+    await page.fill('#password', 'test-admin-password');
+    await page.click('#login-submit');
+    await expect(page).not.toHaveURL(/login\.html/);
+    await page.waitForLoadState('load');
+    await expect(page.locator('#domainSettingsStatus')).toHaveText('Loaded saved configuration');
+    const seed = await config(page, {revision:(await config(page)).revision, servers:view.resolver_servers, domains:expected});
+    expect(seed.status).toBe('ok');
+    // A normal POST canonicalizes domains. Reproduce the legacy startup shape
+    // only on reads; exercise real Force admission, saves and readback.
+    const legacyRead = async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      await route.fulfill({response, json:{...await response.json(), domains:raw}});
+    };
+    await page.route('**/config', legacyRead);
+    await page.click('#menuSettings');
+    await page.click('#load');
+    await expect.poll(() => page.evaluate(() => configRevision)).toBe(seed.revision);
+    await expect(page.locator('#domainSettingsStatus')).toHaveText('Loaded saved configuration');
+    await page.unroute('**/config', legacyRead);
+    const cards = page.locator('#domainTable tbody tr');
+    expect.soft(await cards.locator('.domain-name').evaluateAll(inputs => inputs.map(el => el.value)))
+      .toEqual(expected.map(d => d.name));
+    await expect(cards.locator('.domain-created time')).toHaveCount(expected.length);
+    const force = page.waitForResponse(r => r.url().endsWith('/resolve'));
+    await page.click('#force');
+    const admission = await force;
+    expect.soft(admission.status()).toBe(200);
+    expect.soft(admission.request().postDataJSON()).toEqual({domains:expected});
+    await page.click('#save');
+    await expect(page.locator('#domainSettingsStatus')).toHaveText('Settings saved');
+    const saved = await config(page);
+    expect.soft(saved.domains).toEqual(expected);
+    expect.soft(saved.domain_metadata).toEqual(seed.config.domain_metadata);
+
+    const added = {name:'verified.example', type:'A'};
+    await page.route('**/config', legacyRead);
+    await page.route('**/domain-precheck', route => route.fulfill({json:{
+      domain:added.name, selected_type:added.type, domain_object:added, can_add:true,
+      by_server:[], decoder_candidates:[], ip_rows:[], notes:[]
+    }}));
+    await page.click('#menuDomainVerify');
+    await page.fill('#verifyDomainName', added.name);
+    await page.click('#runDomainVerifyBtn');
+    await expect(page.locator('#domainVerifyStatus')).toContainText('Validation complete');
+    await page.click('#addVerifiedDomainBtn');
+    await expect(page.locator('#domainVerifyStatus')).toContainText('Added domain');
+    await page.unroute('**/config', legacyRead);
+    const verified = await config(page);
+    expect(verified.domains).toEqual([...expected, added]);
+    expect(verified.domain_metadata).toMatchObject(seed.config.domain_metadata);
+  });
+}
+
 test('settings shows full names, dates, safe editing and narrow reflow', async ({page}) => {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -85,5 +152,86 @@ test('settings shows full names, dates, safe editing and narrow reflow', async (
   const removed = await config(page);
   expect(removed.domains).toEqual([changed.domains[1]]);
   expect(removed.domain_metadata[longName]).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
+test('settings keeps same-name DNS views separate through edits, force and removal', async ({page}) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/login.html');
+  await page.fill('#username', 'admin');
+  await page.fill('#password', 'test-admin-password');
+  await page.click('#login-submit');
+  await expect(page).not.toHaveURL(/login\.html/);
+  await page.waitForLoadState('load');
+  const name = 'App.Example.';
+  const servers = ['192.0.2.1', '192.0.2.2'];
+  const plain = {name, type:'A'};
+  const txt = {name, type:'TXT', resolver_group_id:'west', resolver_servers:[servers[0]]};
+  const initial = await config(page, {revision:(await config(page)).revision, servers, domains:[plain, txt]});
+  expect(initial.status).toBe('ok');
+  await page.reload();
+  await page.click('#menuSettings');
+  const cards = page.locator('#domainTable tbody tr');
+  const status = page.locator('#domainSettingsStatus');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(1).locator('.domain-full-name')).toHaveText('app.example [DNS:TXT:west]');
+  await expect(cards.nth(1).locator('.domain-created time')).toHaveAttribute('datetime',
+    initial.config.domain_metadata['app.example|DNS|TXT|west'].created_at);
+  const save = async (editedServers = false) => {
+    const response = page.waitForResponse(r => r.url().endsWith('/config') && r.request().method() === 'POST');
+    await page.click('#save');
+    const saved = await response;
+    expect(saved.ok()).toBeTruthy();
+    const body = saved.request().postDataJSON();
+    if(editedServers) expect(body.servers).toEqual(servers);
+    else expect(body).not.toHaveProperty('servers');
+    await expect(status).toHaveText('Settings saved');
+    return config(page);
+  };
+  await save();  // Saving targets must not grant unedited fallback resolvers.
+  await page.click('#serverSettingsAdvanced > summary');
+  await page.fill('#servers', servers.join(', '));
+  await save(true);
+  await page.click('#serverSettingsAdvanced > summary');
+  const beforeInvalid = await config(page);
+  await page.click('#addDomain');
+  const added = cards.nth(2);
+  await added.locator('.domain-name').fill(name);
+  await added.locator('.domain-type').selectOption('MX');
+  await expect(added.getByLabel(/Resolver group ID/)).toBeHidden();
+  await added.locator('.domain-type').selectOption('A');
+  await added.getByLabel(/Resolver group ID/).fill('west');
+  await page.click('#save');
+  await expect(status).toContainText('Save failed');
+  expect((await config(page)).revision).toBe(beforeInvalid.revision);
+  await added.getByLabel(/Group servers/).fill(servers[0]);
+  const first = await save();
+  const scoped = {...txt, type:'A'};
+  expect(first.domains).toEqual([plain, txt, scoped]);
+  const unchanged = await save();
+  expect(unchanged.domains).toEqual(first.domains);
+  expect(unchanged.domain_metadata).toEqual(first.domain_metadata);
+  await cards.nth(1).locator('summary').click();
+  await cards.nth(1).getByLabel(/Resolver group ID/).fill('east');
+  await cards.nth(1).getByLabel(/Group servers/).fill(servers[1]);
+  const east = {...txt, resolver_group_id:'east', resolver_servers:[servers[1]]};
+  const changed = await save();
+  expect(changed.domains).toEqual([plain, east, scoped]);
+  await page.click('#force');
+  await expect(page.locator('#forceResolveStatus')).toContainText('admitted');
+  await page.setViewportSize({width:390, height:900});
+  await added.locator('summary').click();
+  await expect(added.getByLabel(/Group servers/)).toHaveValue(servers[0]);
+  expect(await page.locator('#domainSettingsSection').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  let confirmation;
+  page.once('dialog', d => { confirmation = d.message(); return d.accept(); });
+  await added.locator('.remove-target').click();
+  await expect(status).toHaveText('Removed domain and saved');
+  expect(confirmation).toContain('app.example [DNS:A:west]');
+  const removed = await config(page);
+  expect(removed.domains).toEqual([plain, east]);
+  expect(removed.domain_metadata['app.example|DNS|A|west']).toBeUndefined();
+  expect(removed.domain_metadata['app.example|DNS|TXT|east']).toEqual(changed.domain_metadata['app.example|DNS|TXT|east']);
   expect(errors).toEqual([]);
 });

@@ -92,12 +92,15 @@ descriptions are distinct only in the in-memory comparison key. No ranges or
 ports are inferred.
 
 **Local snapshots.** `snapshots: null` means no export was supplied. Only
-per-provider `results` count. Managed A/AAAA values, decoded IPs and explicit
+per-provider `results` count. A values, observed AAAA addresses, decoded IPs and explicit
 decoded endpoints are indexed separately from pre-transform A values. No raw
 TXT/ENS payload, server name, option or key is treated as an address. DNS is an
 exact ASCII match after lowercasing and removing one trailing dot. ENS/SNS target
 suffixes identify text records; `.eth` and `.sol` match only at name level, never
 by inferred key. `.onion` is reference only. DHT/RPC display labels are not DNS.
+For [DNS views](DNS_VIEWS.md), an exact `[DNS:RR:group]` suffix with the same
+record type is removed for name matching only. Each view and provider retains
+its own snapshot. This comparison does not import the separate passive DNS report.
 
 - `not_compared`: no export, unidentified row or reference only.
 - `endpoint_match`: IP and explicit port together in an endpoint; `matched_ports`
