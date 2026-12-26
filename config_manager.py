@@ -11,6 +11,8 @@ import tempfile
 from copy import deepcopy
 
 from ens_decoder import WATCH_METHOD, canonical_ens_method, watch_target_from_config
+from ens_decoder import record_options
+from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
 
 
 def _parse_json_object(value):
@@ -268,7 +270,12 @@ def normalize_domains(value):
             ens_xor_byte = it.get('ens_xor_byte')
             ens_node = it.get('ens_node')
             ens_resolver = it.get('ens_resolver')
-            if typ == 'ENS' and canonical_ens_method(str(ens_decode).strip()) == WATCH_METHOD:
+            if typ == 'ENS' and str(ens_decode).strip() == RECORD_METHOD:
+                try:
+                    ens_options = record_options(it)
+                except ValueError:
+                    ens_options = {'_invalid_record': True}
+            elif typ == 'ENS' and canonical_ens_method(str(ens_decode).strip()) == WATCH_METHOD:
                 try:
                     watch_target_from_config(it)
                     ens_options = {}
@@ -337,7 +344,9 @@ def normalize_domains(value):
             elif typ == 'ENS' and ens_xor_byte is not None and str(ens_xor_byte).strip() != '':
                 # legacy fallback for old config entries
                 d['ens_options'] = {'xor_byte': str(ens_xor_byte).strip()}
-            if typ == 'SNS' and sns_decode is not None and str(sns_decode).strip() != '':
+            if typ == 'SNS' and str(ens_decode).strip() == RECORD_METHOD:
+                d['sns_decode'] = RECORD_METHOD  # keep forbidden alias through saved-file normalization
+            elif typ == 'SNS' and sns_decode is not None and str(sns_decode).strip() != '':
                 d['sns_decode'] = str(sns_decode).strip()
             elif typ == 'SNS' and canonical_ens_method(str(ens_decode).strip()) == WATCH_METHOD:
                 # Preserve the forbidden fallback alias for pre-fetch rejection.

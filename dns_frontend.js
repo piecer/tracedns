@@ -829,6 +829,8 @@ function formatJsonObjectCompact(value){
 }
 
 const ENS_WATCH_METHOD = 'hex_xor32_ipv4';
+const ENS_RECORD_METHOD = 'ipv6_last4_xor32_le_v1';
+const ensOnlyDecoder = name => name === ENS_WATCH_METHOD || name === ENS_RECORD_METHOD;
 
 function syncDomainVerifyDecoderOptions(){
   const txtFallback = ['cafebabe_xor_base64','plain_base64','btea_variant','xor_ipstring_base64_fixedkey','ROT13_XOR0x30'];
@@ -858,7 +860,7 @@ function syncDomainVerifyDecoderOptions(){
   fillSelectWithOptions(txtSel, txtNames, (txtSel || {}).value || 'cafebabe_xor_base64');
   fillSelectWithOptions(aSel, aNames, (aSel || {}).value || 'none');
   fillSelectWithOptions(ensSel, ensNames, (ensSel || {}).value || 'ipv6_5to8_xor');
-  fillSelectWithOptions(snsSel, ensNames.filter(name=>name !== ENS_WATCH_METHOD), (snsSel || {}).value || 'ROL3210_decode');
+  fillSelectWithOptions(snsSel, ensNames.filter(name=>!ensOnlyDecoder(name)), (snsSel || {}).value || 'ROL3210_decode');
 
   if(aSel && !aSel.value) aSel.value = 'none';
   if(ensSel && !ensSel.value) ensSel.value = 'ipv6_5to8_xor';
@@ -905,6 +907,7 @@ function updateDomainVerifyInputMode(){
   ensKeyEl.disabled = !isEnsOnly;
   ensDecodeEl.disabled = !isEnsOnly;
   ensOptionsEl.disabled = !isEnsOnly;
+  ensOptionsEl.placeholder = ensDecodeEl.value === ENS_RECORD_METHOD ? '{"key_u32":0}' : '{"xor_byte":"0xA5"}';
   snsDecodeEl.disabled = !isSnsOnly;
   snsOptionsEl.disabled = !isSnsOnly;
   [txtEl, aEl, xorEl, ensKeyEl, ensDecodeEl, ensOptionsEl, snsDecodeEl, snsOptionsEl].forEach(el=>{
@@ -923,7 +926,8 @@ function initDomainVerifyUi(){
       if(!event.target.matches('input, select, textarea')) return;
       if(event.target.matches('#verifyEnsDecode, #verifyDomainType') &&
          document.getElementById('verifyDomainType').value === 'ENS' &&
-         document.getElementById('verifyEnsDecode').value === ENS_WATCH_METHOD){
+         ensOnlyDecoder(document.getElementById('verifyEnsDecode').value)){
+        updateDomainVerifyInputMode();
         document.getElementById('verifyIncludeVt').checked = false;
         document.getElementById('verifyAnalyzeDecoders').checked = false;
       }
@@ -1102,7 +1106,7 @@ async function runDomainVerify(){
         a_decode: aDecode,
         a_xor_key: aXorKey,
         ens_text_key: ensTextKey,
-        ens_decode: ensDecode,
+        ens_decode: type === 'ENS' ? ensDecode : undefined,
         ens_options: ensOptions,
         sns_decode: snsDecode,
         sns_options: snsOptions,
@@ -3179,7 +3183,7 @@ function addDomainRow(obj, metadata){
     o.text = (t === 'none') ? 'None' : t;
     // A retired ID may still be saved on this ENS row. Keep its value for
     // round trips, but never offer it as a new SNS decoder.
-    if(t === ENS_WATCH_METHOD || (configuredType === 'ENS' && !ensDecsRaw.includes(t))) ensOnlyOptions.push(o);
+    if(ensOnlyDecoder(t) || (configuredType === 'ENS' && !ensDecsRaw.includes(t))) ensOnlyOptions.push(o);
     selEnsDecode.appendChild(o);
   });
   if(configuredDecode && ensDecs.includes(configuredDecode)){
@@ -3972,6 +3976,10 @@ function lazyViewDetails(title, build, id){
 }
 function statusObservation(info, meta){
   const watch = info.ens_watch, attempt = meta.ens_watch_attempt;
+  if(info.record_state){
+    const state = info.record_state === 'parked' ? 'parked · no managed IP' : 'candidate · unauthenticated';
+    return attempt?.status === 'error' ? `ENS · ${attempt.reason} · previous ${state} retained` : `ENS · ${state}`;
+  }
   if(watch || attempt){
     if(attempt?.status === 'error') return `ENS IPv4 watch · ${attempt.reason || 'lookup failed'} · ${info.ts ? 'previous data retained' : 'no valid record'}`;
     return 'ENS IPv4 watch · unauthenticated record';

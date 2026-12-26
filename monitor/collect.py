@@ -7,8 +7,9 @@ from typing import List, Optional
 from a_decoder import decode_a_hidden_ips
 from ens_decoder import (
     WATCH_METHOD, canonical_ens_method, decode_ens_endpoints, decode_ens_hidden_ips,
-    parse_ens_options, watch_target_from_config,
+    parse_ens_options, watch_target_from_config, record_options,
 )
+from tracedns import ens_record_evidence as evidence
 from ens_query import EnsQueryError, fetch_ens_text_record
 from lookup_context import checkpoint, lookup_scope as lookup_scope, owned_lookup, transport_timeout
 from monitor.diagnostics import query_error
@@ -107,19 +108,26 @@ def _collect_snapshot(domain: DomainSpec, server: str, *, cancelled=None) -> Col
         try:
             watch = watch_target_from_config(vars(domain)) if ens_decode == WATCH_METHOD else None
             ens_key = (domain.ens_text_key or 'ipv6').strip() or 'ipv6'
-            ens_options = {} if watch else parse_ens_options(
-                getattr(domain, 'ens_options', None), legacy_xor_byte=ens_xor_byte, strict=False)
+            strict_record = ens_decode == evidence.METHOD
+            if strict_record:
+                ens_options = record_options(domain.config_fields())
+            else:
+                ens_options = {} if watch else parse_ens_options(
+                    getattr(domain, 'ens_options', None), legacy_xor_byte=ens_xor_byte, strict=False)
             raw_value = fetch_ens_text_record(str(server), name, ens_key, ens_node=ens_node,
-                                              resolver_address=ens_resolver, **({'watch_profile': True} if watch else {}))
+                                              resolver_address=ens_resolver, **({'watch_profile': True} if watch else {}),
+                                              **({'preserve_text': True} if strict_record else {}))
             checkpoint()
+            record_state = None
+            if strict_record:
+                try:
+                    record_state, decoded = evidence.interpret(raw_value, ens_options)
+                except ValueError:
+                    raise EnsQueryError('invalid_ens_record', 'Invalid ENS text record') from None
+            else:
+                decoded = decode_ens_hidden_ips(raw_value, method=ens_decode, ens_options=ens_options,
+                                                domain=name, text_key=ens_key)
             snap_values = [str(raw_value)]
-            decoded = decode_ens_hidden_ips(
-                raw_value,
-                method=ens_decode,
-                ens_options=ens_options,
-                domain=name,
-                text_key=ens_key,
-            )
             checkpoint()
             if watch and not decoded:
                 raise EnsQueryError('invalid_watch_record', 'Expected a four-byte public IPv4 candidate')
@@ -144,6 +152,7 @@ def _collect_snapshot(domain: DomainSpec, server: str, *, cancelled=None) -> Col
                 ens_resolver=ens_resolver,
                 ens_options=ens_options,
                 ens_watch=watch,
+                record_state=record_state,
             )
             return Collected(
                 query=QueryResult(server=str(server), domain=name, rtype='ENS', status='ok', values=snap_values),
@@ -180,7 +189,8 @@ def _collect_snapshot(domain: DomainSpec, server: str, *, cancelled=None) -> Col
         sns_decode = (getattr(domain, 'sns_decode', None) or domain.ens_decode or 'ROL3210_decode').strip() or 'ROL3210_decode'
         sns_options = parse_ens_options(getattr(domain, 'sns_options', None) or getattr(domain, 'ens_options', None), strict=False)
         try:
-            if canonical_ens_method(sns_decode) == WATCH_METHOD:
+            if (canonical_ens_method(sns_decode) in (WATCH_METHOD, evidence.METHOD)
+                    or str(domain.ens_decode).strip() == evidence.METHOD):
                 raise ValueError('This decoder is ENS-only')
             raw_value = fetch_sns_record(str(server), name, sns_key, timeout=15, verify_tls=True)
             checkpoint()

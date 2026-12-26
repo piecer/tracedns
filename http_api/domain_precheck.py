@@ -9,6 +9,7 @@ import json
 from typing import Callable, Mapping, Sequence
 
 from ens_decoder import WATCH_METHOD, canonical_ens_method, ens_watch_target
+from tracedns import ens_record_evidence as evidence
 
 
 @dataclass(frozen=True)
@@ -134,7 +135,7 @@ def _parse_request(handler, data, deps):
         return None, handler._send_json({'error': f'unknown a_decode: {a_decode}'}, 400)
     if requested_type == 'ENS' and ens_decode not in deps.ens_methods:
         return None, handler._send_json({'error': f'unknown ens_decode: {ens_decode}'}, 400)
-    if requested_type == 'ENS' and ens_decode == WATCH_METHOD and 'ens_rpc_url' in data:
+    if requested_type == 'ENS' and ens_decode in (WATCH_METHOD, evidence.METHOD) and 'ens_rpc_url' in data:
         return None, handler._send_json({'error': 'ENS watch requires the saved RPC provider'}, 400)
     if requested_type == 'SNS' and sns_decode not in deps.ens_methods:
         return None, handler._send_json({'error': f'unknown sns_decode: {sns_decode}'}, 400)
@@ -210,7 +211,7 @@ def _select_servers(data, request, shared_config, config_lock, deps):
             ens_rpc_url = str(shared_config.get('ens_rpc_url') or '').strip()
 
     if request.requested_type == 'ENS':
-        label = 'ens:1' if request.ens_decode == WATCH_METHOD else ens_rpc_url
+        label = 'ens:1' if request.ens_decode in (WATCH_METHOD, evidence.METHOD) else ens_rpc_url
         servers = [label] if ens_rpc_url else ['(missing ens_rpc_url)']
     elif request.requested_type == 'SNS':
         with config_lock:
@@ -236,33 +237,26 @@ def _observe_ens(request, ens_rpc_url, deps):
     if ens_rpc_url:
         try:
             raw_value = deps.fetch_ens_text_record(
-                ens_rpc_url,
-                request.domain,
-                request.ens_text_key,
-                ens_node=request.ens_node or None,
+                ens_rpc_url, request.domain, request.ens_text_key, ens_node=request.ens_node or None,
                 resolver_address=request.ens_resolver or None,
                 **({'watch_profile': True} if request.ens_decode == WATCH_METHOD else {}),
-            )
+                **({'preserve_text': True} if request.ens_decode == evidence.METHOD else {}))
+            if request.ens_decode == evidence.METHOD:
+                try:
+                    _, ips = evidence.interpret(raw_value, request.ens_options)
+                except ValueError:
+                    return [], 'error', [], [], method, 'invalid_ens_record'
+                return [raw_value], 'ok', ips, [], method, ''
             vals = [str(raw_value)]
-            managed_ips = deps.decode_ens_hidden_ips(
-                raw_value,
-                method=request.ens_decode,
-                ens_options=request.ens_options,
-                domain=request.domain,
-                text_key=request.ens_text_key,
-            )
+            managed_ips = deps.decode_ens_hidden_ips(raw_value, method=request.ens_decode, ens_options=request.ens_options,
+                                                     domain=request.domain, text_key=request.ens_text_key)
             if request.ens_decode == WATCH_METHOD and not managed_ips:
                 return [], 'error', [], [], method, 'invalid_watch_record: expected a four-byte public IPv4 candidate'
-            decoded_endpoints = deps.decode_ens_endpoints(
-                raw_value,
-                managed_ips,
-                suffix_is_port=request.ens_options.get('suffix_is_port', True),
-                method=request.ens_decode,
-                ens_options=request.ens_options,
-            )
+            decoded_endpoints = deps.decode_ens_endpoints(raw_value, managed_ips, method=request.ens_decode,
+                suffix_is_port=request.ens_options.get('suffix_is_port', True), ens_options=request.ens_options)
             qstatus = 'ok'
         except Exception as e:
-            if request.ens_decode == WATCH_METHOD:
+            if request.ens_decode in (WATCH_METHOD, evidence.METHOD):
                 from monitor.diagnostics import diagnostic_reason
                 return [], 'error', [], [], method, diagnostic_reason(e)
             query_error = deps.format_ens_error(e)
@@ -512,7 +506,7 @@ def _notes(request, observations, selected, ens_rpc_url, vt_unavailable_reason, 
     if selected.selected_type == 'TXT' and not selected.managed_ips:
         notes.append("TXT values were found but decoder did not produce IPv4 outputs.")
     if selected.selected_type == 'ENS' and not ens_rpc_url:
-        hint = 'Set it in Settings.' if request.ens_decode == WATCH_METHOD else 'Set it in Settings or pass ens_rpc_url.'
+        hint = 'Set it in Settings.' if request.ens_decode in (WATCH_METHOD, evidence.METHOD) else 'Set it in Settings or pass ens_rpc_url.'
         notes.append('ENS RPC URL is not configured. ' + hint)
     if selected.selected_type == 'ENS':
         notes.append(f"ENS decode method: {request.ens_decode}")
@@ -539,7 +533,7 @@ def _notes(request, observations, selected, ens_rpc_url, vt_unavailable_reason, 
         sns_opts_sig = deps.ens_options_signature(request.sns_options)
         if sns_opts_sig:
             notes.append(f"SNS options: {sns_opts_sig}")
-    if not selected.managed_ips and not selected.resolved_ips:
+    if not selected.managed_ips and not selected.resolved_ips and selected.selected_type != 'ENS':
         notes.append("No IPv4 candidate found from current DNS responses.")
     if vt_unavailable_reason:
         notes.append("VT lookup module is unavailable in this runtime.")
@@ -785,12 +779,16 @@ def _build_response(request, observations, selected, servers, ens_rpc_url, deps)
     notes = _notes(request, observations, selected, ens_rpc_url, vt_unavailable_reason, deps)
     can_add = bool(selected.managed_ips or selected.resolved_ips or observations.detected_types)
     decoder_candidates = _analyze_decoders(request, observations, selected, vt_enabled, deps)
-    watch = None
+    extra = {}
     if selected.selected_type == 'ENS' and request.ens_decode == WATCH_METHOD:
-        watch = ens_watch_target(request.domain, request.ens_text_key)
+        extra['ens_watch'] = ens_watch_target(request.domain, request.ens_text_key)
         notes.append('Only an IPv4 address is decoded. The record is not authenticated.')
+    if selected.selected_type == 'ENS' and request.ens_decode == evidence.METHOD:
+        row, = observations.by_server
+        state = 'candidate' if row['managed_ips'] else 'parked'
+        extra['record_state'] = row['record_state'] = state if row['status'] == 'ok' else 'invalid'
     return {
-        **({'ens_watch': watch} if watch else {}),
+        **extra,
         'status': 'ok',
         'domain': request.domain,
         'requested_type': request.requested_type,

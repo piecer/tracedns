@@ -15,6 +15,7 @@ import re
 from typing import Any, Callable, Dict, List
 
 from a_decoder import decode_a_xor32_ipv4
+from tracedns import ens_record_evidence as record_evidence
 
 
 ENS_DECODE_METHODS: Dict[str, Callable[..., List[str]]] = {}
@@ -207,7 +208,7 @@ def decode_ens_endpoints(
     ens_options=None,
 ) -> List[str]:
     """Recover authenticated endpoints or attach a legacy bracketed suffix port."""
-    if canonical_ens_method(str(method or '').strip()) == WATCH_METHOD:
+    if canonical_ens_method(str(method or '').strip()) in (WATCH_METHOD, record_evidence.METHOD):
         return []  # Four address bytes contain no port.
     if str(method or '').strip() == 'sha256_hmac_xor':
         options = parse_ens_options(ens_options, strict=False)
@@ -407,6 +408,24 @@ def decode_ens_betavpn_network_full(record: str, **kwargs) -> List[str]:
     return decode_ens_ROL3210_decode(record, **kwargs)
 
 
+def record_options(domain):
+    """Validate the original fields before legacy aliases/defaults can change them."""
+    if str(domain.get('type')).upper() != 'ENS' or 'ens_xor_byte' in domain:
+        raise ValueError('This record requires ENS without a legacy XOR override')
+    if domain.get('ens_node', '') != '' or domain.get('ens_resolver', '') != '':
+        raise ValueError('This record does not accept node or resolver overrides')
+    ens_watch_target(domain.get('name'), domain.get('ens_text_key'), node=domain.get('ens_node'),
+                     resolver=domain.get('ens_resolver'))
+    options = strict_decoder_options(domain.get('ens_options'))
+    record_evidence.record_key(options)
+    return options
+
+
+@ens_decode_register(record_evidence.METHOD)
+def decode_record_candidates(record: str, *, ens_options=None, domain=None, text_key=None) -> List[str]:
+    return record_evidence.interpret(record, strict_decoder_options(ens_options))[1]
+
+
 @ens_decode_register('ipv6_last4_xor32')
 def decode_ens_ipv6_last4_xor32(
     record: str,
@@ -472,7 +491,7 @@ def decode_ens_hidden_ips(record: str, method: str = 'ipv6_5to8_xor', ens_option
     fn = ENS_DECODE_METHODS.get(selected)
     if not fn:
         return []
-    if selected == WATCH_METHOD:
+    if selected in (WATCH_METHOD, record_evidence.METHOD):
         # Only the caller can supply a source; decoder options are not context.
         try:
             return fn(record, ens_options=ens_options, **kwargs)

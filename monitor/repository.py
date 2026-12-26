@@ -17,7 +17,7 @@ from .runtime_state import bump_state_version, state_lock
 def normalized_domain_specs(domains):
     items = list(domains) if isinstance(domains, (list, tuple)) else [domains]
     return coerce_domains(normalize_domains([
-        vars(item) if isinstance(item, DomainSpec) else item for item in items
+        item.config_fields() if isinstance(item, DomainSpec) else item for item in items
     ]))
 
 

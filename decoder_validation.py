@@ -8,6 +8,8 @@ import ipaddress
 import re
 
 from ens_decoder import WATCH_METHOD, canonical_ens_method, strict_decoder_options, watch_target_from_config
+from ens_decoder import record_options
+from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
 
 
 _BUILTIN_FIELDS = {
@@ -91,6 +93,8 @@ def validate_domain_decoder_options(domain):
     if type(method) is not str:
         raise ValueError(f'invalid {prefix}_decode')
     method = method.strip() or default
+    if method == RECORD_METHOD or (kind == 'SNS' and str(domain.get('ens_decode')).strip() == RECORD_METHOD):
+        return record_options(domain)
     if canonical_ens_method(method) == WATCH_METHOD:
         watch_target_from_config(domain)
         return {}
@@ -199,7 +203,7 @@ def prepare_domain_decoders(domains, previous=()):
         # Always check the raw source, including for a saved method alias.
         # Normalized identities discard details such as trailing dots.
         selected = method(domain)
-        if canonical_ens_method(selected) != WATCH_METHOD and any(
+        if canonical_ens_method(selected) not in (WATCH_METHOD, RECORD_METHOD) and any(
                 isinstance(old, dict) and same_decoder_value(method(old), selected)
                 and same_decoder_value({key: old[key] for key in fields if key in old}, values)
                 for old in old_entries):

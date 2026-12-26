@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from alerts import alert_new_ips, alert_removed_ips
 from config_manager import domain_storage_name
 from ens_decoder import WATCH_METHOD, canonical_ens_method
+from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
 from history_manager import persist_history_entry, trim_history_events
 from models import DomainSpec, coerce_domains, Snapshot
 
@@ -86,7 +87,7 @@ def _snapshot_dict(snap: Snapshot) -> Dict[str, Any]:
 _HISTORY_DECODER_KEYS = (
     'txt_decode', 'a_decode', 'a_xor_key',
     'ens_text_key', 'ens_decode', 'ens_xor_byte',
-    'ens_node', 'ens_resolver', 'ens_options', 'ens_watch',
+    'ens_node', 'ens_resolver', 'ens_options', 'ens_watch', 'record_state',
     'sns_decode', 'sns_options',
     'dht_public_key', 'dht_options', 'dht_record',
     'rpc_profile', 'rpc_record',
@@ -163,7 +164,7 @@ def _domain_storage_name(domain: DomainSpec) -> str:
 
 def _is_ens_watch(domain):
     return (str(domain.type).upper() == 'ENS'
-            and canonical_ens_method(str(domain.ens_decode or '').strip()) == WATCH_METHOD)
+            and canonical_ens_method(str(domain.ens_decode or '').strip()) in (WATCH_METHOD, RECORD_METHOD))
 
 
 def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
@@ -463,7 +464,7 @@ def _collect_domain_cycle(
                         ok = (exc is None and collected is not None and collected.snapshot is not None
                               and collected.query.status == 'ok')
                         error = exc if exc is not None or collected is None else collected.query.error
-                        meta['ens_watch_source'] = watch_provider_id(submitted_server)
+                        meta['ens_watch_source'] = watch_provider_id(submitted_server, domain)
                         meta['ens_watch_attempt'] = {
                             'status': 'ok' if ok else 'error', 'observed_at': int(time.time()),
                             'reason': None if ok else diagnostic_reason(error),

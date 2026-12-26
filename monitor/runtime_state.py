@@ -39,7 +39,7 @@ def clone_snapshot(snapshot_obj: Any) -> Dict[str, Any]:
     }
     for key in (
         'txt_decode', 'a_decode', 'a_xor_key', 'ens_text_key', 'ens_decode',
-        'ens_xor_byte', 'ens_node', 'ens_resolver', 'sns_decode',
+        'ens_xor_byte', 'ens_node', 'ens_resolver', 'sns_decode', 'record_state',
     ):
         if key in snapshot_obj and snapshot_obj.get(key) is not None:
             out[key] = snapshot_obj.get(key)
@@ -134,7 +134,7 @@ def snapshot_history_domain(history: Dict[str, Any], domain: str) -> Tuple[int, 
         version, entry = int(_STATE_VERSION), clone_history_entry(history.get(domain))
     # Redaction based only on the current configuration misses retired URLs.
     entry['meta'].pop('ens_watch_source', None)
-    entry['current'] = {watch_provider_id(key) if 'ens_watch' in value else key: value
+    entry['current'] = {watch_provider_id(key) if 'ens_watch' in value or 'record_state' in value else key: value
                         for key, value in entry['current'].items()}
     return version, entry
 

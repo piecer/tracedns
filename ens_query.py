@@ -245,12 +245,12 @@ def fetch_ens_text_record(
     timeout_sec: int = 8,
     ens_node: str | None = None,
     resolver_address: str | None = None,
-    *, watch_profile: bool = False,
+    *, watch_profile: bool = False, preserve_text: bool = False,
 ) -> str:
     # Precheck has no monitor ticket. Give both on-chain paths one shared
     # deadline there; never replace a worker's own cancellation/deadline.
     scope = nullcontext()
-    if watch_profile:
+    if watch_profile or preserve_text:
         ens_watch_target(ens_name, key, node=ens_node, resolver=resolver_address)
         if not owned_lookup():
             deadline = monotonic() + timeout_sec
@@ -258,13 +258,14 @@ def fetch_ens_text_record(
     with scope, (_DeadlineSession() if owned_lookup() else nullcontext(None)) as session:
         checkpoint()
         result = _fetch_ens_text_record(rpc_url, ens_name, key, timeout_sec,
-                                       ens_node, resolver_address, session=session, watch_profile=watch_profile)
+                                       ens_node, resolver_address, session=session, watch_profile=watch_profile,
+                                       preserve_text=preserve_text)
         checkpoint()
         return result
 
 
 def _fetch_ens_text_record(
-    rpc_url, ens_name, key, timeout_sec, ens_node, resolver_address, *, session, watch_profile=False,
+    rpc_url, ens_name, key, timeout_sec, ens_node, resolver_address, *, session, watch_profile=False, preserve_text=False,
 ):
     rpc = str(rpc_url or '').strip()
     name = str(ens_name or '').strip()
@@ -332,7 +333,8 @@ def _fetch_ens_text_record(
         if type(block) is not int or block < 0:
             raise EnsQueryError('rpc_connect_check_failed', 'Invalid mainnet height')
     try:
-        return _direct_text(w3, rpc, name, node, text_key, node_hint, resolver_hint, resolver_text, block)
+        return _direct_text(w3, rpc, name, node, text_key, node_hint, resolver_hint, resolver_text, block,
+                            preserve_text=preserve_text)
     except EnsQueryError as error:
         if not watch_profile or error.code not in {
                 'resolver_missing', 'record_empty', 'resolver_lookup_reverted', 'resolver_text_reverted'}:
@@ -364,7 +366,7 @@ def _universal_watch_text(w3, name, node, text_key, block):
     return value
 
 
-def _direct_text(w3, rpc, name, node, text_key, node_hint, resolver_hint, resolver_text, block):
+def _direct_text(w3, rpc, name, node, text_key, node_hint, resolver_hint, resolver_text, block, *, preserve_text=False):
     call_options = {'block_identifier': block} if block is not None else {}
     if not resolver_text:
         try:
@@ -402,7 +404,7 @@ def _direct_text(w3, rpc, name, node, text_key, node_hint, resolver_hint, resolv
         code = 'resolver_text_reverted' if isinstance(e, ContractLogicError) else 'resolver_text_failed'
         raise EnsQueryError(code, 'failed to fetch ENS text record', rpc_url=rpc, ens_name=name, key=text_key, ens_node=node_hint, resolver_address=resolver_text, cause=e) from e
 
-    out = str(value or '') if block is not None else str(value or '').strip()
+    out = str(value or '') if block is not None or preserve_text else str(value or '').strip()
     if not out:
         target = node_hint or name
         raise EnsQueryError('record_empty', f"text record '{text_key}' is empty for {target}", rpc_url=rpc, ens_name=name, key=text_key, ens_node=node_hint, resolver_address=resolver_text)

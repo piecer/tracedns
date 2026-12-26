@@ -459,6 +459,7 @@ RPC만 지정하면 쿼리를 보내기 전에 종료 상태 2로 끝납니다. 
 
 주요 ENS 디코딩 방식:
 
+- `ipv6_last4_xor32_le_v1`은 하위 바이트부터 읽는 ENS 전용 형식입니다. 정확한 텍스트 키와 `ens_options.key_u32`(부호 없는 32비트 정수 또는 `0x`와 16진수 8자리)를 명시합니다. `parked`는 관리 주소가 없는 정상 관측이고 `candidate`는 인증되지 않은 후보입니다. 오류는 기존 주소의 철회로 처리하지 않습니다. 기존 `ipv6_last4_xor32`는 그대로 동작합니다.
 - `hex_xor32_ipv4`: **Domain Verify**에서 ENS 이름과 대소문자를 구분하는 **ENS Key**를 직접 입력해 4바이트 16진수 레코드의 IPv4 변화를 관측합니다. 기존 항목은 다시 등록할 필요가 없습니다. [설정 방법과 한계](docs/ens/distribution-watch.md)
 - `ipv4_literals`: URL 안의 값을 포함해 ENS 텍스트 레코드에서 유효한 일반 IPv4 리터럴을 추출합니다.
 - `ipv6_5to8_xor`: IPv6 바이트 5:8을 가져와 각 바이트에 XOR 연산을 적용하고 IPv4로 변환합니다.

@@ -19,6 +19,16 @@ test('history owner formats only the requested page and never interprets raw tex
   assert.equal(calls,51);
 });
 
+test('ENS state transitions distinguish parked from a failed lookup', () => {
+  const {historyPageText} = create({formatUnixTsLocal:String});
+  const events = [{ts:1, type:'ENS', server:'fixture', old:{record_state:'parked', values:['::100:7f']},
+    new:{record_state:'candidate', values:['::403:201'], decoded_ips:['1.2.3.4']}}];
+  const text = historyPageText('source', {events});
+  assert.match(text, /parked → candidate/);
+  assert.match(text, /1\.2\.3\.4/);
+  assert.match(text, /::100:7f/);
+});
+
 test('ENS watch history separates candidate addresses from the raw record', () => {
   const {historyPageText} = create({formatUnixTsLocal:String});
   const side = (raw,ip) => ({values:[raw], decoded_ips:[ip], ens_watch:{name:'alpha.eth',text_key:'Test_IP'}});
