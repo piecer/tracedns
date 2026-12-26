@@ -44,6 +44,20 @@ function harness(){
     advance:async ms=>{now+=ms;for(const [id,t] of [...timers])if(t.at<=now){timers.delete(id);t.fn();}await flush();}};
 }
 
+test('addresses outside the plan and empty cohorts are excluded, not pending',async()=>{
+  const h=harness(),r=result({decoder_candidates:[{ip_count:1}]});
+  r.ip_rows.push({ip:'192.0.2.9',role:'resolved',vt:null});
+  r.vt_plan.candidates=[{index:0,ips:[],ip_count:0}];
+  const done=h.run(r);await flush();
+  assert.equal(r.ip_rows[0].vt_status,'pending');
+  assert.equal(r.ip_rows[1].vt_status,'excluded');
+  assert.equal(r.decoder_candidates[0].vt_status,'excluded');
+  h.pending[0].resolve(data('completed'));await done;
+  assert.equal(r.ip_rows[1].vt_status,'excluded');
+  assert.equal(r.decoder_candidates[0].vt_status,'excluded');
+  assert.equal(r.decoder_candidates[0].anomaly_score,null);
+});
+
 test('completed create patches original result and genuine zero VT in place',async()=>{
   const h=harness(), r=result(), rows=r.ip_rows, domain=r.domain_object;
   const done=h.run(r); await flush();

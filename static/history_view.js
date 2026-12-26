@@ -13,7 +13,7 @@
     return history.events?.length >= 1000 ? 'History limit reached. Older changes may be missing.' : '';
   }
 
-  function create({getSelection, getAuth, ensureTargetHistory, formatUnixTsLocal,
+  function create({getSelection, getAuth, ensureTargetHistory, formatUnixTsLocal, aEventText, currentAText,
                    viewNode, lazyViewDetails, viewFeedbackOwner, feedbackCurrent, feedbackFailure}){
     let active = null, lastGood = null;
 
@@ -32,6 +32,8 @@
 
     function historyEventText(h){
       const t = formatUnixTsLocal(h.ts);
+      const evidence = (h.type === 'A' || h.old?.a_decode || h.a_decode) && aEventText?.(h);
+      if(evidence) return `${t} [${h.server}] (${h.type || 'A'})\n${evidence}`;
       if(h.new && h.old){
         if(h.type === 'ENS' && (h.new.ens_watch || h.old.ens_watch || h.new.record_state || h.old.record_state)){
           const kind = side => side.record_state || (side.ens_watch ? 'IPv4 candidate' : 'Other decoder');
@@ -71,6 +73,8 @@
       fragment.appendChild(summary);
       const notice = retentionNotice(record.history);
       if(notice) fragment.appendChild(viewNode('p', notice));
+      const current = currentAText?.(record.history.current);
+      if(current) fragment.appendChild(viewNode('pre', current));
       fragment.appendChild(viewNode('p', 'Entire history response received by the browser; pages bound rendering only, not server response size. Last read (browser): '+record.readAt));
       for(const [id,label,next] of [['historyPrev','Previous events',offset-50],['historyNext','Next events',offset+50]]){
         const button = viewNode('button',label); button.id=id; button.disabled=next<0 || next>=events.length;

@@ -11,7 +11,7 @@ from config_manager import domain_storage_name
 from ens_decoder import WATCH_METHOD, canonical_ens_method
 from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
 from history_manager import persist_history_entry, trim_history_events
-from models import DomainSpec, coerce_domains, Snapshot
+from models import RAW_A_FIELDS, DomainSpec, coerce_domains, raw_a_evidence, Snapshot
 
 from .collect import collect_snapshot
 from .diagnostics import diagnostic_reason, provider_label
@@ -104,6 +104,7 @@ def _history_snapshot(value: Any) -> Dict[str, Any]:
     }
     if item.get('decoded_endpoints'):
         out['decoded_endpoints'] = item['decoded_endpoints']
+    out.update(raw_a_evidence(item))
     for key in _HISTORY_DECODER_KEYS:
         if item.get(key) not in (None, ''):
             out[key] = item[key]
@@ -652,10 +653,27 @@ def _collect_domain_cycle(
                     hist_to_persist = clone_history_entry(hist_obj)
                 logger.info('CHANGED snapshot; provider=%s values=%s decoded=%s',
                             label, len(snap.values), len(snap.decoded_ips))
-                try:
-                    persist_owned(hist_to_persist)
-                except Exception:
-                    pass
+            elif (prev is not None and snap.raw_a_ts is not None and
+                  (prev.raw_a_values != snap.raw_a_values or prev.raw_a_count != snap.raw_a_count
+                   or prev.raw_a_omitted != snap.raw_a_omitted)):
+                # The managed snapshot did not move. Refresh only the evidence,
+                # never the fresh provider observation used for IP sightings.
+                updated = {k: v for k, v in prev_obj.items() if k not in RAW_A_FIELDS}
+                updated.update(raw_a_evidence(vars(snap)))
+                with _STATE_LOCK:
+                    if not state_repository.valid(target_lease):
+                        return []
+                    hist_obj = history[name]
+                    hist_obj.setdefault('current', {})[srv] = deepcopy(updated)
+                    current_results[name][srv] = updated
+                    bump_state_version()
+                    hist_to_persist = clone_history_entry(hist_obj)
+            else:
+                continue
+            try:
+                persist_owned(hist_to_persist)
+            except Exception:
+                pass
     finally:
         # Only this consumer's parallel generator is ours to retire.
         if collected_results is None:

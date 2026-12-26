@@ -7,6 +7,7 @@ import copy
 from typing import Any
 
 from decoder_registry import MAX_CUSTOM_DECODERS
+from models import RAW_A_LIMIT
 from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
 from http_api.rest import PATTERNS, PREFIX, ROUTES
 from http_api.local_ai_schema import (
@@ -357,7 +358,27 @@ AUDIT_EVENT = obj({'action': STRING, 'outcome': STRING, 'target': NULLABLE_STRIN
 MISP_SEARCH = obj({'status': {'const': 'ok'}, 'query': STRING, 'type_attribute': NULLABLE_STRING,
                    'count': INTEGER, 'attributes': RECORDS}, ('status', 'query', 'count', 'attributes'))
 WATCH = obj({'name': STRING, 'text_key': STRING}, ('name', 'text_key'))
+SERVER_SNAPSHOT = obj({
+    'raw_a_values': {'type': 'array', 'maxItems': RAW_A_LIMIT, 'uniqueItems': True,
+                     'items': {'type': 'string', 'format': 'ipv4'},
+                     'description': 'Original set before A transformation. [] is observed empty, not missing.'},
+    'raw_a_ts': {**INTEGER, 'minimum': 0, 'exclusiveMaximum': 2**53,
+                 'description': 'Retention time of A evidence, independent of the managed snapshot ts.'},
+    'raw_a_omitted': {'const': True},
+    'raw_a_count': {**INTEGER, 'exclusiveMinimum': RAW_A_LIMIT, 'exclusiveMaximum': 2**53},
+})
+SERVER_SNAPSHOT.update({
+    'if': {'anyOf': [{'required': [k]} for k in SERVER_SNAPSHOT['properties']]},
+    'then': {'required': ['raw_a_ts', 'a_decode'], 'properties': {'type': {'const': 'A'}},
+             'oneOf': [{'required': ['raw_a_values'], 'properties': {'raw_a_omitted': False, 'raw_a_count': False}},
+                       {'required': ['raw_a_omitted', 'raw_a_count'], 'properties': {'raw_a_values': False}}]},
+})
+SERVER_MAP = {'type': 'object', 'additionalProperties': SERVER_SNAPSHOT}
+HISTORY = obj({'current': SERVER_MAP, 'events': {'type': 'array', 'items': obj({
+    'old': SERVER_SNAPSHOT, 'new': SERVER_SNAPSHOT,
+})}})
 AGGREGATE = obj({
+    'managed_a_ips': {**STRINGS, 'description': 'Managed A addresses only in mixed-type results. Do not treat TXT values as IPs.'},
     'type': STRING, 'record_types': STRINGS, 'ts': INTEGER, 'servers': STRINGS,
     'values': STRINGS, 'decoded_ips': STRINGS, 'decoded_endpoints': STRINGS, 'method_summary': STRING,
     'ens_watch': WATCH, 'record_state': RECORD_STATE, 'dht_sequences': STRINGS, 'dht_record': OBJECT, 'rpc_record': OBJECT,
@@ -457,7 +478,7 @@ READ_RESPONSES = {
     '/auth/sessions': obj({'sessions': {'type': 'array', 'items': SESSION}}, ('sessions',)),
     '/config': CONFIG_READ,
     '/settings': obj({'settings': obj({'alerts': OBJECT}, ('alerts',)), 'revision': REVISION}, ('settings', 'revision')),
-    '/results': obj({'results': OBJECT, 'results_total_count': INTEGER,
+    '/results': obj({'results': {'type': 'object', 'additionalProperties': SERVER_MAP}, 'results_total_count': INTEGER,
                      'results_agg': {'type': 'object', 'additionalProperties': AGGREGATE},
                      'domain_meta': {'type': 'object', 'additionalProperties': DOMAIN_META}}, ('results_agg', 'domain_meta')),
     '/domains': obj({'domains': {'type': 'array', 'items': obj({
@@ -465,7 +486,7 @@ READ_RESPONSES = {
         'type': STRING, 'resolving': BOOLEAN, 'last_ts': {'type': 'number'}, 'samples': STRINGS,
         'servers': STRINGS, 'nxdomain_active': BOOLEAN, 'nxdomain_since': INTEGER,
     }, ('name', 'resolving', 'last_ts'))}}, ('domains',)),
-    '/history': obj({'domain': STRING, 'history': OBJECT}, ('domain', 'history')),
+    '/history': obj({'domain': STRING, 'history': HISTORY}, ('domain', 'history')),
     '/ips': obj({'ips': {'type': 'array', 'items': IP_ROW}, 'all_ips_total_count': INTEGER, 'enrichment': OBJECT,
                  **{key: INTEGER for key in ('ips_total_count', 'ips_displayed_count', 'ips_offset', 'ips_limit')},
                  'ips_truncated': BOOLEAN, 'include_vt': BOOLEAN},
@@ -547,7 +568,9 @@ VT_JOB = _vt_object({
 READ_RESPONSES['/domain-precheck/vt-jobs/{job_id}'] = VT_JOB
 WRITE_RESPONSES['/domain-precheck/vt-jobs'] = VT_JOB
 WRITE_RESPONSES['/domain-precheck/vt-jobs/{job_id}/cancel'] = VT_JOB
-DESCRIPTIONS['/domain-precheck'] += (' This is the legacy inline contract. vt_mode=prepare instead returns '
+DESCRIPTIONS['/domain-precheck'] += (' For A/AUTO an explicit nonblank a_xor_key with missing or none a_decode implies xor32_ipv4.'
+    ' Raw-only transformed A input is excluded from inline and prepared VT work.'
+    ' This is the legacy inline contract. vt_mode=prepare instead returns '
     'DNS/decoder facts, fixed phase timings and a bounded vt_plan without calling VT or creating a job. '
     'Only with approval and a ready nonempty plan, submit exactly ips, budget and workers from vt_plan '
     'to /domain-precheck/vt-jobs for one shared selected/candidate budget; '

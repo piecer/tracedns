@@ -1,6 +1,79 @@
 const {test, expect} = require('@playwright/test');
 const {withViewServer, loginView} = require('./view-helpers');
 
+for (const target of ['123.test', 'mixed.test']) test(`A evidence preserves provider identity for ${target}`, async ({page}) => {
+  await withViewServer({rows:2, documentation:true, aEvidence:true}, async origin => {
+    await loginView(page, origin, undefined, undefined, false);
+    await expect(page.locator('#resultsTable tbody tr').first()).toContainText('123.test');
+    await page.click('#pauseRefreshBtn');
+    const row = page.locator('#resultsTable tbody tr').filter({hasText:target});
+    await row.getByRole('button',{name:'Details'}).click();
+    await page.click('#targetEvidence > summary');
+    const detail = page.locator('#targetEvidence');
+    if(target === 'mixed.test'){
+      await expect(detail).toContainText('[txt-fixture]');
+      await expect(detail).toContainText('fixture-txt');
+      await expect(row.locator('.managed-summary')).toContainText('192.0.2.17');
+      await expect(row.locator('.managed-summary')).not.toContainText('192.0.2.99');
+    }
+    await expect(detail).toContainText('Raw A: 192.0.2.3, 192.0.2.9');
+    await expect(detail).not.toContainText('192.0.2.55');
+    await expect(row.locator('.managed-summary')).toContainText('192.0.2.8');
+    const read = page.waitForResponse(r => new URL(r.url()).searchParams.get('include_raw') === '1');
+    await detail.getByRole('button',{name:'Refresh saved evidence'}).click();
+    expect((await read).status()).toBe(200);
+    await expect(detail).toContainText('Raw A: 192.0.2.3, 192.0.2.9');
+    await expect(detail.locator('pre').filter({hasText:'Raw A:'})).toHaveCount(1);
+  });
+});
+
+test('Transformed A separates raw responses from managed IPs in details, History and Domain Analysis', async ({page}) => {
+  await withViewServer({rows:2, documentation:true, aEvidence:true}, async origin => {
+    const errors = [], rawReads = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if(url.pathname === '/results' && url.searchParams.get('include_raw') === '1') rawReads.push(url.searchParams);
+    });
+    await loginView(page, origin, undefined, undefined, false);
+    await expect(page.locator('#resultsTable tbody')).toContainText('target-000.test');
+    await page.click('#pauseRefreshBtn');
+    const target = 'target-001.test';
+    const row = page.locator('#resultsTable tbody tr').filter({hasText:target});
+    await expect(row.locator('.managed-summary')).toHaveText('192.0.2.8');
+    await row.getByRole('button',{name:'Details'}).click();
+    expect(rawReads).toHaveLength(0);
+    await page.click('#targetEvidence > summary');
+    const detail = page.locator('#targetEvidence');
+    const saved = await page.evaluate(()=>formatUnixTsLocal(30));
+    await expect(detail).toContainText('Raw A: 192.0.2.1, 192.0.2.9');
+    await expect(detail).not.toContainText('Observed values');
+    await expect(detail).toContainText(`Raw snapshot: ${saved}`);
+    await expect(detail).toContainText('Raw A: omitted (257 addresses)');
+    await expect(detail).toContainText('Raw A: (empty)');
+    expect(rawReads).toHaveLength(1);
+    expect(rawReads[0].get('read_mode')).toBe('background');
+    expect(rawReads[0].get('limit')).toBe('1');
+    await page.click('#targetHistory');
+    const history = page.locator('#historyBox');
+    await expect(history).toContainText('Raw A: 192.0.2.1, 192.0.2.9');
+    await history.locator('.history-event summary').click();
+    const event = history.locator('.history-event pre');
+    await expect(event).toContainText('Raw A: not retained');
+    await expect(event).toContainText('Raw A: 192.0.2.3, 192.0.2.9');
+    await expect(event).toContainText('Managed IPs (A:fixture_subset): 192.0.2.8');
+    await expect(event).not.toContainText('Raw A: 192.0.2.11');
+    await page.click('#menuDomainAnalysis');
+    await page.selectOption('#domainAnalysisDomainSelect', target);
+    await page.click('#domainAnalysisEvidence > summary');
+    const evidence = page.locator('#domainAnalysisTable tbody');
+    await expect(evidence.locator('tr')).toHaveCount(1);
+    await expect(evidence).toContainText('decoded');
+    await expect(evidence).toContainText('192.0.2.8');
+    expect(errors).toEqual([]);
+  });
+});
+
 for(const exit of ['navigation','pagehide']) test(`Domain Analysis ${exit} retires selected evidence and management`,async({page})=>{
   await withViewServer({},async origin=>{
     await loginView(page,origin);await page.click('#menuDomainAnalysis');

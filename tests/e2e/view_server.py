@@ -23,6 +23,7 @@ def main():
     parser.add_argument('--delivery', choices=['acked', 'disabled', 'noowner', 'degraded', 'overflow'], default='acked')
     parser.add_argument('--rows', type=int, default=12)
     parser.add_argument('--documentation', action='store_true')
+    parser.add_argument('--a-evidence', action='store_true')
     args = parser.parse_args()
     if args.documentation and not 1 <= args.rows <= 250:
         parser.error('documentation fixture requires 1..250 reserved example IPs')
@@ -38,8 +39,28 @@ def main():
         current = {f'target-{i:03}.test': {'fixture': {
             'type': 'A', 'values': [f'192.0.2.{i + 1}' if args.documentation else f'11.0.{i // 250}.{i % 250 + 1}'], 'ts': int(time.time())}}
             for i in range(args.rows)}
+        history = {}
+        if args.a_evidence:
+            from models import Snapshot
+            from monitor.engine import _history_snapshot
+            name = 'target-001.test'
+            old = Snapshot('A', ['192.0.2.11'], ts=10, a_decode='fixture_subset')
+            changed = Snapshot('A', ['192.0.2.8'], ts=20, a_decode='fixture_subset',
+                               raw_a_values=['192.0.2.3', '192.0.2.9'], raw_a_ts=20)
+            current[name] = {
+                'fixture': dict(changed.to_dict(), raw_a_values=['192.0.2.1', '192.0.2.9'], raw_a_ts=30),
+                'large': Snapshot('A', [], ts=20, a_decode='fixture_subset', raw_a_ts=30,
+                                  raw_a_omitted=True, raw_a_count=257).to_dict(),
+                'empty': Snapshot('A', [], ts=20, a_decode='fixture_subset', raw_a_ts=30, raw_a_values=[]).to_dict(),
+            }
+            history[name] = {'current': current[name], 'events': [{'ts': 20, 'server': 'fixture', 'type': 'A',
+                             'old': _history_snapshot(old), 'new': _history_snapshot(changed)}]}
+            current['123.test'] = {'a-fixture': changed.to_dict()}
+            current['2'] = {'neighbor': Snapshot('A', ['192.0.2.55'], ts=21).to_dict()}
+            current['mixed.test'] = {'a-fixture': changed.to_dict(), 'txt-fixture': Snapshot(
+                'TXT', ['fixture-txt', '192.0.2.99'], ts=21, decoded_ips=['192.0.2.17']).to_dict()}
         config = {'domains': list(current), 'servers': ['127.0.0.1'], 'interval': 60, 'alerts': {}}
-        handler = make_handler(config, threading.RLock(), '', str(root), current, {},
+        handler = make_handler(config, threading.RLock(), '', str(root), current, history,
                                security_store=auth, insecure_http=True,
                                delivery_health=(lambda **kwargs: delivery.health_snapshot()) if delivery else None)
         class LegacyHealthHandler(handler):

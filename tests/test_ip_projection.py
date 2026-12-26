@@ -69,10 +69,25 @@ def test_mixed_records_golden_and_inputs_unchanged(project):
          'change_timestamps': [13], 'count': 1, 'last_ts': 13, 'valid': True},
         {'ip': '192.0.2.2', 'domains': ['b.test'], 'record_types': ['RPC'], 'decoders': ['RPC:profile'],
          'change_timestamps': [12], 'count': 1, 'last_ts': 12, 'valid': True},
-        {'ip': 'invalid', 'domains': ['z.test'], 'record_types': ['A'], 'decoders': [],
+        {'ip': 'invalid', 'domains': ['z.test'], 'record_types': ['A'], 'decoders': ['A:xor32_ipv4'],
          'change_timestamps': [], 'count': 1, 'last_ts': 5, 'valid': False},
     ]
     assert (current, history) == before
+
+
+def test_a_values_carry_decoder_but_never_promote_raw_evidence(project):
+    current = {'x': {'s': {'type': 'A', 'values': ['192.0.2.1'], 'a_decode': 'current', 'ts': 5,
+                           'raw_a_values': ['192.0.2.9'], 'raw_a_ts': 10}}}
+    history = {'x': {'events': [
+        {'ts': 4, 'type': 'A', 'old': {'values': ['192.0.2.2'], 'a_decode': 'old'},
+         'new': {'values': ['192.0.2.1'], 'a_decode': 'new', 'raw_a_values': ['192.0.2.9'], 'raw_a_ts': 4}},
+        {'ts': 3, 'type': 'A', 'values': ['192.0.2.2'], 'a_decode': 'flat'},
+    ]}}
+    first, second = project(current, history)
+    assert first['decoders'] == ['A:current', 'A:new'] and first['last_ts'] == 5
+    assert second['decoders'] == ['A:flat', 'A:old'] and second['last_ts'] == 4
+    assert first['count'] == second['count'] == 2
+    assert first['change_timestamps'] == second['change_timestamps'] == [4]
 
 
 def test_timestamp_cap_counts_and_stable_ties(project):

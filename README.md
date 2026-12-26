@@ -263,6 +263,8 @@ suggestions and evidence explanations, see [AI assistance](docs/LOCAL_AI.md).
 
 ## Decoders and advanced target types
 
+For transformed A records, target details and History separate managed IPs from the original DNS answer. A raw-only change does not trigger an IP alert. Up to 256 distinct addresses are retained per answer. Larger sets show a count; older records without evidence are not empty answers.
+
 Start with the record type and decoder that match the source you are examining.
 Decoding an IP is not a reachability check or a malware-family attribution.
 
