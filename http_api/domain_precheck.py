@@ -826,6 +826,8 @@ def handle_domain_precheck(handler, shared_config, config_lock, deps):
         return handler._send_json({'error': 'invalid json'}, 400)
     if not isinstance(data, dict):
         return handler._send_json({'error': 'JSON object required'}, 400)
+    if any(key.startswith('resolver_') for key in data):
+        return handler._send_json({'error': 'use /resolve for configured DNS views'}, 400)
     if str(data.get('type') or '').strip().upper() == 'RPC':
         from http_api.rpc_handlers import precheck_rpc
         return precheck_rpc(handler, data, shared_config)

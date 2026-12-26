@@ -43,6 +43,20 @@ def test_text_key_contents_do_not_change_name_match(tmp_path):
     assert [r['match_state'] for r in rows[2:4]] == ['name_only', 'name_only']
 
 
+def test_dns_views_match_exact_name_and_count_only_consistent_rr_snapshots(tmp_path):
+    providers = {
+        'cover.test [DNS:A:west]': {'fixture': snap('A', 20)},
+        'cover.test [DNS:AAAA:east]': {'other': snap('AAAA', 21)},
+        'cover.test [DNS:TXT:west]': {'fixture': snap('TXT', 22, values=['private-text'])},
+        'cover.test [DNS:A:other]': {'other': snap('TXT', 23)},
+        'sub.cover.test [DNS:A:west]': {'other': snap('A', 24)},
+        'cover.test [DNS:TXT:invalid group]': {'other': snap('TXT', 25)},
+    }
+    row = report(FIXTURE, '--results', export(tmp_path, providers))['rows'][0]
+    assert row['match_state'] == 'name_only'
+    assert row['snapshot_count'] == 3 and row['snapshot_ts'] == 22
+
+
 def test_identical_source_counts_unusable_rows_on_each_side():
     doc = compare(FIXTURE, FIXTURE)
     assert doc['summary']['compared_files'] == 3 and doc['summary']['changes'] == 0

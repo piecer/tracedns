@@ -136,7 +136,8 @@ def snapshot_history_domain(history: Dict[str, Any], domain: str) -> Tuple[int, 
     with _STATE_LOCK:
         version, entry = int(_STATE_VERSION), clone_history_entry(history.get(domain))
     # Redaction based only on the current configuration misses retired URLs.
-    entry['meta'].pop('ens_watch_source', None)
+    for key in ('ens_watch_source', 'dns_view_servers', 'dns_view_revision'):
+        entry['meta'].pop(key, None)
     entry['current'] = {watch_provider_id(key) if 'ens_watch' in value or 'record_state' in value else key: value
                         for key, value in entry['current'].items()}
     return version, entry

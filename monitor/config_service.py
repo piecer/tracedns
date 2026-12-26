@@ -144,6 +144,7 @@ class ConfigService:
                 # definitions retain historical bounds, never a migration.
                 config_manager.validate_dht_domains(self.shared_config.get('domains', []))
                 config_manager.validate_rpc_domains(self.shared_config.get('domains', []))
+                config_manager.configured_dns_views(self.shared_config)
             except ValueError as error:
                 raise ConfigError(str(error)) from None
             decoder_registry.publish(prepare_decoders(persistent(self.shared_config), existing_file=True))
@@ -166,11 +167,15 @@ class ConfigService:
         if command != 'decoder_delete':
             candidate[key].append({'name': name, 'steps': deepcopy(data.get('steps')), 'decoder_type': kind})
 
-    def _config_candidate(self, candidate, data):
+    def _config_candidate(self, candidate, data, revision):
         from datetime import datetime, timezone
         from monitor.runtime_state import state_lock
         cm = config_manager
         removed = []
+        try:
+            groups = cm.configured_dns_views(data, self.shared_config)
+        except ValueError as error:
+            raise ConfigError(str(error)) from None
         if 'domains' in data:
             try:
                 from decoder_validation import prepare_domain_decoders
@@ -180,6 +185,16 @@ class ConfigService:
             except ValueError as error:
                 raise ConfigError(str(error)) from None
             prev = cm.normalize_domains(candidate.get('domains', []))
+            # The config replace, not a later successful scan, retires the old
+            # votes. Keep the last binding change per group, not the global
+            # revision: unrelated edits and member ordering have no effect.
+            revisions = candidate.pop('dns_view_revisions', {})
+            if groups:
+                prior = cm.dns_view_bindings(prev)
+                candidate['dns_view_revisions'] = {
+                    group: revision if prior.get(group) != members else revisions.get(group, 0)
+                    for group, members in groups.items()
+                }
             normalized = admitted_domains
             identities = {cm.domain_identity(d) for d in normalized}
             storage = {cm.domain_storage_name(d).rstrip('.').lower() for d in normalized}
@@ -314,10 +329,11 @@ class ConfigService:
                 if revision == 9007199254740991:
                     raise ConfigError('config_revision_exhausted', 503, code='config_revision_exhausted')
                 candidate = persistent(self.shared_config)
+                explicit_servers = command == 'config' and 'servers' in data
                 removed = []
                 repair_channels = ()
                 if command == 'config':
-                    removed = self._config_candidate(candidate, data)
+                    removed = self._config_candidate(candidate, data, revision + 1)
                 elif command == 'settings':
                     repair_channels = self._settings_candidate(candidate, data)
                 elif command == 'ai_settings':
@@ -343,6 +359,11 @@ class ConfigService:
                     except ValueError:
                         raise ConfigError('target history cleanup pending') from None
                 if self.config_path:
+                    # Keep the legacy fallback at runtime only. Its absence on
+                    # disk preserves provenance across every kind of write.
+                    stored = candidate
+                    if self.shared_config.get('_implicit_dns_servers') and not explicit_servers:
+                        stored = {k: v for k, v in candidate.items() if k != 'servers'}
                     unknown = object()
                     preimage = expected = unknown
                     try:
@@ -350,11 +371,11 @@ class ConfigService:
                     except Exception:
                         pass
                     try:
-                        expected = config_manager.config_image(candidate)
+                        expected = config_manager.config_image(stored)
                     except Exception:
                         pass  # A successful ordinary write still needs no readback.
                     try:
-                        config_manager.write_config(self.config_path, candidate)
+                        config_manager.write_config(self.config_path, stored)
                     except Exception:
                         observed = unknown
                         try:
@@ -398,6 +419,8 @@ class ConfigService:
                     except OSError:
                         warnings.append('history_cleanup_pending')
                 private = {k: v for k, v in self.shared_config.items() if k.startswith('_')}
+                if explicit_servers:
+                    private.pop('_implicit_dns_servers', None)
                 self.shared_config.clear()
                 self.shared_config.update(candidate)
                 self.shared_config.update(private)

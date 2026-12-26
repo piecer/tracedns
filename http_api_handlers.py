@@ -59,6 +59,7 @@ from monitor.runtime_state import (
     snapshot_current_results_only,
     snapshot_history_domain,
     snapshot_history_meta_only,
+    snapshot_results_inputs,
 )
 
 
@@ -238,16 +239,14 @@ def attach_api_handlers(
         return ip_map
     
     def _handle_domains(self):
-        """Return configured domains with a lightweight resolving status and last-seen info.
-    
-        Uses `current_results` and `history` to determine whether a domain is currently resolving.
-        """
+        """Return configured targets with an observation hint and last-seen info."""
         try:
             domains = []
-            # shared_config stores domains as list (name or dict)
-            cfg_domains = shared_config.get('domains', []) or []
-            _, current_snapshot = snapshot_current_results_only(current_results)
-            _, history_meta_snapshot = snapshot_history_meta_only(history)
+            # A rebind publishes a replacement configuration and scopes the
+            # current results together. Read them under the same lock order.
+            with config_lock:
+                cfg_domains = shared_config.get('domains', [])
+                _, current_snapshot, history_meta_snapshot = snapshot_results_inputs(current_results, history)
             seen_map = {}
             lifecycle_map = {}
             # determine last_ts per domain from current_results
@@ -263,7 +262,8 @@ def attach_api_handlers(
                         samples.extend(info.get('values', []) or [])
                     elif info.get('type') in ('TXT', 'ENS', 'SNS', 'DHT', 'RPC'):
                         samples.extend(info.get('decoded_ips', []) or [])
-                seen_map[d] = {'last_ts': maxts, 'servers': servers, 'samples': samples}
+                seen_map[d] = {'last_ts': maxts, 'servers': servers, 'samples': samples,
+                               'observed': bool(samples or maxts > 0)}
     
             # also check history meta last_changed/first_seen
             for d, meta in history_meta_snapshot.items():
@@ -280,22 +280,20 @@ def attach_api_handlers(
                 except Exception:
                     continue
     
-            for d in cfg_domains:
-                name = d.get('name') if isinstance(d, dict) else d
-                name = name or ''
-                storage_name = domain_storage_name(d) if isinstance(d, dict) else str(name).strip().rstrip('.')
-                info = seen_map.get(storage_name, seen_map.get(name, {'last_ts': 0, 'servers': [], 'samples': []}))
-                life = lifecycle_map.get(storage_name, lifecycle_map.get(name, {}))
-                # resolving if there is a non-empty sample or last_ts present
-                resolving = False
-                if info.get('samples'):
-                    resolving = True
-                elif info.get('last_ts', 0) and info.get('last_ts', 0) > 0:
-                    resolving = True
+            for d in normalize_domains(cfg_domains):
+                storage_name = domain_storage_name(d)
+                is_view = 'resolver_group_id' in d
+                # Only legacy targets may fall back to their plain name.
+                fallback = storage_name if is_view else d['name']
+                info = seen_map.get(storage_name, seen_map.get(fallback, {}))
+                life = lifecycle_map.get(storage_name, lifecycle_map.get(fallback, {}))
+                # The historical timestamp survives a resolver change. Only
+                # observations retained for this membership count for a view.
+                resolving = bool(info.get('observed') or (not is_view and info.get('last_ts')))
                 domains.append({
-                    'name': storage_name if storage_name != name else name,
-                    'type': (d.get('type') if isinstance(d, dict) else 'A'),
-                    'resolving': bool(resolving),
+                    'name': storage_name,
+                    'type': d['type'],
+                    'resolving': resolving,
                     'last_ts': info.get('last_ts', 0),
                     'servers': info.get('servers', []),
                     'samples': info.get('samples', []),

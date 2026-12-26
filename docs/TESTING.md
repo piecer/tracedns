@@ -12,6 +12,8 @@ For transformed DNS A responses, run `python -m pytest -q tests/test_a_record_pr
 
 For [offline research comparisons](RESEARCH_EVIDENCE.md), run `python -m pytest -q tests/test_research_iocs.py tests/test_research_evidence.py tests/test_access_policy.py tests/test_maintainability_contract.py` and `npm run test:e2e -- tests/e2e/research-evidence.spec.js tests/e2e/view-relationships.spec.js`. These use synthetic CSVs and the full status download, not a network feed. The optional fixed-edition check is separate from CI.
 
+For DNS views, run `python -m pytest -q tests/test_dns_view*.py tests/test_config_manager.py tests/test_monitor_deletion_race.py tests/test_passive_dns.py` and `npm run test:e2e -- tests/e2e/settings.spec.js`. Check legacy names, explicit resolver approval, force selection, membership changes across restart, deletion and independent sibling histories. Passive comparison uses only the supplied CSV.
+
 ## Python-only feedback loop
 
 Run from the repository root. Set `PYTHON` explicitly so Make and the wrapper

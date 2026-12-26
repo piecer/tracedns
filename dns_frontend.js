@@ -687,7 +687,7 @@ function setDomainVerifyStatus(message, kind){
 }
 
 function normalizeDomainName(domain){
-  return String(domain || '').trim().replace(/\.$/, '').toLowerCase();
+  return String(domain || '').trim().replace(/\.+$/, '').toLowerCase();
 }
 
 function domainConfigIdentity(domainObj){
@@ -696,6 +696,7 @@ function domainConfigIdentity(domainObj){
   }
   const name = normalizeDomainName(domainObj.name);
   const type = String(domainObj.type || 'A').trim().toUpperCase() || 'A';
+  if(domainObj.resolver_group_id) return `${name}|DNS|${type}|${domainObj.resolver_group_id}`;
   if(type === 'RPC'){
     return `${String(domainObj.name || '').trim().toLowerCase()}|RPC|${domainObj.rpc_profile ?? 'polygon_aes_gcm_v1'}`;
   }
@@ -717,6 +718,28 @@ function domainConfigIdentity(domainObj){
   return name;
 }
 
+// Match startup's first-identity-wins rule. Only bare strings are lists;
+// structured targets retain their literal labels, options and resolver groups.
+function domainConfigRows(domains){
+  const rows = new Map();
+  const add = target => {
+    if(!String(target.name ?? '').trim()) return;
+    const key = domainConfigIdentity(target);
+    if(!rows.has(key)) rows.set(key, target);
+  };
+  for(const item of Array.isArray(domains) ? domains : [domains]){
+    if(typeof item === 'string'){
+      // config_manager._plain_names uses comma plus Python splitlines().
+      for(const name of item.split(/[,\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/)) add({name:name.trim(), type:'A'});
+    }else if(item && typeof item === 'object' && !Array.isArray(item)){
+      add(item);
+    }else if(item !== null){
+      throw new Error('Invalid saved configuration');
+    }
+  }
+  return [...rows.values()];
+}
+
 function domainStorageName(target){
   const name = String(typeof target === 'string' ? target : (target && target.name) || '').trim();
   const type = String(target?.type || '').trim().toUpperCase();
@@ -727,6 +750,7 @@ function domainStorageName(target){
     return `${name} [DHT:${String(target.dht_public_key || '').toLowerCase()}]`;
   }
   const storageName = name.replace(/\.+$/, '');
+  if(target?.resolver_group_id) return `${storageName.toLowerCase()} [DNS:${type}:${target.resolver_group_id}]`;
   if(type === 'ENS' || type === 'SNS'){
     const key = String(target.ens_text_key || '').trim() || (type === 'ENS' ? 'ipv6' : 'TXT');
     const node = type === 'ENS' && String(target.ens_node || '').trim();
@@ -1191,14 +1215,8 @@ async function addVerifiedDomainToConfig(){
       setDomainVerifyStatus('Failed to load config', 'err');
       return;
     }
-    const existing = Array.isArray(cfgJson.domains) ? cfgJson.domains : [];
+    const normalizedDomains = domainConfigRows(cfgJson.domains);
     const targetIdentity = domainConfigIdentity(domainObj);
-    const normalizedDomains = existing.map(item=>{
-      if(typeof item === 'string'){
-        return {name: item, type: 'A'};
-      }
-      return (item && typeof item === 'object') ? {...item} : null;
-    }).filter(Boolean);
 
     const idx = normalizedDomains.findIndex(d=> domainConfigIdentity(d) === targetIdentity);
     if(idx >= 0){
@@ -3076,7 +3094,8 @@ function filterDomainSettings(){
 document.getElementById('domainSettingsSearch').oninput = filterDomainSettings;
 
 function domainEditorState(row){
-  return JSON.stringify([...row.querySelectorAll('input, select, textarea')].map(el=>el.value));
+  // A view-only edit must not materialize the first decoder in a select.
+  return JSON.stringify([...row.querySelectorAll('input:not(.resolver-group-id,.resolver-servers), select, textarea')].map(el=>el.value));
 }
 
 function addDomainRow(obj, metadata){
@@ -3098,6 +3117,18 @@ function addDomainRow(obj, metadata){
   ['A','TXT','ENS','SNS','DHT','RPC','AAAA','CNAME','MX','NS','SRV','CAA'].forEach(t=>{ const o = document.createElement('option'); o.value=t; o.text=t; sel.appendChild(o); });
   if(obj && obj.type) sel.value = obj.type.toUpperCase();
   tdType.appendChild(sel);
+
+  const group = document.createElement('input');
+  group.className = 'resolver-group-id';
+  group.value = obj?.resolver_group_id || '';
+  group.placeholder = 'Optional, e.g. west';
+  const members = document.createElement('input');
+  members.className = 'resolver-servers';
+  members.value = (obj?.resolver_servers || []).join(', ');
+  members.placeholder = 'Configured IPs, comma separated';
+  const viewLabel = () => group.value && !group.disabled
+    ? domainStorageName({name:inp.value, type:sel.value, resolver_group_id:group.value})
+    : inp.value;
 
   // TXT decoder select
   const tdTxtDecode = document.createElement('td');
@@ -3277,6 +3308,10 @@ function addDomainRow(obj, metadata){
     const isENS = typ === 'ENS';
     const isSNS = typ === 'SNS';
     const isDHT = typ === 'DHT';
+    group.disabled = members.disabled = !(isA || isTXT || typ === 'AAAA');
+    for(const input of [group, members]){
+      if(input.parentElement) input.parentElement.hidden = input.disabled;
+    }
     selRpcProfile.disabled = typ !== 'RPC';
     rpcHelp.hidden = typ !== 'RPC';
     inpDhtKey.disabled = !isDHT;
@@ -3314,7 +3349,8 @@ function addDomainRow(obj, metadata){
   del.className = 'remove-target';
   del.title = 'Remove this domain';
   del.onclick = async ()=> { 
-    if(!window.confirm(`Remove ${inp.value || 'this target'} and save the current settings?`)) return;
+    const target = obj?.resolver_group_id ? domainStorageName(obj) : viewLabel();
+    if(!window.confirm(`Remove ${target || 'this target'} and save the current settings?`)) return;
     const status = document.getElementById('domainSettingsStatus');
     const feedback = viewFeedbackOwner('config-settings', 'domainSettingsStatus');
     const token = feedback?.begin('/config');
@@ -3357,7 +3393,7 @@ function addDomainRow(obj, metadata){
   heading.className = 'domain-card-heading';
   const name = document.createElement('strong');
   name.className = 'domain-full-name';
-  name.textContent = inp.value || 'New target';
+  name.textContent = viewLabel() || 'New target';
   const badge = document.createElement('span');
   badge.className = 'domain-type-badge';
   badge.textContent = sel.value;
@@ -3396,6 +3432,12 @@ function addDomainRow(obj, metadata){
     label.hidden = control.disabled;
     fields.appendChild(label);
   });
+  for(const [control, title] of [[group, 'Resolver group ID (optional)'], [members, 'Group servers (configured IPs)']]){
+    const label = document.createElement('label');
+    label.append(title, control);
+    label.hidden = control.disabled;
+    fields.appendChild(label);
+  }
   detail.append(summary, fields, dhtHelp, rpcHelp);
   card.append(heading, dhtKeyDisplay, dates, detail, del);
   if(obj && ['A','TXT','ENS','SNS','DHT','RPC'].includes(String(obj.type || 'A').toUpperCase())){
@@ -3407,8 +3449,10 @@ function addDomainRow(obj, metadata){
     card.appendChild(resend);
   }
   tr.appendChild(card);
-  inp.addEventListener('input', ()=>{ name.textContent = inp.value || 'New target'; });
-  sel.addEventListener('change', ()=>{ badge.textContent = sel.value; });
+  const refreshName = ()=>{ name.textContent = viewLabel() || 'New target'; };
+  inp.addEventListener('input', refreshName);
+  group.addEventListener('input', refreshName);
+  sel.addEventListener('change', ()=>{ badge.textContent = sel.value; refreshName(); });
   tr._initialState = domainEditorState(tr);
   tbody.appendChild(tr);
   filterDomainSettings();
@@ -3491,11 +3535,22 @@ function collectDomainsFromUI(excludedRow){
       if(!dht.ok) throw new Error(dht.error);
       if(!String((r.querySelector('.domain-name') || {}).value || '').trim()) throw new Error('DHT display label is required');
     }
+    const name = ((r.querySelector('.domain-name') || {}).value || '').trim();
+    const group = r.querySelector('.resolver-group-id').value;
+    const members = r.querySelector('.resolver-servers').value;
+    const view = {};
+    if(group || members || r._original?.resolver_group_id){
+      if(!['A','TXT','AAAA'].includes(typ)) throw new Error('Resolver groups require A, TXT or AAAA. Remove the view before switching to another type.');
+      if(!name || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(group) || !members.trim()){
+        throw new Error('DNS views require a name, a group ID (1–32 lowercase letters, digits, _ or -, starting with a letter or digit) and configured server IPs.');
+      }
+      view.resolver_group_id = group;
+      view.resolver_servers = members.split(',').map(s=>s.trim());
+    }
     if(r._original && domainEditorState(r) === r._initialState){
-      out.push({...r._original});
+      out.push({...r._original, ...view});
       return;
     }
-    const name = ((r.querySelector('.domain-name') || {}).value || '').trim();
     const txt_decode = ((r.querySelector('.txt-decode') || {}).value || '').trim();
     const a_decode = ((r.querySelector('.a-decode') || {}).value || 'none').trim();
     const a_xor_key = ((r.querySelector('.a-xor-key') || {}).value || '').trim();
@@ -3503,7 +3558,7 @@ function collectDomainsFromUI(excludedRow){
     const ens_decode = ((r.querySelector('.ens-decode') || {}).value || 'ipv6_5to8_xor').trim();
     const ens_options_raw = ((r.querySelector('.ens-options') || {}).value || '').trim();
     if(name) {
-      const obj = typ === 'DHT' && r._original && r._original.type === 'DHT' ? {...r._original, name, type: typ} : {name: name, type: typ};
+      const obj = typ === 'DHT' && r._original && r._original.type === 'DHT' ? {...r._original, name, type: typ} : {name, type: typ, ...view};
       if(typ === 'DHT'){
         delete obj.dht_options;
         Object.assign(obj, dht.value);
@@ -3551,12 +3606,18 @@ function collectDomainsFromUI(excludedRow){
   return out;
 }
 
+// An unrelated admin save must not promote displayed DNS fallbacks into grants.
+let resolverListEdited = false;
+document.getElementById('servers').addEventListener('input', ()=>{ resolverListEdited = true; });
+
 // Build only the fields this user's form is allowed to change.
 function domainWritePayload(payload){
   if(window.TraceAuth && window.TraceAuth.user.role !== 'admin'){
     return {domains:payload.domains, revision:payload.revision};
   }
-  return {...payload, clear_fields:selectedSecretClears('config')};
+  const write = {...payload, clear_fields:selectedSecretClears('config')};
+  if(!resolverListEdited) delete write.servers;
+  return write;
 }
 
 function selectedSecretClears(scope){
@@ -3590,20 +3651,16 @@ let alertSettingsReady = false;
 if(window.TraceDeliveryResend) window.TraceDeliveryResend.bind(() => configRevision, domainConfigIdentity);
 
 function applyDomainConfig(j){
+  const domains = domainConfigRows(j.domains);
   configRevision = j.revision;
   document.querySelector('#domainTable tbody').innerHTML = '';
-  const domains = j.domains || [];
-  if(Array.isArray(domains)) {
-    domains.forEach(d=>{
-      const obj = typeof d === 'string' ? {name:d, type:'A'} : d;
-      if(obj) addDomainRow(obj, (j.domain_metadata || {})[domainConfigIdentity(obj)]);
-    });
-    uiOverview.configured = domains.length;
-    updateOverviewPanel();
-  }
+  domains.forEach(obj=>addDomainRow(obj, (j.domain_metadata || {})[domainConfigIdentity(obj)]));
+  uiOverview.configured = domains.length;
+  updateOverviewPanel();
   const servers = j.servers || [];
   filterDomainSettings();
   document.getElementById('servers').value = (Array.isArray(servers) ? servers : []).join(',');
+  resolverListEdited = false;
   const ensRpcEl = document.getElementById('ensRpcUrl');
   if(ensRpcEl) secretInput('ensRpcUrl', 'ens_rpc_url', !!(j.configured || {}).ens_rpc_url, 'config');
   const snsHostsEl = document.getElementById('snsProxyHosts');

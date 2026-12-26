@@ -6,9 +6,12 @@ Provides simple read/write helpers and domain normalization.
 import json
 import logging
 import os
+import re
 import stat
 import tempfile
 from copy import deepcopy
+from ipaddress import ip_address
+from urllib.parse import quote
 
 from ens_decoder import WATCH_METHOD, canonical_ens_method, watch_target_from_config
 from ens_decoder import record_options
@@ -35,6 +38,7 @@ def _parse_json_object(value):
 def domain_identity(value):
     """Return a stable identity for one configured domain target.
 
+    Only explicit DNS views add a record type and resolver group to the key.
     A plain domain name remains unique by name for legacy DNS records. ENS
     targets may monitor multiple text records on the same ENS name, so their
     identity also includes the ENS text record key.
@@ -42,6 +46,8 @@ def domain_identity(value):
     if isinstance(value, dict):
         name = str(value.get('name', '')).strip().rstrip('.').lower()
         typ = str(value.get('type') or 'A').strip().upper() or 'A'
+        if 'resolver_group_id' in value:
+            return f"{name}|DNS|{typ}|{value['resolver_group_id']}"
         if typ == 'RPC':
             from rpc_query import PROFILE
             label = str(value.get('name', '')).strip().lower()
@@ -66,6 +72,8 @@ def domain_storage_name(value):
     if isinstance(value, dict):
         name = str(value.get('name', '')).strip().rstrip('.')
         typ = str(value.get('type') or 'A').strip().upper() or 'A'
+        if 'resolver_group_id' in value:
+            return f"{name.lower()} [DNS:{typ}:{value['resolver_group_id']}]"
         if typ == 'RPC':
             from rpc_query import PROFILE
             label = str(value.get('name', '')).strip()
@@ -87,6 +95,93 @@ def domain_storage_name(value):
             return f"{name} [{suffix}]"
         return name
     return str(value or '').strip().rstrip('.')
+
+
+_UNBOUND = object()
+
+
+def _plain_names(value):
+    return [p.strip() for p in str(value).replace(',', '\n').splitlines() if p.strip()]
+
+
+def configured_dns_views(config, prior=None):
+    """Validate a saved file, effective configuration or partial config write."""
+    if {'resolver_group_id', 'resolver_servers', 'resolver_groups'} & config.keys():
+        raise ValueError('configure resolver groups on DNS targets only')
+    if prior is not None and 'dns_view_revisions' in config:
+        raise ValueError('DNS view revisions are managed by the monitor')
+    saved = config if prior is None else prior
+    if 'dns_view_revisions' in saved:
+        revisions = saved['dns_view_revisions']
+        revision = saved.get('config_revision', 0)
+        if (not isinstance(revisions, dict) or type(revision) is not int
+                or any(type(v) is not int or not 0 <= v <= revision for v in revisions.values())):
+            raise ValueError('invalid DNS view revisions')
+    prior = prior or {}
+    source = config if 'servers' in config else prior
+    return dns_view_bindings(config.get('domains', prior.get('domains')),
+                             None if source.get('_implicit_dns_servers') else source.get('servers'),
+                             previous=prior.get('domains') if 'domains' in config else None)
+
+
+def dns_view_bindings(values, servers=_UNBOUND, *, previous=None):
+    """Validate *raw* rows, even skipped duplicates; return immutable memberships.
+
+    Normalization alone checks shape/consistency. Admission must additionally
+    supply the explicit server list (including None when absent), never defaults.
+    """
+    items = values if isinstance(values, (list, tuple)) else [values]
+    groups = {}
+    labels = set()
+    for item in items:
+        if not isinstance(item, dict) or not any(k.startswith('resolver_') for k in item):
+            continue
+        group = item.get('resolver_group_id')
+        name, kind = item.get('name'), item.get('type')
+        if (not isinstance(group, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,31}', group)
+                or any(k.startswith('resolver_') and k not in ('resolver_group_id', 'resolver_servers') for k in item)
+                or not isinstance(kind, str) or kind.upper() not in ('A', 'TXT', 'AAAA')
+                or not isinstance(name, str) or len(name) > 254
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,63}(?:\.[A-Za-z0-9_-]{1,63})*\.?', name)):
+            raise ValueError('invalid DNS resolver view')
+        label = domain_storage_name(item)
+        if len(quote(label, safe='.-_|')) + len('.json') > 255:
+            raise ValueError('DNS view history filename too long')
+        labels.add(label.lower())
+        members = item.get('resolver_servers')
+        if (not isinstance(members, list) or not 1 <= len(members) <= 64
+                or any(not isinstance(v, str) or '%' in v for v in members)
+                or len(set(members)) != len(members)):
+            raise ValueError('invalid resolver_servers')
+        try:
+            for member in members:
+                ip_address(member)
+        except ValueError:
+            raise ValueError('invalid resolver_servers address') from None
+        binding = tuple(sorted(members))
+        if groups.setdefault(group, binding) != binding:
+            raise ValueError('inconsistent resolver group membership')
+    if groups and servers is not _UNBOUND and (
+            not isinstance(servers, list) or not 1 <= len(servers) <= 64
+            or any(not isinstance(s, str) or not s or s != s.strip() for s in servers)
+            or any(not set(members).issubset(servers) for members in groups.values())):
+        raise ValueError('resolver_servers must be a subset of configured servers')
+    # Never transfer an existing file or its pending cleanup to a different
+    # identity. Legacy targets can even be comma-separated display labels.
+    if previous:
+        prior = previous if isinstance(previous, list) else [previous]
+        labels.update(domain_storage_name(v).lower() for v in prior
+                      if isinstance(v, dict) and 'resolver_group_id' in v)
+        if labels:
+            items = [*items, *prior]
+    if labels:
+        for item in items:
+            if isinstance(item, dict) and 'resolver_group_id' in item:
+                continue
+            legacy = [item] if isinstance(item, dict) else _plain_names(item)
+            if any(domain_storage_name(v).lower() in labels for v in legacy):
+                raise ValueError('DNS view storage label collision')
+    return groups
 
 
 def validate_dht_domain(value):
@@ -253,6 +348,7 @@ def normalize_domains(value):
     """
     if not value:
         return []
+    dns_view_bindings(value)
     out = []
     seen = set()
     items = value if isinstance(value, list) else [value]
@@ -291,11 +387,8 @@ def normalize_domains(value):
             if ens_options is None and ens_xor_byte is not None and str(ens_xor_byte).strip() != '':
                 ens_options = {'xor_byte': str(ens_xor_byte).strip()}
         else:
-            s = str(it)
-            # split comma/newline
-            parts = [p.strip() for p in s.replace(',', '\n').splitlines() if p.strip()]
             # each part default type A
-            for p in parts:
+            for p in _plain_names(it):
                 name = p
                 typ = 'A'
                 txt_decode = None
@@ -316,6 +409,9 @@ def normalize_domains(value):
         if not name:
             continue
         d: dict[str, object] = {'name': name, 'type': typ}
+        if 'resolver_group_id' in it:
+            d['resolver_group_id'] = it['resolver_group_id']
+            d['resolver_servers'] = list(it['resolver_servers'])
         if typ == 'RPC':
             from rpc_query import PROFILE
             d['rpc_profile'] = it.get('rpc_profile', PROFILE)

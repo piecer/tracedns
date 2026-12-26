@@ -176,6 +176,19 @@
             }
           }
         ],
+        "dependentRequired": {
+          "resolver_group_id": [
+            "resolver_servers"
+          ],
+          "resolver_servers": [
+            "resolver_group_id"
+          ]
+        },
+        "if": {
+          "required": [
+            "resolver_group_id"
+          ]
+        },
         "properties": {
           "a_decode": {
             "type": "string"
@@ -264,6 +277,32 @@
           "name": {
             "type": "string"
           },
+          "resolver_group_id": {
+            "description": "Opt-in DNS view identity with normalized name and RR type.",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}(?![\\s\\S])",
+            "type": "string"
+          },
+          "resolver_servers": {
+            "description": "Explicit subset of approved servers. Every row of one group must agree.",
+            "items": {
+              "anyOf": [
+                {
+                  "format": "ipv4"
+                },
+                {
+                  "format": "ipv6"
+                }
+              ],
+              "not": {
+                "pattern": "%"
+              },
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
           "rpc_profile": {
             "default": "polygon_aes_gcm_v1",
             "description": "Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.",
@@ -286,9 +325,39 @@
             "type": "string"
           }
         },
+        "propertyNames": {
+          "anyOf": [
+            {
+              "not": {
+                "pattern": "^resolver_"
+              }
+            },
+            {
+              "enum": [
+                "resolver_group_id",
+                "resolver_servers"
+              ]
+            }
+          ]
+        },
         "required": [
           "name"
         ],
+        "then": {
+          "properties": {
+            "name": {
+              "description": "Escaped view history filename must fit in 255 bytes including .json.",
+              "maxLength": 254,
+              "pattern": "^[A-Za-z0-9_-]{1,63}(?:\\.[A-Za-z0-9_-]{1,63})*\\.?(?![\\s\\S])"
+            },
+            "type": {
+              "pattern": "^(?:[Aa]|[Tt][Xx][Tt]|[Aa]{4})(?![\\s\\S])"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
         "type": "object"
       },
       "Error": {
@@ -15289,6 +15358,19 @@
                                 }
                               }
                             ],
+                            "dependentRequired": {
+                              "resolver_group_id": [
+                                "resolver_servers"
+                              ],
+                              "resolver_servers": [
+                                "resolver_group_id"
+                              ]
+                            },
+                            "if": {
+                              "required": [
+                                "resolver_group_id"
+                              ]
+                            },
                             "properties": {
                               "a_decode": {
                                 "type": "string"
@@ -15377,6 +15459,32 @@
                               "name": {
                                 "type": "string"
                               },
+                              "resolver_group_id": {
+                                "description": "Opt-in DNS view identity with normalized name and RR type.",
+                                "pattern": "^[a-z0-9][a-z0-9_-]{0,31}(?![\\s\\S])",
+                                "type": "string"
+                              },
+                              "resolver_servers": {
+                                "description": "Explicit subset of approved servers. Every row of one group must agree.",
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "format": "ipv4"
+                                    },
+                                    {
+                                      "format": "ipv6"
+                                    }
+                                  ],
+                                  "not": {
+                                    "pattern": "%"
+                                  },
+                                  "type": "string"
+                                },
+                                "maxItems": 64,
+                                "minItems": 1,
+                                "type": "array",
+                                "uniqueItems": true
+                              },
                               "rpc_profile": {
                                 "default": "polygon_aes_gcm_v1",
                                 "description": "Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.",
@@ -15399,9 +15507,39 @@
                                 "type": "string"
                               }
                             },
+                            "propertyNames": {
+                              "anyOf": [
+                                {
+                                  "not": {
+                                    "pattern": "^resolver_"
+                                  }
+                                },
+                                {
+                                  "enum": [
+                                    "resolver_group_id",
+                                    "resolver_servers"
+                                  ]
+                                }
+                              ]
+                            },
                             "required": [
                               "name"
                             ],
+                            "then": {
+                              "properties": {
+                                "name": {
+                                  "description": "Escaped view history filename must fit in 255 bytes including .json.",
+                                  "maxLength": 254,
+                                  "pattern": "^[A-Za-z0-9_-]{1,63}(?:\\.[A-Za-z0-9_-]{1,63})*\\.?(?![\\s\\S])"
+                                },
+                                "type": {
+                                  "pattern": "^(?:[Aa]|[Tt][Xx][Tt]|[Aa]{4})(?![\\s\\S])"
+                                }
+                              },
+                              "required": [
+                                "type"
+                              ]
+                            },
                             "type": "object"
                           },
                           {
@@ -15810,6 +15948,19 @@
                               }
                             }
                           ],
+                          "dependentRequired": {
+                            "resolver_group_id": [
+                              "resolver_servers"
+                            ],
+                            "resolver_servers": [
+                              "resolver_group_id"
+                            ]
+                          },
+                          "if": {
+                            "required": [
+                              "resolver_group_id"
+                            ]
+                          },
                           "properties": {
                             "a_decode": {
                               "type": "string"
@@ -15898,6 +16049,32 @@
                             "name": {
                               "type": "string"
                             },
+                            "resolver_group_id": {
+                              "description": "Opt-in DNS view identity with normalized name and RR type.",
+                              "pattern": "^[a-z0-9][a-z0-9_-]{0,31}(?![\\s\\S])",
+                              "type": "string"
+                            },
+                            "resolver_servers": {
+                              "description": "Explicit subset of approved servers. Every row of one group must agree.",
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "format": "ipv4"
+                                  },
+                                  {
+                                    "format": "ipv6"
+                                  }
+                                ],
+                                "not": {
+                                  "pattern": "%"
+                                },
+                                "type": "string"
+                              },
+                              "maxItems": 64,
+                              "minItems": 1,
+                              "type": "array",
+                              "uniqueItems": true
+                            },
                             "rpc_profile": {
                               "default": "polygon_aes_gcm_v1",
                               "description": "Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.",
@@ -15920,9 +16097,39 @@
                               "type": "string"
                             }
                           },
+                          "propertyNames": {
+                            "anyOf": [
+                              {
+                                "not": {
+                                  "pattern": "^resolver_"
+                                }
+                              },
+                              {
+                                "enum": [
+                                  "resolver_group_id",
+                                  "resolver_servers"
+                                ]
+                              }
+                            ]
+                          },
                           "required": [
                             "name"
                           ],
+                          "then": {
+                            "properties": {
+                              "name": {
+                                "description": "Escaped view history filename must fit in 255 bytes including .json.",
+                                "maxLength": 254,
+                                "pattern": "^[A-Za-z0-9_-]{1,63}(?:\\.[A-Za-z0-9_-]{1,63})*\\.?(?![\\s\\S])"
+                              },
+                              "type": {
+                                "pattern": "^(?:[Aa]|[Tt][Xx][Tt]|[Aa]{4})(?![\\s\\S])"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          },
                           "type": "object"
                         }
                       ]
@@ -15954,6 +16161,16 @@
                     },
                     "maxItems": 64,
                     "type": "array"
+                  }
+                },
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "resolver_group_id",
+                      "resolver_servers",
+                      "resolver_groups",
+                      "dns_view_revisions"
+                    ]
                   }
                 },
                 "required": [
@@ -16165,6 +16382,19 @@
                                     }
                                   }
                                 ],
+                                "dependentRequired": {
+                                  "resolver_group_id": [
+                                    "resolver_servers"
+                                  ],
+                                  "resolver_servers": [
+                                    "resolver_group_id"
+                                  ]
+                                },
+                                "if": {
+                                  "required": [
+                                    "resolver_group_id"
+                                  ]
+                                },
                                 "properties": {
                                   "a_decode": {
                                     "type": "string"
@@ -16253,6 +16483,32 @@
                                   "name": {
                                     "type": "string"
                                   },
+                                  "resolver_group_id": {
+                                    "description": "Opt-in DNS view identity with normalized name and RR type.",
+                                    "pattern": "^[a-z0-9][a-z0-9_-]{0,31}(?![\\s\\S])",
+                                    "type": "string"
+                                  },
+                                  "resolver_servers": {
+                                    "description": "Explicit subset of approved servers. Every row of one group must agree.",
+                                    "items": {
+                                      "anyOf": [
+                                        {
+                                          "format": "ipv4"
+                                        },
+                                        {
+                                          "format": "ipv6"
+                                        }
+                                      ],
+                                      "not": {
+                                        "pattern": "%"
+                                      },
+                                      "type": "string"
+                                    },
+                                    "maxItems": 64,
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "uniqueItems": true
+                                  },
                                   "rpc_profile": {
                                     "default": "polygon_aes_gcm_v1",
                                     "description": "Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.",
@@ -16275,9 +16531,39 @@
                                     "type": "string"
                                   }
                                 },
+                                "propertyNames": {
+                                  "anyOf": [
+                                    {
+                                      "not": {
+                                        "pattern": "^resolver_"
+                                      }
+                                    },
+                                    {
+                                      "enum": [
+                                        "resolver_group_id",
+                                        "resolver_servers"
+                                      ]
+                                    }
+                                  ]
+                                },
                                 "required": [
                                   "name"
                                 ],
+                                "then": {
+                                  "properties": {
+                                    "name": {
+                                      "description": "Escaped view history filename must fit in 255 bytes including .json.",
+                                      "maxLength": 254,
+                                      "pattern": "^[A-Za-z0-9_-]{1,63}(?:\\.[A-Za-z0-9_-]{1,63})*\\.?(?![\\s\\S])"
+                                    },
+                                    "type": {
+                                      "pattern": "^(?:[Aa]|[Tt][Xx][Tt]|[Aa]{4})(?![\\s\\S])"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ]
+                                },
                                 "type": "object"
                               },
                               {
@@ -16719,6 +17005,19 @@
                               }
                             }
                           ],
+                          "dependentRequired": {
+                            "resolver_group_id": [
+                              "resolver_servers"
+                            ],
+                            "resolver_servers": [
+                              "resolver_group_id"
+                            ]
+                          },
+                          "if": {
+                            "required": [
+                              "resolver_group_id"
+                            ]
+                          },
                           "properties": {
                             "a_decode": {
                               "type": "string"
@@ -16807,6 +17106,32 @@
                             "name": {
                               "type": "string"
                             },
+                            "resolver_group_id": {
+                              "description": "Opt-in DNS view identity with normalized name and RR type.",
+                              "pattern": "^[a-z0-9][a-z0-9_-]{0,31}(?![\\s\\S])",
+                              "type": "string"
+                            },
+                            "resolver_servers": {
+                              "description": "Explicit subset of approved servers. Every row of one group must agree.",
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "format": "ipv4"
+                                  },
+                                  {
+                                    "format": "ipv6"
+                                  }
+                                ],
+                                "not": {
+                                  "pattern": "%"
+                                },
+                                "type": "string"
+                              },
+                              "maxItems": 64,
+                              "minItems": 1,
+                              "type": "array",
+                              "uniqueItems": true
+                            },
                             "rpc_profile": {
                               "default": "polygon_aes_gcm_v1",
                               "description": "Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.",
@@ -16829,9 +17154,39 @@
                               "type": "string"
                             }
                           },
+                          "propertyNames": {
+                            "anyOf": [
+                              {
+                                "not": {
+                                  "pattern": "^resolver_"
+                                }
+                              },
+                              {
+                                "enum": [
+                                  "resolver_group_id",
+                                  "resolver_servers"
+                                ]
+                              }
+                            ]
+                          },
                           "required": [
                             "name"
                           ],
+                          "then": {
+                            "properties": {
+                              "name": {
+                                "description": "Escaped view history filename must fit in 255 bytes including .json.",
+                                "maxLength": 254,
+                                "pattern": "^[A-Za-z0-9_-]{1,63}(?:\\.[A-Za-z0-9_-]{1,63})*\\.?(?![\\s\\S])"
+                              },
+                              "type": {
+                                "pattern": "^(?:[Aa]|[Tt][Xx][Tt]|[Aa]{4})(?![\\s\\S])"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          },
                           "type": "object"
                         }
                       ]
@@ -16863,6 +17218,16 @@
                     },
                     "maxItems": 64,
                     "type": "array"
+                  }
+                },
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "resolver_group_id",
+                      "resolver_servers",
+                      "resolver_groups",
+                      "dns_view_revisions"
+                    ]
                   }
                 },
                 "required": [
@@ -17074,6 +17439,19 @@
                                     }
                                   }
                                 ],
+                                "dependentRequired": {
+                                  "resolver_group_id": [
+                                    "resolver_servers"
+                                  ],
+                                  "resolver_servers": [
+                                    "resolver_group_id"
+                                  ]
+                                },
+                                "if": {
+                                  "required": [
+                                    "resolver_group_id"
+                                  ]
+                                },
                                 "properties": {
                                   "a_decode": {
                                     "type": "string"
@@ -17162,6 +17540,32 @@
                                   "name": {
                                     "type": "string"
                                   },
+                                  "resolver_group_id": {
+                                    "description": "Opt-in DNS view identity with normalized name and RR type.",
+                                    "pattern": "^[a-z0-9][a-z0-9_-]{0,31}(?![\\s\\S])",
+                                    "type": "string"
+                                  },
+                                  "resolver_servers": {
+                                    "description": "Explicit subset of approved servers. Every row of one group must agree.",
+                                    "items": {
+                                      "anyOf": [
+                                        {
+                                          "format": "ipv4"
+                                        },
+                                        {
+                                          "format": "ipv6"
+                                        }
+                                      ],
+                                      "not": {
+                                        "pattern": "%"
+                                      },
+                                      "type": "string"
+                                    },
+                                    "maxItems": 64,
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "uniqueItems": true
+                                  },
                                   "rpc_profile": {
                                     "default": "polygon_aes_gcm_v1",
                                     "description": "Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.",
@@ -17184,9 +17588,39 @@
                                     "type": "string"
                                   }
                                 },
+                                "propertyNames": {
+                                  "anyOf": [
+                                    {
+                                      "not": {
+                                        "pattern": "^resolver_"
+                                      }
+                                    },
+                                    {
+                                      "enum": [
+                                        "resolver_group_id",
+                                        "resolver_servers"
+                                      ]
+                                    }
+                                  ]
+                                },
                                 "required": [
                                   "name"
                                 ],
+                                "then": {
+                                  "properties": {
+                                    "name": {
+                                      "description": "Escaped view history filename must fit in 255 bytes including .json.",
+                                      "maxLength": 254,
+                                      "pattern": "^[A-Za-z0-9_-]{1,63}(?:\\.[A-Za-z0-9_-]{1,63})*\\.?(?![\\s\\S])"
+                                    },
+                                    "type": {
+                                      "pattern": "^(?:[Aa]|[Tt][Xx][Tt]|[Aa]{4})(?![\\s\\S])"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ]
+                                },
                                 "type": "object"
                               },
                               {
@@ -24941,6 +25375,11 @@
                     "type": "integer"
                   }
                 },
+                "propertyNames": {
+                  "not": {
+                    "pattern": "^resolver_"
+                  }
+                },
                 "required": [
                   "domain"
                 ],
@@ -25215,6 +25654,19 @@
                           }
                         }
                       ],
+                      "dependentRequired": {
+                        "resolver_group_id": [
+                          "resolver_servers"
+                        ],
+                        "resolver_servers": [
+                          "resolver_group_id"
+                        ]
+                      },
+                      "if": {
+                        "required": [
+                          "resolver_group_id"
+                        ]
+                      },
                       "properties": {
                         "a_decode": {
                           "type": "string"
@@ -25303,6 +25755,32 @@
                         "name": {
                           "type": "string"
                         },
+                        "resolver_group_id": {
+                          "description": "Opt-in DNS view identity with normalized name and RR type.",
+                          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}(?![\\s\\S])",
+                          "type": "string"
+                        },
+                        "resolver_servers": {
+                          "description": "Explicit subset of approved servers. Every row of one group must agree.",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "format": "ipv4"
+                              },
+                              {
+                                "format": "ipv6"
+                              }
+                            ],
+                            "not": {
+                              "pattern": "%"
+                            },
+                            "type": "string"
+                          },
+                          "maxItems": 64,
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
                         "rpc_profile": {
                           "default": "polygon_aes_gcm_v1",
                           "description": "Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.",
@@ -25325,9 +25803,39 @@
                           "type": "string"
                         }
                       },
+                      "propertyNames": {
+                        "anyOf": [
+                          {
+                            "not": {
+                              "pattern": "^resolver_"
+                            }
+                          },
+                          {
+                            "enum": [
+                              "resolver_group_id",
+                              "resolver_servers"
+                            ]
+                          }
+                        ]
+                      },
                       "required": [
                         "name"
                       ],
+                      "then": {
+                        "properties": {
+                          "name": {
+                            "description": "Escaped view history filename must fit in 255 bytes including .json.",
+                            "maxLength": 254,
+                            "pattern": "^[A-Za-z0-9_-]{1,63}(?:\\.[A-Za-z0-9_-]{1,63})*\\.?(?![\\s\\S])"
+                          },
+                          "type": {
+                            "pattern": "^(?:[Aa]|[Tt][Xx][Tt]|[Aa]{4})(?![\\s\\S])"
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ]
+                      },
                       "type": "object"
                     },
                     "ens_watch": {
@@ -27142,7 +27650,7 @@
     },
     "/history": {
       "get": {
-        "description": "Read history for an exact storage-name domain. Preserve bracketed ENS/SNS identities; URL-encode query values.",
+        "description": "Read history for an exact storage-name domain. Preserve bracketed ENS/SNS and DNS view identities; URL-encode query values.",
         "operationId": "get_history",
         "parameters": [
           {
@@ -30971,7 +31479,7 @@
                     "type": "string"
                   },
                   "domains": {
-                    "description": "Subset of configured targets, NOT a config replacement. Copy typed entries from GET /config.",
+                    "description": "Subset of configured targets, NOT a config replacement. Copy typed entries from GET /config. DNS views may omit resolver_servers; if supplied, match saved membership.",
                     "items": {
                       "oneOf": [
                         {
@@ -31152,6 +31660,16 @@
                               }
                             }
                           ],
+                          "dependentRequired": {
+                            "resolver_servers": [
+                              "resolver_group_id"
+                            ]
+                          },
+                          "if": {
+                            "required": [
+                              "resolver_group_id"
+                            ]
+                          },
                           "properties": {
                             "a_decode": {
                               "type": "string"
@@ -31240,6 +31758,32 @@
                             "name": {
                               "type": "string"
                             },
+                            "resolver_group_id": {
+                              "description": "Opt-in DNS view identity with normalized name and RR type.",
+                              "pattern": "^[a-z0-9][a-z0-9_-]{0,31}(?![\\s\\S])",
+                              "type": "string"
+                            },
+                            "resolver_servers": {
+                              "description": "Explicit subset of approved servers. Every row of one group must agree.",
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "format": "ipv4"
+                                  },
+                                  {
+                                    "format": "ipv6"
+                                  }
+                                ],
+                                "not": {
+                                  "pattern": "%"
+                                },
+                                "type": "string"
+                              },
+                              "maxItems": 64,
+                              "minItems": 1,
+                              "type": "array",
+                              "uniqueItems": true
+                            },
                             "rpc_profile": {
                               "default": "polygon_aes_gcm_v1",
                               "description": "Read-only fixed Polygon eth_call profile with AES-128-GCM authentication. Built-in public providers; no arbitrary URLs or C2 contact.",
@@ -31262,9 +31806,39 @@
                               "type": "string"
                             }
                           },
+                          "propertyNames": {
+                            "anyOf": [
+                              {
+                                "not": {
+                                  "pattern": "^resolver_"
+                                }
+                              },
+                              {
+                                "enum": [
+                                  "resolver_group_id",
+                                  "resolver_servers"
+                                ]
+                              }
+                            ]
+                          },
                           "required": [
                             "name"
                           ],
+                          "then": {
+                            "properties": {
+                              "name": {
+                                "description": "Escaped view history filename must fit in 255 bytes including .json.",
+                                "maxLength": 254,
+                                "pattern": "^[A-Za-z0-9_-]{1,63}(?:\\.[A-Za-z0-9_-]{1,63})*\\.?(?![\\s\\S])"
+                              },
+                              "type": {
+                                "pattern": "^(?:[Aa]|[Tt][Xx][Tt]|[Aa]{4})(?![\\s\\S])"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          },
                           "type": "object"
                         }
                       ]
@@ -31280,6 +31854,11 @@
                     },
                     "maxItems": 64,
                     "type": "array"
+                  }
+                },
+                "propertyNames": {
+                  "not": {
+                    "pattern": "^resolver_"
                   }
                 },
                 "type": "object"

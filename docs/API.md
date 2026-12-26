@@ -317,6 +317,18 @@ Timeout/transport error 후에는 전송됐을 수도 있으므로 Teams를 확�
   참이어도 offset 페이지는 없다. `vt`가 null이거나 `vt_source`가 조회 불가라면 0점이
   안전하다는 뜻이 아니다. `include_vt:false`는 별도로 요청한 MISP 조회를 끄지 않는다.
 
+### 같은 DNS 이름의 레코드 유형과 리졸버 그룹
+
+[DNS 뷰 예시 및 이행 규칙](DNS_VIEWS.md)을 참고한다. `/config`의 `domains[]`에
+`name`, `type`(A·AAAA·TXT), `resolver_group_id`, `resolver_servers`를 함께 지정한다.
+구성원은 명시적으로 승인한 서버의 부분집합이어야 한다. 그룹 필드가 없는 기존 DNS는 계속
+이름 기준으로 첫 행만 사용한다. 이력을 보존하려면 기존 행을 바꾸는 대신 새 행을 추가한다.
+
+`/resolve`의 `domains[]`에서는 저장된 그룹의 `resolver_servers`를 생략할 수 있다.
+요청의 최상위 `servers`로 뷰를 좁히려면 선택한 모든 뷰에 속하는 서버만 지정한다.
+`/domain-precheck`는 뷰를 지원하지 않는다. `/history`는 `[DNS:유형:그룹]`이 포함된 저장 이름을
+그대로 사용한다. [내부 로그 비교](PASSIVE_DNS.md)는 HTTP 요청이나 감시 등록 없이 별도로 실행한다.
+
 ### 변환 A의 원본 응답과 관리 IP
 
 `GET /results?include_raw=1`의 `results[저장 이름][서버]`와 `/history`의 `history.current[서버]`에서
