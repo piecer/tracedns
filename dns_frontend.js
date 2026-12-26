@@ -6399,6 +6399,11 @@ function renderIpRelationshipClustersTable(tbody, clusters, vtEnabled){
     appendSummaryRow(tbody, 8, `Showing top ${shownClusters.length} of ${allClusters.length} clusters for browser stability.`);
   }
 }
+// Local review is optional. A missing or stale asset must not disable analysis.
+try {
+  window.TraceResearchEvidence?.create(document.getElementById('researchEvidence'), window.TraceAuth);
+} catch (_) { /* Keep the disclosure hidden if installation failed. */ }
+
 // Ensure buttons are wired after DOM is ready.
 if(document.readyState === 'loading'){
   document.addEventListener('DOMContentLoaded', ()=>{

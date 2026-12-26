@@ -127,6 +127,11 @@ Inspecting a pair or cluster reads cached evidence. **Analyze cluster** starts
 per-IP enrichment, and selecting a country on the **Map** reruns the analysis.
 If a rerun fails, the previous successful result and its export are marked stale.
 
+For offline comparison, open **Research evidence** in this workspace and choose a
+[locally generated report](docs/RESEARCH_EVIDENCE.md). It separates changes between
+CSV editions from matches in a saved status export. It does not upload the file,
+register targets or change relationship scores. A match does not prove activity.
+
 ## Scope and limits
 
 TraceDNS is an observation and investigation tool, not an endpoint protection

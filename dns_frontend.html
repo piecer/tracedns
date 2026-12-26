@@ -537,6 +537,15 @@
   <h3 id="ipIntelHeading">Botnet IP Analysis</h3>
   <p class="section-intro">Find infrastructure relationships in an IP list with initially unknown roles, then inspect or export the evidence.</p>
 
+  <details id="researchEvidence" hidden>
+    <summary>Research evidence</summary>
+    <p class="field-help">Read a local research-evidence/v1 JSON report (up to 8 MiB). No upload, lookup or change to the IP list. Closing clears the report.</p>
+    <label for="researchFile">Local report</label>
+    <input type="file" id="researchFile" accept=".json,application/json" />
+    <p role="alert"></p>
+    <div class="research-report"></div>
+  </details>
+
   <section class="ipintel-input-panel" aria-labelledby="ipIntelInputHeading">
     <h4 id="ipIntelInputHeading">1. Prepare IPs</h4>
     <label for="ipIntelInput">Input IP list <span class="label-note">(newline, comma, or space separated)</span></label>
@@ -787,6 +796,7 @@
 <script src="/delivery_health.js"></script>
 <script src="/static/history_view.js"></script>
 <script src="/static/domain_verify_view.js"></script>
+<script src="/static/research_evidence.js"></script>
 <script src="/ai_settings.js"></script>
 <script src="/domain_verify_vt.js"></script>
 <script src="/dns_frontend.js"></script>

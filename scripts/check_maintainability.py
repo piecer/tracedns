@@ -51,6 +51,14 @@ RULES = {
     },
     'dns_frontend.js': {'max_lines': 6850},
     'static/domain_verify_view.js': {'max_lines': 340},
+    'static/research_evidence.js': {'max_lines': 400},
+    'tracedns/research_evidence.py': {
+        'max_lines': 420, 'max_function_lines': 80, 'allowed_imports': PURE_IMPORTS + ('datetime',),
+    },
+    'tracedns/research_iocs.py': {
+        'max_lines': 250, 'max_function_lines': 60,
+        'forbidden_imports': ('http_api_handlers', 'http_server', 'vt_lookup', 'subprocess', 'socket', 'requests'),
+    },
     'static/history_view.js': {'max_lines': 150},
     'delivery_health.js': {'max_lines': 360},
     'ai_settings.js': {'max_lines': 290},
@@ -200,7 +208,7 @@ def main(argv=None):
     errors, measurements = check_sources(args.root, RULES)
     errors.extend(check_script_order(args.root / 'dns_frontend.html',
                                      ['delivery_health.js', 'ai_settings.js', 'static/history_view.js',
-                                      'static/domain_verify_view.js'],
+                                      'static/domain_verify_view.js', 'static/research_evidence.js'],
                                      'dns_frontend.js'))
     if args.json:
         print(json.dumps({'measurements': measurements, 'violations': errors}, sort_keys=True, indent=2))

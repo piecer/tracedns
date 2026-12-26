@@ -1,0 +1,3 @@
+server_num,label,ip,port,provider,asn,cc
+1,L001,192.0.2.3,8443,private-provider,64512,ZZ
+2,L001,192.0.2.4,8443,private-provider,64512,ZZ

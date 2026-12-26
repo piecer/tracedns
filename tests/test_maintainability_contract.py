@@ -16,7 +16,8 @@ app = auth_app
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'check_maintainability.py'
-FEATURE_ASSETS = ('delivery_health.js', 'ai_settings.js', 'static/history_view.js', 'static/domain_verify_view.js')
+FEATURE_ASSETS = ('delivery_health.js', 'ai_settings.js', 'static/history_view.js', 'static/domain_verify_view.js',
+                  'static/research_evidence.js')
 
 
 def checker():
@@ -191,6 +192,9 @@ def test_repository_satisfies_maintainability_contract():
     assert measurements['dns_frontend.js']['lines'] <= 6850
     assert measurements['static/history_view.js']['lines'] <= 150
     assert measurements['static/domain_verify_view.js']['lines'] <= 340
+    assert measurements['static/research_evidence.js']['lines'] <= 400
+    assert measurements['tracedns/research_evidence.py']['lines'] <= 420
+    assert measurements['tracedns/research_iocs.py']['lines'] <= 250
     assert checker().check_script_order(ROOT / 'dns_frontend.html', FEATURE_ASSETS, 'dns_frontend.js') == []
 
 

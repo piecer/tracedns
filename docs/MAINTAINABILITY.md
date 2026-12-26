@@ -20,6 +20,9 @@ per-stage status and verification receipts are recorded separately.
 | TXT custom decoder creation and registration | `txt_decoder.py` | Independent copies of the DSL interpreter for preview and registration |
 | History selection, requests, pages and lazy raw details | `static/history_view.js` | Authentication policy and global navigation |
 | Domain Verify summary and paged evidence panels | `static/domain_verify_view.js` | Request ownership, authentication and result storage |
+| Offline research CSV and full-export input | `tracedns/research_iocs.py` | Network, subprocesses, web routes and service state |
+| Source normalization, revision and snapshot evidence | `tracedns/research_evidence.py` | I/O, monitoring, IP-list parsing and scoring |
+| Local research report validation and review | `static/research_evidence.js` | Upload, persistence, enrichment and relationship actions |
 | Delivery health UI | `delivery_health.js` | Delivery resend/diagnostics mutations, global auth policy |
 | AI provider settings panel | `ai_settings.js` | Main settings/configuration draft, automatic credential retry/rebase |
 | Navigation, shared screen state and composition | `dns_frontend.js` | New self-contained feature lifecycles |
@@ -80,7 +83,7 @@ policy. A generic cross-decoder framework is deliberately not part of this refac
 ## Frontend composition
 
 The UI continues to use classic scripts without a bundler. `delivery_health.js`,
-`static/history_view.js`, `static/domain_verify_view.js` and `ai_settings.js`
+`static/history_view.js`, `static/domain_verify_view.js`, `static/research_evidence.js` and `ai_settings.js`
 define factories; loading a file must not start timers,
 requests or mutations. `dns_frontend.js` explicitly creates each component at its
 existing initialization point. The HTML loads these definitions once, synchronously,
@@ -97,6 +100,10 @@ Keep each component's state, request ownership and lifecycle together:
 - Domain Verify renders one evidence page at a time from the caller's result.
   Opening a panel or turning a page does not run a lookup. Applying a decoder
   calls the existing validation action. The main script retains cancellation.
+- [Research evidence](RESEARCH_EVIDENCE.md) is an optional, local-only reader.
+  Keep the producer and validator's closed code sets, totals and limits in sync.
+  Test with actual CLI bytes and the authenticated browser file picker; never
+  load a research checkout by default or add a server-side file picker.
 - Components use the existing auth-wrapped fetch behavior. Do not replace it with
   an unwrapped native fetch or a new generic client during a file extraction.
 - Do not move CSS with JavaScript unless the cascade and real browser layout are
