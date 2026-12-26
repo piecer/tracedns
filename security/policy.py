@@ -9,7 +9,7 @@ PAGES = {'/', '/dns_frontend.html', '/dns_dashboard.html', '/dns_frontend.js', '
          '/delivery_health.js', '/ai_settings.js', '/domain_verify_vt.js',
          '/local_ai_frontend.js', '/local_ai_frontend.css',
          '/view_feedback.js', '/static/history_view.js',
-         '/static/domain_verify_view.js',
+         '/static/domain_verify_view.js', '/static/research_evidence.js',
          '/delivery_resend.js', '/teams_test.js', '/delivery_diagnostics.js', '/auth_frontend.js', '/security_ui.js', '/account.html', '/audit.html',
          '/country_centroids.json', '/cytoscape.min.js', '/world_countries_110m.geojson'}
 SELF_GET = {'/auth/me', '/auth/csrf', '/auth/activity', '/auth/sessions'}

@@ -103,6 +103,7 @@ ALLOWED_STATIC_FILES = {
     "delivery_health.js",
     "static/history_view.js",
     "static/domain_verify_view.js",
+    "static/research_evidence.js",
     "domain_verify_vt.js",
     "ai_settings.js",
     "local_ai_frontend.js",

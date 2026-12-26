@@ -1,0 +1,6 @@
+domain,c2_method,first_seen,status,notes
+Cover.TEST.,connectivity_check,2025-12,active,private-note
+[redacted-name].test,dns,2025-12-21,inactive,private-note
+sample.eth,ens_txt,2025-12,active,private-note
+sample.sol,sns_txt,2025-12,active,private-note
+sample.onion,tor,,unknown,private-note

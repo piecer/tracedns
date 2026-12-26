@@ -334,6 +334,13 @@ Timeout/transport error 후에는 전송됐을 수도 있으므로 Teams를 확�
 등록 제안과 동일하게 `xor32_ipv4`를 적용한다. `MIXED` 집계의 `managed_a_ips`는 A 서버의 관리
 주소만 담는다. 다른 유형의 원문이 섞인 `values` 전체를 관리 주소로 해석하지 않는다.
 
+### 연구 자료 비교는 로컬에서만 실행
+
+[비교 CLI](RESEARCH_EVIDENCE.md)의 `--results`에는 `GET /results?include_raw=1`의 전체 응답
+(`status-full.json`)만 사용한다. 집계나 준비된 페이지는 거절한다. 원본 내보내기에는 비공개
+값이 포함될 수 있다. 브라우저의 **Research evidence**는 CLI 보고서만 로컬로 읽으며,
+연구 파일 경로나 CSV를 받는 HTTP API는 없다. 판본 차이와 보존된 스냅샷의 일치는 별개다.
+
 ### Domain Verify의 단계별 VT 보강
 
 새 화면은 `/domain-precheck`에 `vt_mode:"prepare"`를 보내 DNS·디코딩 결과부터 표시한다.

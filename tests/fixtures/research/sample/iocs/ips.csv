@@ -1,0 +1,5 @@
+ip,port,role,first_seen,status,notes
+192.0.2.1,"443,80,443",STUN server,2025-12-23,active,private-note
+192.0.2.1,private-pool,DNS resolver (custom),2025-12-23,active,private-note
+,,delivery,,parked,private-note
+192.0.2.2,,c2_dns_decoy,,decoy,private-note

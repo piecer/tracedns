@@ -10,6 +10,8 @@ Use the isolated ENS profile and loopback wrapper below. Run `python -m pytest -
 
 For transformed DNS A responses, run `python -m pytest -q tests/test_a_record_provenance.py tests/test_ip_projection.py tests/test_domain_vt_prepare.py` and `npm run test:e2e -- tests/e2e/view-domain-analysis.spec.js` under the same guard. Check the 256/257 boundary, legacy absence, empty answers, raw-only changes, restart and VT exclusion separately.
 
+For [offline research comparisons](RESEARCH_EVIDENCE.md), run `python -m pytest -q tests/test_research_iocs.py tests/test_research_evidence.py tests/test_access_policy.py tests/test_maintainability_contract.py` and `npm run test:e2e -- tests/e2e/research-evidence.spec.js tests/e2e/view-relationships.spec.js`. These use synthetic CSVs and the full status download, not a network feed. The optional fixed-edition check is separate from CI.
+
 ## Python-only feedback loop
 
 Run from the repository root. Set `PYTHON` explicitly so Make and the wrapper
