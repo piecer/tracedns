@@ -7,9 +7,8 @@ from typing import List, Optional
 from a_decoder import decode_a_hidden_ips
 from ens_decoder import (
     WATCH_METHOD, canonical_ens_method, decode_ens_endpoints, decode_ens_hidden_ips,
-    parse_ens_options, watch_target_from_config, record_options,
+    parse_ens_options, watch_target_from_config, record_evidence as evidence, record_options,
 )
-from tracedns import ens_record_evidence as evidence
 from ens_query import EnsQueryError, fetch_ens_text_record
 from lookup_context import checkpoint, lookup_scope as lookup_scope, owned_lookup, transport_timeout
 from monitor.diagnostics import query_error

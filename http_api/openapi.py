@@ -7,8 +7,8 @@ import copy
 from typing import Any
 
 from decoder_registry import MAX_CUSTOM_DECODERS
+from ens_decoder import RECORD_METHOD
 from models import RAW_A_LIMIT
-from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
 from http_api.rest import PATTERNS, PREFIX, ROUTES
 from http_api.local_ai_schema import (
     REQUEST_SCHEMA as AI_REQUEST, EMPTY_SCHEMA as AI_EMPTY, STATUS_SCHEMA as AI_STATUS,

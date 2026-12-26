@@ -8,8 +8,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from alerts import alert_new_ips, alert_removed_ips
 from config_manager import domain_storage_name
-from ens_decoder import WATCH_METHOD, canonical_ens_method
-from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
+from ens_decoder import RECORD_METHOD, WATCH_METHOD, canonical_ens_method
 from history_manager import persist_history_entry, trim_history_events
 from models import RAW_A_FIELDS, DnsViewSpec, DomainSpec, coerce_domains, raw_a_evidence, Snapshot
 

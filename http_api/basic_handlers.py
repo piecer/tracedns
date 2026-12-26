@@ -6,9 +6,8 @@ import hashlib
 import re
 
 from config_manager import domain_identity, normalize_domains
-from ens_decoder import WATCH_METHOD, ens_options_signature, record_options
+from ens_decoder import RECORD_METHOD, WATCH_METHOD, ens_options_signature, record_options
 from models import raw_a_evidence
-from tracedns.ens_record_evidence import METHOD as RECORD_METHOD
 from monitor.ens_watch import valid_watch_attempt, valid_watch_evidence
 from monitor.runtime_state import get_state_version, snapshot_results_inputs
 
