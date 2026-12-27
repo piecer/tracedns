@@ -418,12 +418,10 @@ def get_ip_report(ip, force=False, cache_only=False, *, deadline=None, diagnosti
 
     if not fetch_owner:
         inflight.wait()
-        with _CACHE_LOCK:
-            entry = _CACHE.get(ip)
-            report = entry.get('report') if entry else None
-            if report is None:
-                diag['error_code'] = 'unavailable'
-            return report
+        # Consume the attempt we joined, not an expired or subsequently replaced
+        # cache entry. Both owner paths settle these fields before signaling.
+        diag['error_code'] = inflight._vt_error_code
+        return inflight._vt_report
 
     report = None
     write_now = False
