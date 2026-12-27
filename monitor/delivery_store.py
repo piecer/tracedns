@@ -1086,6 +1086,15 @@ class DeliveryStore:
             first = page[0]
             entries, members, body = [], [], None
             for row in page:
+                # Never give this batch a dependency on a later leader. A
+                # different cycle's intervening same-IP receipt can otherwise
+                # form a cycle with another noncontiguous batch's members.
+                if self._one("SELECT 1 FROM receipt INDEXED BY receipt_fifo WHERE binding=? AND channel=? "
+                             "AND ip=? AND id>=? AND id<? "
+                             "AND NOT (state='unsealed' AND cycle=? AND action=?) LIMIT 1",
+                             (first['binding'], first['channel'], row['ip'], first['id'], row['id'],
+                              first['cycle'], first['action'])):
+                    break
                 candidate = entries + json.loads(row["payload"])["entries"]
                 try:
                     rendered = self._render(candidate, first["action"], first["created"])
@@ -1226,6 +1235,50 @@ class DeliveryStore:
             self._control["success_" + row["channel"]] = min(MAX_COUNTER, max(0, int(now)))
         self._control["error_" + row["channel"]] = reason
 
+    def _split_unattempted_batch(self, binding):
+        """Repair one legacy forward dependency, only before any claim reservation.
+
+        Caller owns the claim transaction. Keep every receipt and its ordering,
+        source, capacity and retry fields; never rewrite possibly sent bodies.
+        """
+        first = self._one(
+            "SELECT r.* FROM receipt r JOIN batch b ON b.id=r.id "
+            "WHERE r.channel='teams' AND r.binding=? AND r.batch_id=r.id "
+            "AND NOT EXISTS (SELECT 1 FROM receipt m WHERE m.batch_id=r.id AND "
+            "(m.channel<>r.channel OR m.binding<>r.binding OR m.action<>r.action OR m.cycle<>r.cycle "
+            "OR m.state NOT IN ('pending','blocked_config') OR m.attempt<>0 OR m.provider_calls<>0 "
+            "OR m.token IS NOT NULL OR m.resume<>0 OR m.hook<>0 OR m.progress<>'{}')) "
+            "AND EXISTS (SELECT 1 FROM receipt m JOIN receipt p INDEXED BY receipt_fifo "
+            "ON p.binding=m.binding AND p.channel=m.channel AND p.ip=m.ip AND p.id<m.id "
+            "WHERE m.batch_id=r.id AND p.id>r.id AND (p.batch_id IS NULL OR p.batch_id<>r.id)) "
+            "ORDER BY r.id LIMIT 1", (binding,))
+        if first is None:
+            return False
+        cur = self._db.execute('SELECT * FROM receipt WHERE batch_id=? ORDER BY id', (first['id'],))
+        try:
+            members = cur.fetchmany(DEFAULT_LIMITS['batch_items'] + 1)
+        finally:
+            cur.close()
+        if not 1 < len(members) <= DEFAULT_LIMITS['batch_items']:
+            return False
+        prepared = []
+        for member in members:
+            try:
+                entries = json.loads(member['payload'])['entries']
+                body = self._render(entries, member['action'], member['created'])
+                if (type(body) is not dict or set(body) != {'title', 'text'}
+                        or not all(type(value) is str for value in body.values())
+                        or len(encode_body(body)) > self.limits['batch_bytes']):
+                    raise ValueError('invalid rendered body')
+                prepared.append((member['id'], encode({'entries': entries, 'body': body}), member['created']))
+            except Exception:
+                raise ValueError('delivery rendering unavailable') from None
+        self._execute('DELETE FROM batch WHERE id=?', (first['id'],))
+        for row in prepared:
+            self._execute('INSERT INTO batch VALUES(?,?,?)', row)
+            self._execute('UPDATE receipt SET batch_id=id WHERE id=?', (row[0],))
+        return True
+
     def claim_next(self, bound_adapter, now):
         """Called with config ownership already held; descriptor has no secrets."""
         with self._lock:
@@ -1252,6 +1305,7 @@ class DeliveryStore:
                 if channel == "misp" and not b["allow_removed"]:
                     self._execute("UPDATE receipt SET state='blocked_config',error='configuration_unavailable' "
                                   "WHERE channel=? AND action='Removed' AND state<>'in_flight'", (channel,))
+                repaired = False
                 while True:
                     # Force the IP-selective predecessor index: absent ANALYZE,
                     # SQLite may prefer channel/binding/id and scan every older
@@ -1269,6 +1323,9 @@ class DeliveryStore:
                         "WHERE m.batch_id=r.id AND m.id<>r.id AND (p.batch_id IS NULL OR p.batch_id<>r.id)) "
                         "ORDER BY r.id LIMIT 1", (channel, b["binding_id"], now, revision, channel != "misp" or b["allow_removed"]))
                     if row is None:
+                        if channel == 'teams' and not repaired and self._split_unattempted_batch(b['binding_id']):
+                            repaired = True
+                            continue
                         return None
                     if row["provider_calls"] >= 4096 or (row["attempt"] >= 8 and not row["resume"]):
                         self._terminal(row, "failed", "provider_work_limit" if row["provider_calls"] >= 4096 else "attempts_exhausted", now)
