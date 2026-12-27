@@ -32133,6 +32133,9 @@
                                 "additionalProperties": true,
                                 "type": "object"
                               },
+                              "dns_error_only_active": {
+                                "type": "boolean"
+                              },
                               "ens_watch_attempt": {
                                 "additionalProperties": true,
                                 "properties": {
@@ -32349,6 +32352,13 @@
                               },
                               "managed_a_ips": {
                                 "description": "Managed A addresses only in mixed-type results. Do not treat TXT values as IPs.",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "managed_aaaa_ips": {
+                                "description": "AAAA addresses only in mixed-type results. Do not treat TXT values as IPs.",
                                 "items": {
                                   "type": "string"
                                 },

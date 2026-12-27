@@ -23,7 +23,8 @@ function environment(transport){
       get childNodes(){return this.children;},
       replaceChildren(...children){this.children=[];children.forEach(el=>this.appendChild(el));},
       appendChild(el){this.children.push(el);el.parentNode=this;},
-      append(...children){children.forEach(el=>this.appendChild(el));}, focus(){}, scrollIntoView(){},
+      append(...children){children.forEach(el=>{if(typeof el==='string')this.textContent+=el;else this.appendChild(el);});}, focus(){}, scrollIntoView(){},
+      contains(el){return this===el || this.children.some(child=>child===el || child?.contains?.(el));},
       insertBefore(el){this.appendChild(el);},
       remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(n=>n!==this);},
       querySelectorAll(){return [];}, querySelector(selector){return node(String(id)+':'+selector);},
@@ -33,7 +34,12 @@ function environment(transport){
   const context = vm.createContext({URL, URLSearchParams, Request, Response, Headers, AbortController, DOMException,
     console, Date:class extends Date {static now(){return now;}},
     location:{href:'http://localhost/dns_frontend.html',origin:'http://localhost',pathname:'/dns_frontend.html',replace:p=>redirects.push(p)},
-    document:{hidden:false,getElementById:node,querySelector:node,querySelectorAll:()=>[],createElement:()=>node(Symbol()),body:node('body'),
+    document:{hidden:false,getElementById:node,querySelector:selector=>{
+      // Only mounted details match this scoped query; do not fabricate a panel
+      // without the production-owned retire callback on an ordinary refresh.
+      const detail=/^#([^ ]+) #ipDetail$/.exec(selector);
+      return detail ? node(detail[1]).children.find(el=>el.id==='ipDetail') || null : node(selector);
+    },querySelectorAll:()=>[],createElement:()=>node(Symbol()),body:node('body'),
       addEventListener:listen},
     addEventListener:(event,fn)=>listen('window:'+event,fn),setInterval:()=>0,
     setTimeout:(fn,ms)=>{timers.set(++next,{fn,at:now+ms});return next;},clearTimeout:id=>timers.delete(id),
@@ -52,6 +58,25 @@ function environment(transport){
     await drain();
   }};
 }
+
+test('transport DOM represents absent and mounted IP details without inventing nodes', async()=>{
+  const env=environment(async()=>response(identity));
+  await env.context.TraceAuth.ready;
+  const document=env.context.document, section=env.node('ips');
+  assert.equal(document.querySelector('#ips #ipDetail'),null);
+  const panel=document.createElement('aside'); panel.id='ipDetail';
+  section.appendChild(panel);
+  assert.equal(document.querySelector('#ips #ipDetail'),panel);
+  assert.equal(document.querySelector('#validips #ipDetail'),null);
+  assert.equal(section.contains(panel),true);
+  assert.equal(panel.contains(undefined),false);
+  const notice=env.node('ips-refresh-status'); notice.textContent='Snapshot from fixture.';
+  notice.append(' Details closed.');
+  assert.equal(notice.textContent,'Snapshot from fixture. Details closed.');
+  panel.remove();
+  assert.equal(section.contains(panel),false);
+  assert.equal(document.querySelector('#ips #ipDetail'),null);
+});
 
 test('main creates one Verify view and delegates to its live browser renderers', async()=>{
   const env=environment(async()=>response(identity));

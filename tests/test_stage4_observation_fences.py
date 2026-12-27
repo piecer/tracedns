@@ -194,6 +194,7 @@ def test_legacy_cycle_fences_first_meta_projection_not_ignored_telemetry(initial
     if initial_meta in ('absent', 'empty'):
         assert old_reduced['domain_meta'] == {}
         assert new_reduced['domain_meta'] == {'a.test': {
+            'dns_error_only_active': False,
             'nxdomain_active': False, 'nxdomain_since': 0,
             'nxdomain_first_seen': 0, 'nxdomain_cleared_ts': 0,
         }}
