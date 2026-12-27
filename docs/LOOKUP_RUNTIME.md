@@ -23,6 +23,20 @@ they are not the production scheduling path.
   controllers instead of expanding a whole scan into futures. Each dispatched
   ticket has one mailbox. Completed-but-unconsumed and overdue-running tickets
   still occupy physical capacity.
+- Target admission also limits each scan's **unsettled** ready/running window to
+  twice the effective provider-worker limit, capped at 16. While a force envelope
+  shares a full scan, the existing per-class caps further limit the full window
+  to 12 and the force window to four. Excess target descriptors remain behind
+  the lazy cursor without a deadline until admitted; running targets count
+  against this window, so controller dispatch does not eagerly refill a large
+  timed backlog. Lowering a limit defers refill rather than reclaiming admitted
+  work or rebasing its deadline. At one worker, a full-only scan has at most two unsettled
+  targets, rather than aging all 16 before the healthy tail can run.
+  Logical completion/expiry releases admission allowance, **not** physical
+  worker/controller slots. A wedged worker therefore still allows the finite
+  cursor to settle incomplete in bounded-size waves; it never gains replacement
+  workers. This can lengthen an unavailable scan, and does not guarantee complete
+  coverage for targets whose own provider traversal exceeds their original budget.
 - Monotonic logical provider budgets are DNS 5 seconds, ENS 30 seconds, SNS 20
   seconds, RPC 35 seconds, and DHT's configured duration plus 5 seconds. Target eligibility ends
   75 seconds after ready-queue admission, including time waiting for capacity.

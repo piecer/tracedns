@@ -355,8 +355,15 @@ class LookupRuntime:
                     # Reserve four ready entries for an arriving force envelope.
                     for scan in reversed(scans):
                         limit = (4 if scan is force else 12) if force is not None else 16
+                        # Keep the timed window proportional to service capacity,
+                        # counting running controllers as well as ready entries.
+                        # Excess targets remain untimed behind the lazy cursor.
+                        # Logical settlement releases this window, not physical
+                        # worker custody: even wedged slots cannot hold it forever.
+                        window = min(limit, 2 * self.max_workers)
                         queued = sum(item.scan is scan for item in self.targets)
-                        while not scan.exhausted and len(self.targets) < 16 and queued < limit:
+                        while (not scan.exhausted and len(self.targets) < 16
+                               and queued < limit and scan.pending < window):
                             try:
                                 args = next(scan.iterator)
                             except StopIteration:

@@ -232,8 +232,8 @@ def test_unchanged_wait_return_does_not_rebroadcast(tmp_path, monkeypatch, peers
 
 def test_real_provider_and_target_transitions_refill_and_retire(tmp_path, monkeypatch):
     # One worker holds its first consumed mailbox; the third provider must not
-    # dispatch until physical retirement. One beyond the target queue cap proves
-    # refill while the first durable consumer remains blocked.
+    # dispatch until physical retirement. Only two targets enter the timed window
+    # while persistence is blocked; releasing it must refill through all 17.
     domains = [f'wakeup-{index}.example' for index in range(17)]
     with owned(tmp_path, domains=domains, servers=['one', 'two', 'three'],
                clock=MonotonicClock()) as owner:
@@ -257,13 +257,26 @@ def test_real_provider_and_target_transitions_refill_and_retire(tmp_path, monkey
             dispatched.release()
             return success(domain, server)
 
+        # Retain the finite fixture's admitted identities: lazy retirement must
+        # not let Python reuse an object ID and merge distinct trace entries.
+        observed_targets = {}
+        snapshot_state = state
+        def retain_target_identity(runtime):
+            for work in runtime.targets:
+                observed_targets[id(work)] = work
+            return snapshot_state(runtime)
+
+        monkeypatch.setattr(sys.modules[__name__], 'state', retain_target_identity)
         monkeypatch.setattr(engine, 'persist_history_entry', delayed)
         monkeypatch.setattr(engine, 'collect_snapshot', collect)
         thread = owner.scan()
         assert entered.wait(2)
-        assert wait_for(lambda: len({target[0] for origin, s in list(owner.observer.trace)
-                                    if origin == 'run_scan' for target in s[2]}) == len(domains))
         with app.lookup.condition:
+            assert len(app.lookup.targets) + len(app.lookup.active_targets) == 2
+            blocked_trace = list(owner.observer.trace)
+            assert len({target[0] for origin, s in blocked_trace
+                        if origin == 'run_scan' for target in s[2]}) == 2
+            assert all(len(s[2]) + len(s[3]) <= 2 for _, s in blocked_trace)
             assert len(app.lookup.active_providers) == 1 and len(calls) == 1
             work = app.lookup.active_providers[0]
             assert work.done and not work.consumed and work.key in app.lookup.singleflight
@@ -285,6 +298,10 @@ def test_real_provider_and_target_transitions_refill_and_retire(tmp_path, monkey
         assert len(calls) == len(domains) * 3 and len(set(calls)) == len(calls)
         assert not app.lookup.singleflight and not app.lookup.provider_queue and not app.lookup.targets
         trace = list(owner.observer.trace)
+        ready_ids = {target[0] for origin, s in trace if origin == 'run_scan' for target in s[2]}
+        assert len(ready_ids) == len(domains)
+        assert {observed_targets[ident].kwargs['target_lease'].name
+                for ident in ready_ids} == set(domains)
         # Notifications must accompany real queue removal, not just eventual
         # progress after a fallback poll. Payload snapshots bind actual ownership.
         provider_dequeues = [s for origin, s in trace if origin == '_take_provider']
