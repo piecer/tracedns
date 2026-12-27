@@ -234,7 +234,7 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
             if isinstance(key, str) and re.fullmatch(r'[0-9a-f]{64}', key):
                 agg_entry['dht_public_keys'].add(key)
                 agg_entry['dht_targets'].add(hashlib.sha1(bytes.fromhex(key)).hexdigest())
-        record_types = sorted(list(agg_entry['record_types']))
+        record_types = sorted(agg_entry['record_types'])
         if len(record_types) == 1:
             domain_type = record_types[0]
         elif not record_types:
@@ -242,56 +242,58 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
         else:
             domain_type = 'MIXED'
 
+        row = {
+            'type': domain_type,
+            'record_types': record_types,
+            'values': sorted(agg_entry['values']),
+            'decoded_ips': sorted(agg_entry['decoded_ips']),
+            'decoded_endpoints': sorted(agg_entry['decoded_endpoints']),
+            'servers': sorted(agg_entry['servers']),
+            'server_count': len(agg_entry['servers']),
+            'ts': int(agg_entry['ts'] or 0),
+            'txt_decodes': sorted(agg_entry['txt_decodes']),
+            'a_decodes': sorted(agg_entry['a_decodes']),
+            'a_xor_keys': sorted(agg_entry['a_xor_keys']),
+            'ens_text_keys': sorted(agg_entry['ens_text_keys']),
+            'ens_decodes': sorted(agg_entry['ens_decodes']),
+            'ens_xor_bytes': sorted(agg_entry['ens_xor_bytes']),
+            'ens_options': sorted(agg_entry['ens_options']),
+            'sns_record_keys': sorted(agg_entry['sns_record_keys']),
+            'sns_decodes': sorted(agg_entry['sns_decodes']),
+            'sns_options': sorted(agg_entry['sns_options']),
+            'method_summary': '-',
+        }
         method_parts = []
         if agg_entry['txt_decodes']:
-            method_parts.append('TXT:' + ','.join(sorted(agg_entry['txt_decodes'])))
+            method_parts.append('TXT:' + ','.join(row['txt_decodes']))
         if agg_entry['a_decodes']:
-            a_method = 'A:' + ','.join(sorted(agg_entry['a_decodes']))
+            a_method = 'A:' + ','.join(row['a_decodes'])
             if agg_entry['a_xor_keys']:
-                a_method += f" ({','.join(sorted(agg_entry['a_xor_keys']))})"
+                a_method += f" ({','.join(row['a_xor_keys'])})"
             method_parts.append(a_method)
         if agg_entry['ens_text_keys']:
-            ens_method = 'ENS:' + ','.join(sorted(agg_entry['ens_text_keys']))
+            ens_method = 'ENS:' + ','.join(row['ens_text_keys'])
             if agg_entry['ens_decodes']:
-                ens_method += f" / decode:{','.join(sorted(agg_entry['ens_decodes']))}"
+                ens_method += f" / decode:{','.join(row['ens_decodes'])}"
             if agg_entry['ens_options']:
-                ens_method += f" / options:{'|'.join(sorted(agg_entry['ens_options']))}"
+                ens_method += f" / options:{'|'.join(row['ens_options'])}"
             elif agg_entry['ens_xor_bytes']:
-                ens_method += f" / xor:{','.join(sorted(agg_entry['ens_xor_bytes']))}"
+                ens_method += f" / xor:{','.join(row['ens_xor_bytes'])}"
             method_parts.append(ens_method)
         if agg_entry['sns_record_keys']:
-            sns_method = 'SNS:' + ','.join(sorted(agg_entry['sns_record_keys']))
+            sns_method = 'SNS:' + ','.join(row['sns_record_keys'])
             if agg_entry['sns_decodes']:
-                sns_method += f" / decode:{','.join(sorted(agg_entry['sns_decodes']))}"
+                sns_method += f" / decode:{','.join(row['sns_decodes'])}"
             if agg_entry['sns_options']:
-                sns_method += f" / options:{'|'.join(sorted(agg_entry['sns_options']))}"
+                sns_method += f" / options:{'|'.join(row['sns_options'])}"
             method_parts.append(sns_method)
 
         if 'DHT' in record_types:
             method_parts.append('DHT: signed DNS (BEP44)')
         if 'RPC' in record_types:
             method_parts.append('RPC: Polygon / AES-128-GCM')
-        data_agg[d] = {
-            'type': domain_type,
-            'record_types': record_types,
-            'values': sorted(list(agg_entry['values'])),
-            'decoded_ips': sorted(list(agg_entry['decoded_ips'])),
-            'decoded_endpoints': sorted(list(agg_entry['decoded_endpoints'])),
-            'servers': sorted(list(agg_entry['servers'])),
-            'server_count': len(agg_entry['servers']),
-            'ts': int(agg_entry['ts'] or 0),
-            'txt_decodes': sorted(list(agg_entry['txt_decodes'])),
-            'a_decodes': sorted(list(agg_entry['a_decodes'])),
-            'a_xor_keys': sorted(list(agg_entry['a_xor_keys'])),
-            'ens_text_keys': sorted(list(agg_entry['ens_text_keys'])),
-            'ens_decodes': sorted(list(agg_entry['ens_decodes'])),
-            'ens_xor_bytes': sorted(list(agg_entry['ens_xor_bytes'])),
-            'ens_options': sorted(list(agg_entry['ens_options'])),
-            'sns_record_keys': sorted(list(agg_entry['sns_record_keys'])),
-            'sns_decodes': sorted(list(agg_entry['sns_decodes'])),
-            'sns_options': sorted(list(agg_entry['sns_options'])),
-            'method_summary': ' / '.join(method_parts) if method_parts else '-',
-        }
+        row['method_summary'] = ' / '.join(method_parts) if method_parts else '-'
+        data_agg[d] = row
         if domain_type == 'MIXED' and 'A' in record_types:
             # The combined values array can include arbitrary TXT strings.
             data_agg[d]['managed_a_ips'] = sorted(managed_a)

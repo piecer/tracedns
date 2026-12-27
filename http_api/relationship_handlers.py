@@ -43,6 +43,14 @@ except ModuleNotFoundError as exc:
     presentation = import_module("tracedns.tracedns.relationship_presentation")
 
 try:
+    from tracedns.csp import classify_csp as _classify_csp
+except ModuleNotFoundError as exc:
+    if exc.name != "tracedns.csp":
+        raise
+    from importlib import import_module
+    _classify_csp = import_module("tracedns.tracedns.csp").classify_csp
+
+try:
     from vt_lookup import (
         apply_runtime_config as apply_vt_runtime_config,
         begin_cache_batch,
@@ -872,31 +880,6 @@ def _validate_relationship_request(data: Any) -> Tuple[List[str], List[str]]:
     return valid_ips, invalid
 
 
-def _classify_csp(as_owner: Any) -> Dict[str, Any]:
-    """Best-effort CSP classifier (mirrors logic used in ip list analysis)."""
-    owner_txt = str(as_owner or "").strip()
-    ltxt = owner_txt.lower()
-    if not ltxt:
-        return {"csp": "other", "csp_label": "Other/Unknown", "csp_major": False}
-
-    csp_rules = [
-        ("amazon", "Amazon AWS", True, ("amazon", "amazon.com", "aws")),
-        ("google", "Google Cloud", True, ("google", "gcp", "google cloud")),
-        ("microsoft", "Microsoft Azure", True, ("microsoft", "azure")),
-        ("cloudflare", "Cloudflare", True, ("cloudflare",)),
-        ("oracle", "Oracle Cloud", True, ("oracle", "oci")),
-        ("alibaba", "Alibaba Cloud", True, ("alibaba", "aliyun")),
-        ("tencent", "Tencent Cloud", True, ("tencent",)),
-        ("akamai", "Akamai/Linode", False, ("akamai", "linode")),
-        ("digitalocean", "DigitalOcean", False, ("digitalocean",)),
-        ("ovh", "OVHcloud", False, ("ovh", "ovhcloud")),
-    ]
-    for csp_id, label, major, needles in csp_rules:
-        if any(n in ltxt for n in needles):
-            return {"csp": csp_id, "csp_label": label, "csp_major": bool(major)}
-    return {"csp": "other", "csp_label": "Other/Unknown", "csp_major": False}
-
-
 def _normalize_owner(owner: Any) -> str:
     s = str(owner or "").strip().lower()
     if not s:
@@ -1218,6 +1201,20 @@ def _relationship_features(valid_ips, *, ip_scope_metadata, vt_enabled, vt_repor
         })
     country_summary.sort(key=lambda x: (-int(x.get("ip_count") or 0), -int(x.get("malicious_ips") or 0), str(x.get("country") or "")))
     return ip_features, ip_similarity_context, country_summary
+
+
+def _restricted_evidence(evidence):
+    sanitized_evidence = []
+    for item in evidence:
+        sanitized_item = dict(item) if isinstance(item, dict) else item
+        if (
+            isinstance(sanitized_item, dict)
+            and sanitized_item.get("type")
+            in {"shared_misp_event", "shared_misp_campaign"}
+        ):
+            sanitized_item["value"] = "[restricted]"
+        sanitized_evidence.append(sanitized_item)
+    return sanitized_evidence
 
 
 def handle_ip_relationship_analysis(
@@ -1602,30 +1599,12 @@ def handle_ip_relationship_analysis(
         export_pairs = []
         for pair in kept:
             sanitized_pair = dict(pair)
-            sanitized_evidence = []
-            for item in pair.get("evidence") or []:
-                sanitized_item = dict(item) if isinstance(item, dict) else item
-                if (
-                    isinstance(sanitized_item, dict)
-                    and sanitized_item.get("type")
-                    in {"shared_misp_event", "shared_misp_campaign"}
-                ):
-                    sanitized_item["value"] = "[restricted]"
-                sanitized_evidence.append(sanitized_item)
+            sanitized_evidence = _restricted_evidence(pair.get("evidence") or [])
             sanitized_pair["evidence"] = sanitized_evidence
             raw_assessment = pair.get("assessment")
             if isinstance(raw_assessment, dict):
                 sanitized_assessment = dict(raw_assessment)
-                assessment_evidence = []
-                for item in raw_assessment.get("evidence") or []:
-                    sanitized_item = dict(item) if isinstance(item, dict) else item
-                    if (
-                        isinstance(sanitized_item, dict)
-                        and sanitized_item.get("type")
-                        in {"shared_misp_event", "shared_misp_campaign"}
-                    ):
-                        sanitized_item["value"] = "[restricted]"
-                    assessment_evidence.append(sanitized_item)
+                assessment_evidence = _restricted_evidence(raw_assessment.get("evidence") or [])
                 sanitized_assessment["evidence"] = assessment_evidence
                 sanitized_pair["assessment"] = sanitized_assessment
             export_pairs.append(sanitized_pair)
