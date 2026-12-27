@@ -100,11 +100,24 @@ available; a decoded address is not proof of infection or reachability.
   managed IPs** counts distinct addresses on this page. **Targets with IPs**
   counts rows with at least one managed address against all rows on this page,
   including retained results; it does not measure DNS success or reachability.
-  Raw non-address records are not IPs. Mixed results without reliable attribution
-  use decoded IPs only. The selected detail still shows the raw observations.
+  Raw non-address records are not IPs. Mixed results use separately attributed
+  `managed_a_ips` and `managed_aaaa_ips` plus decoded IPs; older mixed text/address
+  results without attribution use decoded IPs only. Pure A/AAAA combinations can
+  use their address values. IP-shaped TXT strings are never promoted. The selected
+  detail still shows the raw observations.
   **Status read (browser)** is not an observation timestamp.
 - All-IP and Valid-IP counts belong to their last accepted reads. Valid means
   syntactically valid, not safe. The recent-time filter belongs to Valid IPs.
+- A newly accepted changed All-IP/Valid-IP page closes open IP details, including
+  timestamp-only changes, removals and pagination. A visible page-status notice
+  asks for re-selection. Focus within the retired panel returns to that IP's new
+  Details button, or the view heading if absent; focus elsewhere is not stolen.
+  An explicit unchanged response preserves the live panel; failed/preparing reads
+  retain the prior page and its existing stale/pending status.
+- Status retains last-good DNS values after transport-only failures but labels
+  them **Latest attempts failed · retained data**. The results metadata boolean
+  `dns_error_only_active` carries this warning through raw/aggregate and prepared
+  reads. A subsequent successful observation clears it; it is not NXDOMAIN.
 - Retained occurrence counts are not independent DNS queries, infections or
   incidents. Domain Analysis evidence and AS/country summaries are page-scoped;
   lifecycle status is domain-wide. A domain can span server pages.

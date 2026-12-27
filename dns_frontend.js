@@ -131,6 +131,7 @@ function completePreparedRender(owner){
   const j = owner.payload || {};
   updatePreparedPage(owner.section, j.page);
   preparedStatus(owner);
+  if(!j.unchanged) document.querySelector('#'+owner.section+' #ipDetail')?.retire();
   owner.feedbackScope?.succeed(owner.feedback);
   const status = document.getElementById(owner.section + '-refresh-status');
   preparedViews.set(owner.section, {url:owner.url, version:j.view_version || null, page:j.page, status:status ? status.textContent : ''});
@@ -3853,7 +3854,9 @@ function managedIpsForResult(info){
   if(type === 'MIXED' && info.record_types?.length && info.record_types.every(t => t === 'A' || t === 'AAAA')){
     return values.concat(decoded);
   }
-  if(type === 'MIXED' && Array.isArray(info.managed_a_ips)) return [...new Set([...info.managed_a_ips, ...decoded])];
+  if(type === 'MIXED') return [...new Set([
+    ...(Array.isArray(info.managed_a_ips) ? info.managed_a_ips : []),
+    ...(Array.isArray(info.managed_aaaa_ips) ? info.managed_aaaa_ips : []), ...decoded])];
   return decoded;
 }
 
@@ -4372,6 +4375,13 @@ function openIpDetail(section, item, opener){
   item = accepted.item.value;
   document.getElementById('ipDetail')?.remove();
   const panel = viewNode('aside'); panel.id='ipDetail'; panel.className='selection-detail';
+  panel.retire = () => {
+    const restore = panel.contains(document.activeElement);
+    const target = tbody._preparedRows?.get(item.ip)?.row.querySelector('button') || document.querySelector('#'+section+' h3');
+    panel.remove();
+    document.getElementById(section+'-refresh-status')?.append(' IP details closed after page update; select Details to inspect this page.');
+    if(restore && getActiveSectionId() === section && target){ target.tabIndex = target.tagName === 'BUTTON' ? 0 : -1; target.focus(); }
+  };
   const current = () => panel.isConnected && opener.isConnected && getActiveSectionId() === section &&
     !window.TraceAuth?.accessInvalidated && tbody._preparedRows?.get(item.ip)?.row === row;
   const heading = viewNode('h4',item.ip); heading.tabIndex=-1;

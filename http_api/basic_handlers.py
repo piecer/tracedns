@@ -91,6 +91,7 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
             data[d] = {}
 
         managed_a = set()
+        managed_aaaa = set()
         agg_entry = {
             'record_types': set(),
             'values': set(),
@@ -211,6 +212,8 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
             agg_entry['record_types'].add(rtype)
             if rtype == 'A':
                 managed_a.update(values)
+            elif rtype == 'AAAA':
+                managed_aaaa.update(values)
             agg_entry['values'].update(values)
             agg_entry['decoded_ips'].update(decoded_ips)
             agg_entry['decoded_endpoints'].update(decoded_endpoints)
@@ -292,6 +295,8 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
         if domain_type == 'MIXED' and 'A' in record_types:
             # The combined values array can include arbitrary TXT strings.
             data_agg[d]['managed_a_ips'] = sorted(managed_a)
+        if domain_type == 'MIXED' and 'AAAA' in record_types:
+            data_agg[d]['managed_aaaa_ips'] = sorted(managed_aaaa)
         if domain_type == 'ENS' and len(m) == 1 and agg_entry['ens_decodes'] == {RECORD_METHOD}:
             data_agg[d]['record_state'] = next(iter(m.values()))['record_state']
         if domain_type == 'ENS' and agg_entry['ens_decodes'] == {WATCH_METHOD}:
@@ -320,6 +325,7 @@ def _build_results_payload(current_results: Dict[str, Any], history_meta_map: Di
         if not isinstance(meta, dict) or not meta:
             continue
         domain_meta[d] = {
+            'dns_error_only_active': bool(meta.get('dns_error_only_active', False)),
             'nxdomain_active': bool(meta.get('nxdomain_active', False)),
             'nxdomain_since': int(meta.get('nxdomain_since') or 0) if meta.get('nxdomain_since') else 0,
             'nxdomain_first_seen': int(meta.get('nxdomain_first_seen') or 0) if meta.get('nxdomain_first_seen') else 0,

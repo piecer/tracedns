@@ -402,11 +402,13 @@ HISTORY = obj({'current': SERVER_MAP, 'events': {'type': 'array', 'items': obj({
 })}})
 AGGREGATE = obj({
     'managed_a_ips': {**STRINGS, 'description': 'Managed A addresses only in mixed-type results. Do not treat TXT values as IPs.'},
+    'managed_aaaa_ips': {**STRINGS, 'description': 'AAAA addresses only in mixed-type results. Do not treat TXT values as IPs.'},
     'type': STRING, 'record_types': STRINGS, 'ts': INTEGER, 'servers': STRINGS,
     'values': STRINGS, 'decoded_ips': STRINGS, 'decoded_endpoints': STRINGS, 'method_summary': STRING,
     'ens_watch': WATCH, 'record_state': RECORD_STATE, 'dht_sequences': STRINGS, 'dht_record': OBJECT, 'rpc_record': OBJECT,
 }, ('type', 'values', 'decoded_ips', 'ts'))
 DOMAIN_META = obj({
+    'dns_error_only_active': BOOLEAN,
     'nxdomain_active': BOOLEAN, 'dht_observation': OBJECT, 'rpc_observation': OBJECT,
     'ens_watch_attempt': obj({'status': {'enum': ['ok', 'error']}, 'observed_at': INTEGER,
                               'reason': NULLABLE_STRING}, ('status', 'observed_at', 'reason')),
