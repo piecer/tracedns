@@ -386,12 +386,12 @@ def test_legacy_none_diagnostics_and_fetch_seam(cache, monkeypatch, cache_only):
 
 
 @pytest.mark.parametrize("deadline", [None, "bounded"], ids=["legacy", "deadline"])
-@pytest.mark.parametrize("outcome", ["failure", "success", "stale-fallback"])
+@pytest.mark.parametrize("outcome", ["failure", "success", "expired-cache"])
 def test_follower_diagnostics_match_return_without_replacing_owner(cache, monkeypatch, deadline, outcome):
     entered, waiting, release = threading.Event(), threading.Event(), threading.Event()
     calls = []
     report = {"malicious": 0} if outcome == "success" else None
-    stale = {"malicious": 1} if outcome == "stale-fallback" else None
+    stale = {"malicious": 1} if outcome == "expired-cache" else None
     if stale is not None:
         vt._CACHE["8.8.8.8"] = {"fetched_at": int(time.time()) - vt.CACHE_TTL - 1, "report": stale}
 
@@ -425,9 +425,9 @@ def test_follower_diagnostics_match_return_without_replacing_owner(cache, monkey
         finally:
             release.set()
         assert owner.result(1) is report
-        # Legacy followers read the cache, including a stale report after failure;
-        # deadline followers instead return the completed flight's own result.
-        expected = stale if deadline is None and stale is not None else report
+        # Both follower paths report their joined attempt. Retaining an expired
+        # cache entry must not turn that attempt's failure into success.
+        expected = report
         assert follower.result(1) is expected
 
     assert flight.is_set() and not vt._CACHE_INFLIGHT
