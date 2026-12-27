@@ -478,7 +478,6 @@ def _serialized(method):
                         shell._lease = self._lease
                         self._lease = None
                         self.result = None
-                        self._phase = 2
                         self.status = 'taken'
                         self._dependencies = ()
                         if b._active is self:
@@ -637,7 +636,6 @@ class Builder(_SerialOwner):
         try:
             self._dependencies = ()
             self._pinned = []
-            self._phase = 0
             self.result = self.finalize_gen = self.catalog = None
             self.frames = [((), 0, False, False)]
             self.found = set()
@@ -1011,7 +1009,6 @@ class Builder(_SerialOwner):
         plan = Plan(self.token, self.plan.replacements, self.visits, self.secret_bytes, self.metadata_peak)
         handle = OwnedPlan(plan, None, _MINT)
         self.result = handle
-        self._phase = 1
         plan = None
         self.cleanup(False)
         return handle
@@ -1159,7 +1156,6 @@ class _Operation(_SerialOwner):
         try:
             self._dependencies = ()
             self._pinned = [None, None] if type(self) is Projector else [None]
-            self._phase = 0
             self.result = None
             self.gen = None
             self.output_cap = 1048576
@@ -1231,7 +1227,6 @@ class _Operation(_SerialOwner):
         if type(handle) is OwnedPayload:
             handle._output_cap = self.output_cap
         self.result = handle
-        self._phase = 1
         self._clear(False)
         return handle
 
@@ -1269,7 +1264,6 @@ class _Admission(_Operation):
     def _initialize_control(self):
         self._dependencies = ()
         self._pinned = []
-        self._phase = 0
         self.result = self.gen = None
         self.steps = self.slices = self.nodes = 0
         self.max_slice_s = 0

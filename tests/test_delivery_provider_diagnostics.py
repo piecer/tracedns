@@ -9,6 +9,7 @@ import pytest
 
 from monitor.delivery_adapters import result
 from monitor.delivery_types import provider_result
+from tests.test_delivery_adapters_steps import Response as BaseResponse, Transport
 
 
 DEFAULT = {
@@ -71,34 +72,15 @@ def test_exact_counter_boundaries_are_retained(value):
     assert provider_result(dict(result('acked'), diagnostic=detail))['state'] == 'acked'
 
 
-class Response:
+class Response(BaseResponse):
     def __init__(self, body=None, *, status=200, raw=None, headers=None):
-        self.status_code = status
-        self.headers = headers or {}
-        self.raw = json.dumps(body).encode() if raw is None else raw
-        self.closed = False
+        super().__init__(body, status=status, raw=raw, headers=headers)
         self.reads = 0
 
     def iter_content(self, chunk_size):
         for start in range(0, len(self.raw), chunk_size):
             self.reads += 1
             yield self.raw[start:start + chunk_size]
-
-    def close(self):
-        self.closed = True
-
-
-class Transport:
-    def __init__(self, *responses):
-        self.responses = list(responses)
-        self.calls = []
-
-    def request(self, method, url, **kwargs):
-        self.calls.append((method, url, kwargs))
-        response = self.responses.pop(0)
-        if isinstance(response, Exception):
-            raise response
-        return response
 
 
 def configured(transport, channel='teams'):

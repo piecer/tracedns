@@ -90,13 +90,19 @@ def _send_versioned(handler, payload, qs):
     handler.wfile.write(body)
 
 
-def _project_page(data, metadata, kind, qs, offset, limit):
+def _project_page(data, metadata, kind, qs, offset, limit, *, selection=None):
+    # One immutable publication/query per serve_prepared request, not a shared cache.
+    if selection is None:
+        selection = {}
     payload = {'snapshot': metadata}
     query = str(qs.get('q', [''])[0]).strip().lower()
     if kind == 'results':
-        keys = data['result_keys'] if 'result_keys' in data else sorted(data['results']['results_agg'])
-        if query:
-            keys = [key for key in keys if query in key.lower()]
+        if 'keys' not in selection:
+            keys = data['result_keys'] if 'result_keys' in data else sorted(data['results']['results_agg'])
+            if query:
+                keys = [key for key in keys if query in key.lower()]
+            selection['keys'] = keys
+        keys = selection['keys']
         total = len(keys)
         keys = keys[offset:offset + limit]
         for field in ('results_agg', 'domain_meta', 'results'):
@@ -122,15 +128,18 @@ def _project_page(data, metadata, kind, qs, offset, limit):
             payload['page'] = _page(offset, limit, len(page), total, 'ips')
             payload['all_ips_total_count'] = len(data['ips'])
         else:
-            rows = data['domains']
-            prefix = data.get('domain_prefix')
-            if query:
-                rows = [row for row in rows if query in row['domain'].lower()]
-                prefix = None
-            if prefix is None:
-                prefix = [0]
-                for row in rows:
-                    prefix.append(prefix[-1] + max(1, len(row['ip_rows'])))
+            if 'domains' not in selection:
+                rows = data['domains']
+                prefix = data.get('domain_prefix')
+                if query:
+                    rows = [row for row in rows if query in row['domain'].lower()]
+                    prefix = None
+                if prefix is None:
+                    prefix = [0]
+                    for row in rows:
+                        prefix.append(prefix[-1] + max(1, len(row['ip_rows'])))
+                selection['domains'] = rows, prefix
+            rows, prefix = selection['domains']
             page, displayed = _domain_page(rows, prefix, offset, limit)
             payload.update(domains=page, include_vt=include_vt, domains_total_count=len(rows))
             payload['page'] = _page(offset, limit, displayed, prefix[-1], 'ip_rows')
@@ -156,12 +165,13 @@ def serve_prepared(handler, model, enrichment, kind, qs):
         reserve = 8192 * candidate['page']['displayed'] if include_vt else 0
         return len(_encode(handler, candidate)[1]) + reserve + 4096 <= MAX_RESPONSE_BYTES
 
-    payload = _project_page(data, metadata, kind, qs, offset, limit)
+    selection = {}
+    payload = _project_page(data, metadata, kind, qs, offset, limit, selection=selection)
     if not fits(payload):
         low, high, best = 0, payload['page']['displayed'] - 1, None
         while low < high:
             middle = (low + high + 1) // 2
-            candidate = _project_page(data, metadata, kind, qs, offset, middle)
+            candidate = _project_page(data, metadata, kind, qs, offset, middle, selection=selection)
             if fits(candidate):
                 low, best = middle, candidate
             else:
