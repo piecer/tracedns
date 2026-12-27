@@ -1,0 +1,41 @@
+{
+  "status": "PASS_WITH_DOCUMENTED_SCOPE_LIMITS",
+  "base_head": "6a8f4ac40ef44afda43a6b8c979bca94ae194eb9",
+  "branch": "master",
+  "committed_or_staged": false,
+  "review_document": "REPOSITORY_REVIEW_2026-12-27.ko.md",
+  "verified_input_manifest_sha256": "874da73b859ac999832a4e50393cad1dcd894a938bec70f065ecef639d2ab389",
+  "verified_input_files": 711,
+  "reviewed_changed_input_files": 24,
+  "original_source_matches_tested_snapshot": true,
+  "generated_result_artifact_not_test_input": true,
+  "results": {
+    "make_test": {"exit_code": 0, "passed": 7781, "failed": 0, "skipped": 3, "subtests_passed": 26, "warnings": 5},
+    "browser_e2e": {"exit_code": 0, "passed": 221, "failed": 0, "skipped": 0},
+    "make_lint": {"exit_code": 0, "maintainability_contracts_passed": 18},
+    "independent_reviews": "All six fixes and the final retained-test adjustments passed independent review",
+    "skip_reason": "Three input_close cases do not apply to Builder phases without an input handle"
+  },
+  "fixed": [
+    "VT joined-flight result and diagnostics consistency",
+    "Teams cross-cycle FIFO batch deadlock and provably never-attempted recovery",
+    "Healthy-tail lookup starvation through capacity-aware lazy admission",
+    "Retained DNS data latest-attempt failure warning projection",
+    "Stale open IP detail retirement and focus ownership",
+    "Mixed AAAA attribution without promoting IP-shaped TXT"
+  ],
+  "limitations": [
+    "The dedicated HTTP/API/auth/local-AI audit was interrupted; comprehensive security review is incomplete",
+    "No live external-provider, production-service or deployment acceptance",
+    "Potentially sent legacy batches are not automatically rebatched",
+    "Unresponsive-provider scans may take longer; deadlines and physical worker limits are unchanged"
+  ],
+  "environment": "Private Python/tool/browser environment; loopback-only network; private fixture mount preserves custody checks. Original venv, host settings, services and unrelated untracked files were not changed.",
+  "detailed_receipt": "/home/piecer/.hermes/cache/scratch/tracedns-review-t1cecu61/final-verification.json",
+  "evidence_directory": "/home/piecer/.hermes/cache/scratch/tracedns-review-t1cecu61",
+  "test_log": "final-v2-test.log",
+  "test_junit": "final-v2-test.xml",
+  "e2e_log": "final-v2-e2e.log",
+  "e2e_junit": "final-v2-e2e.xml",
+  "lint_log": "final-v2-lint.log"
+}
