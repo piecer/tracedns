@@ -121,9 +121,15 @@ available; a decoded address is not proof of infection or reachability.
 - Retained occurrence counts are not independent DNS queries, infections or
   incidents. Domain Analysis evidence and AS/country summaries are page-scoped;
   lifecycle status is domain-wide. A domain can span server pages.
+  Direct AAAA answers count as resolved IPv6 evidence, not new VT or delivery
+  inputs. A nonempty TXT answer can resolve without any decoded IP. Absent VT
+  counts display as `unknown`; only measured zeroes display as `0/0`.
 - Global substring search and the cached current-page domain selector are
   different operations. Prepared pages follow server-provided offsets, including
   byte-short pages. They do not automatically collect the whole dataset.
+  Changing a query disables navigation on retained rows until a matching page
+  is accepted. An empty page after a data change displays `0-0` even when its
+  offset is nonzero; use Previous to follow the server's return offset.
 - Legacy IP downloads retain their first-5,000-row limit and do not inherit the
   Valid-IP recent-time/validity filter. Raw download links are explicit, not an
   automatic fallback from a failed prepared read.
@@ -186,6 +192,11 @@ Acceptance means admission, not completed resolution. **Send real Teams test**
 and target-scoped resend remain separate explicit actions with their existing
 warnings and permissions. Domain Analysis removal requires Manage mode and
 confirmation; leaving the view closes management and clears its selection.
+Removal uses the accepted page's configuration revision. A different revision
+or a target no longer eligible on the accepted page requires a fresh selection.
+If multiple saved rows represent a selected identity, removal stops before
+the write so that deleting the visible row cannot activate a hidden duplicate.
+In Settings, clearing a saved name cannot remove the row: use Remove explicitly.
 
 ## Analysis interaction and cancellation
 
