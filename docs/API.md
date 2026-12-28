@@ -324,6 +324,12 @@ Timeout/transport error 후에는 전송됐을 수도 있으므로 Teams를 확�
 구성원은 명시적으로 승인한 서버의 부분집합이어야 한다. 그룹 필드가 없는 기존 DNS는 계속
 이름 기준으로 첫 행만 사용한다. 이력을 보존하려면 기존 행을 바꾸는 대신 새 행을 추가한다.
 
+그룹 없는 일반 DNS 대상을 설정 API로 수정할 때 대소문자와 끝 점만 다른 이름은
+기존 표기와 이력 키를 유지한다. 같은 키에서 레코드 유형이 바뀌면 새 변경 이벤트의
+`type`은 변경 후 유형이며, 확인 가능한 이전 유형은 `old.type`에 기록한다. IP 목록과
+상세 조회는 양쪽의 유형을 따로 판정한다. 유형 표기가 없는 과거 이력은 이벤트 유형을
+그대로 사용한다. 원문 TXT가 IP 형식이어도 A 응답으로 간주하지 않는다.
+
 `/resolve`의 `domains[]`에서는 저장된 그룹의 `resolver_servers`를 생략할 수 있다.
 요청의 최상위 `servers`로 뷰를 좁히려면 선택한 모든 뷰에 속하는 서버만 지정한다.
 `/domain-precheck`는 뷰를 지원하지 않는다. `/history`는 `[DNS:유형:그룹]`이 포함된 저장 이름을
@@ -445,6 +451,8 @@ per-target rebaseline versus absence readiness, and legacy UI compatibility.
 background 모드를 사용하여 외부 VT 통신/캐시 파일 저장을 기다리지 않는다.
 응답에는 현재 준비된 VT 정보와 `enrichment` 상태가 포함되며, HTTP 200은
 모든 외부 조회의 완료를 뜻하지 않는다. 다음 갱신에서 완료된 정보가 나타난다.
+백그라운드 VT 보고서가 없거나 카운터가 빠진 것은 0건이 아니다. 웹에서는 해당 값을
+`unknown`으로 표시하며, 조회를 끈 경우는 `off`로 구별한다.
 `include_vt=0`은 background 모드에서도 외부 조회를 등록하지 않는다.
 `include_vt=1`은 기존과 동일하게 operator/admin, CSRF, 감사 기록이 필요하다.
 VT 작업의 실행/대기/보관에는 상한이 있으며 한도 초과 항목은 다음 요청에서
@@ -471,6 +479,9 @@ VT 작업의 실행/대기/보관에는 상한이 있으며 한도 초과 항목
   `ip_rows_total`, `ip_rows_offset`, `ip_rows_truncated`가 범위를 나타낸다.
   이 모드의 `resolved_ips`, `decoded_ips`, AS 요약은 해당 페이지의 부분 집합이다.
   `resolving` 등 도메인 상태는 전체 관측 기준이다.
+  현재 응답이 있는 TXT·MX 등은 관리 IP가 없어도 `resolving=true`일 수 있다.
+  AAAA 주소는 분석 화면의 `resolved` 행과 통계에 포함하지만 새 VT 조회나 관리 IP 알림을
+  발생시키지 않는다. NXDOMAIN과 최신 질의 실패는 별도 상태로 확인한다.
 - `q`는 Status/Domain Analysis의 도메인 부분 문자열 검색(최대 253자)이다.
   `/ips`에서는 `q`로 IP를 검색할 수 없다. `read_mode=background&valid_only=1`은
   유효 IP를 먼저 선택하고 페이지를 나눈다. 동기 `/results`, `/domain-analysis`는
@@ -496,6 +507,14 @@ ENS의 name/text-key/node/resolver, SNS의 record key, DHT의 표시 라벨/publ
 기존 목록을 읽지 않고 `domains`에 새 항목 한 개만 보내면 나머지 항목은 삭제된다.
 `[]`는 전체 삭제다. 빠진 대상의 활성 이력 JSON도 삭제되며 장기 IP 집계와 격리된
 원본은 유지된다. [보존과 복구](security/deployment.md#history)를 참고한다.
+
+설정 파일이 없거나 `domains`가 생략된 경우, 또는 `--domains`로 실행 대상을 임시 선택한
+경우에는 시작 시 제외된 이력 파일과 DHT 체크포인트를 지우지 않는다. 잘못된 JSON이나 읽기 오류는 이력 처리
+전에 시작을 중단한다. 임시 선택 중 `domains`를 보내지 않은 쓰기는 디스크의 기존 목록 또는
+생략 상태를 유지한다. **`domains`를 보내면 임시 실행 중에도 전체 교체**다. 임시로 제외했던
+저장 대상도 같은 저장 이름으로 다시 포함하면 기존 이력을 이어 쓰고, 빠뜨리면 삭제 대상으로 처리한다.
+ENS·SNS·DHT·RPC에서 표기 변경으로 저장 이름이 달라지면 이전 이름의 이력은 삭제 대상이다.
+의도하지 않은 삭제를 피하려면 임시 옵션 없이 다시 시작한 뒤 전체 목록을 검토한다.
 
 아래 함수는 **검토한 revision에 승인된 A 대상 한 개를 추가**할 때만 호출한다.
 먼저 신뢰 실행기가 기존 전체 목록과 변경 예정 항목을 비교해 승인을 받는다. 중복·이름 충돌,
