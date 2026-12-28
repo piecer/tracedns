@@ -87,12 +87,15 @@ assert.equal(formatDhtSequence('0'), '0');
 
 
 def test_dht_storage_name_removal_is_key_specific():
-    run_js(["domainStorageName", "canManageDomainAnalysis", "removeDomainsFromConfig"], r"""
+    run_js(["normalizeDomainName", "domainConfigIdentity", "domainStorageName",
+            "canManageDomainAnalysis", "removeDomainsFromConfig"], r"""
 let domainAnalysisManageMode = true, domainAnalysisManageEpoch = 1, domainAnalysisRemovalPending = false;
 (async()=>{
   const first = {name:'Label.',type:'DHT',dht_public_key:'AB'.repeat(32)};
   const second = {...first,dht_public_key:'CD'.repeat(32)};
   const storage = 'Label. [DHT:'+'ab'.repeat(32)+']';
+  global.domainAnalysisRevision = 4;
+  global.removableAnalysisTargets = ()=>new Set([storage]);
   assert.equal(domainStorageName(first), storage);
   assert.equal(domainStorageName({name:'dns.test',type:'A'}), 'dns.test');
   let posted;

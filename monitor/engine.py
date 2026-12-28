@@ -634,6 +634,9 @@ def _collect_domain_cycle(
                     'old': _history_snapshot(prev_obj if isinstance(prev_obj, dict) else prev),
                     'new': _history_snapshot(snap),
                 }
+                # Same-type and untyped legacy events keep their original shape.
+                if prev is not None and prev_obj.get('type') and prev.type != rtype:
+                    ev['old']['type'] = prev.type
                 with _STATE_LOCK:
                     if not state_repository.valid(target_lease):
                         return []

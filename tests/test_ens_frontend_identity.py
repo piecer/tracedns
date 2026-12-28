@@ -11,7 +11,8 @@ assert.notStrictEqual(
 
 
 def test_domain_removal_selects_only_exact_ens_and_sns_storage_names():
-    run_js(['domainStorageName', 'canManageDomainAnalysis', 'removeDomainsFromConfig'], r"""
+    run_js(['normalizeDomainName', 'domainConfigIdentity', 'domainStorageName',
+            'canManageDomainAnalysis', 'removeDomainsFromConfig'], r"""
 const name = 'Same.test', dns = {name, type:'A'};
 const ens = {name, type:'ENS', ens_text_key:'Host'};
 const lower = {...ens, ens_text_key:'host'};
@@ -19,6 +20,8 @@ const node = '0x'+'Ab'.repeat(32), resolver = '0x'+'Cd'.repeat(20);
 const pinned = {...ens, name:name+'.', ens_node:node, ens_resolver:resolver};
 const sns = {...ens, type:'SNS'};
 const domains = [dns, ens, lower, pinned, sns];
+const domainAnalysisRevision = 7;
+const removableAnalysisTargets = ()=>new Set([...domains.map(domainStorageName), 'missing.test']);
 let domainAnalysisManageMode = true, domainAnalysisManageEpoch = 1, domainAnalysisRemovalPending = false;
 const window = {confirm:()=>true, TraceAuth:{user:{role:'operator'}}};
 const viewFeedbackOwner = ()=>null, feedbackCurrent = ()=>true, feedbackFailure = ()=>{};

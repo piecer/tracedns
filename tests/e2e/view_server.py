@@ -23,6 +23,8 @@ def main():
     parser.add_argument('--delivery', choices=['acked', 'disabled', 'noowner', 'degraded', 'overflow'], default='acked')
     parser.add_argument('--rows', type=int, default=12)
     parser.add_argument('--documentation', action='store_true')
+    parser.add_argument('--dns-answers', action='store_true')
+    parser.add_argument('--duplicates', action='store_true')
     parser.add_argument('--a-evidence', action='store_true')
     args = parser.parse_args()
     if args.documentation and not 1 <= args.rows <= 250:
@@ -59,7 +61,15 @@ def main():
             current['2'] = {'neighbor': Snapshot('A', ['192.0.2.55'], ts=21).to_dict()}
             current['mixed.test'] = {'a-fixture': changed.to_dict(), 'txt-fixture': Snapshot(
                 'TXT', ['fixture-txt', '192.0.2.99'], ts=21, decoded_ips=['192.0.2.17']).to_dict()}
-        config = {'domains': list(current), 'servers': ['127.0.0.1'], 'interval': 60, 'alerts': {}}
+        domains: list[str | dict] = list(current)
+        if args.duplicates:
+            domains.extend([{'name': 'App.test', 'type': 'A'}, {'name': 'app.test', 'type': 'TXT'}])
+        if args.dns_answers:
+            for name, kind, values in [('v6.test', 'AAAA', ['2001:db8::5']), ('text.test', 'TXT', ['v=spf1 -all']),
+                                       ('zero.test', 'AAAA', [])]:
+                current[name] = {'fixture': {'type': kind, 'values': values, 'ts': 20}}
+                domains.append({'name': name, 'type': kind})
+        config = {'domains': domains, 'servers': ['127.0.0.1'], 'interval': 60, 'alerts': {}}
         handler = make_handler(config, threading.RLock(), '', str(root), current, history,
                                security_store=auth, insecure_http=True,
                                delivery_health=(lambda **kwargs: delivery.health_snapshot()) if delivery else None)

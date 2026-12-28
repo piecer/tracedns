@@ -152,8 +152,8 @@ function preparedResponseHandled(owner){
 }
 
 const preparedOffsets = {status:0, ips:0, validips:0, domainanalysis:0};
-function preparedQuery(section){
-  const params = new URLSearchParams({read_mode:'background', limit:String(section === 'ips' ? getIpsPageSize() : 100), offset:String(preparedOffsets[section])});
+function preparedQuery(section, offset=preparedOffsets[section]){
+  const params = new URLSearchParams({read_mode:'background', limit:String(section === 'ips' ? getIpsPageSize() : 100), offset:String(offset)});
   let path = '/ips';
   if(section === 'status'){ path = '/results'; params.set('aggregate', '1'); }
   if(section === 'validips'){
@@ -175,18 +175,21 @@ function preparedQuery(section){
   }
   return path + '?' + params.toString();
 }
+function navigationPage(section){
+  const state = preparedViews.get(section);
+  // A pending page turn can be retried, but changed filters invalidate both offsets.
+  return state?.page && state.url === preparedQuery(section, state.page.offset) ? state.page : null;
+}
 function updatePreparedPage(section, page){
-  if(!page) return;
   const meta = document.getElementById(section + '_page_meta');
-  if(meta) meta.textContent = `Showing ${page.displayed ? page.offset + 1 : 0}-${page.offset + page.displayed} / ${page.total} ${page.unit}${page.domains_total != null ? ` / ${page.domains_total} domains` : ''}`;
+  if(meta && page) meta.textContent = `Showing ${page.displayed ? page.offset + 1 : 0}-${page.displayed ? page.offset + page.displayed : 0} / ${page.total} ${page.unit}${page.domains_total != null ? ` / ${page.domains_total} domains` : ''}`;
   for(const direction of ['previous', 'next']){
     const btn = document.getElementById(section + (direction === 'previous' ? '_prev_btn' : '_next_btn'));
-    if(btn) btn.disabled = page[direction + '_offset'] == null;
+    if(btn) btn.disabled = page?.[direction + '_offset'] == null;
   }
 }
 function navigatePreparedPage(section, direction){
-  const state = preparedViews.get(section);
-  const offset = state && state.page && state.page[direction + '_offset'];
+  const offset = navigationPage(section)?.[direction + '_offset'];
   if(!Number.isInteger(offset) || offset < 0) return;
   if(section === 'status') closeTargetDetail(false);
   preparedOffsets[section] = offset;
@@ -195,6 +198,7 @@ function navigatePreparedPage(section, direction){
 function beginSectionRefresh(section){
   if(document.hidden || window.TraceAuth?.accessInvalidated) return null;
   const url = preparedQuery(section);
+  if(!navigationPage(section)) updatePreparedPage(section, null);
   const previous = sectionRefreshOwners.get(section);
   if(previous){
     if(previous.url === url) return null;
@@ -1452,7 +1456,7 @@ function getDomainStatsEntry(domainObj){
   const countryFreq = new Map();
   rows.forEach(row=>{
     const ip = String((row && row.ip) || '').trim();
-    if(!isIPv4(ip)) return;
+    if(!ip) return; // The server validates both IPv4 and IPv6 evidence rows.
     const role = String((row && row.role) || '').toLowerCase();
     if(role === 'resolved') resolved.add(ip);
     if(role === 'decoded') decoded.add(ip);
@@ -1478,6 +1482,7 @@ function getDomainStatsEntry(domainObj){
 // starts a request. Page/query changes retire these nodes before a new read.
 let domainAnalysisPageKey = '';
 let domainAnalysisPageReady = false;
+let domainAnalysisRevision = null;
 let domainAnalysisManageMode = false;
 let domainAnalysisManageEpoch = 0;
 let domainAnalysisRemovalPending = false;
@@ -1649,7 +1654,7 @@ function renderDomainAnalysisSummaries(domains, includeVT, commits=null, selecte
       const rows = Array.isArray(d && d.ip_rows) ? d.ip_rows : [];
       rows.forEach(row=>{
         const ip = String((row && row.ip) || '').trim();
-        if(!isIPv4(ip)) return;
+        if(!ip) return;
         const role = String((row && row.role) || '-').toLowerCase();
         const vt = (row && row.vt) || {};
         const asn = (vt && vt.asn != null) ? String(vt.asn) : 'N/A';
@@ -1767,6 +1772,11 @@ function renderDomainAnalysisSummaries(domains, includeVT, commits=null, selecte
   if(commits) commits.push(commit); else commit();
 }
 
+function preparedVtScore(vt, enabled){
+  if(!enabled) return 'off';
+  if(vt?.malicious == null && vt?.suspicious == null) return 'unknown';
+  return `${vt.malicious ?? 'unknown'}/${vt.suspicious ?? 'unknown'}`;
+}
 function renderDomainAnalysisTable(domains, includeVT, totalDomainsCount, commits=null){
   const root = document.getElementById('domainAnalysisDetail');
   if(!root) return;
@@ -1788,7 +1798,7 @@ function renderDomainAnalysisTable(domains, includeVT, totalDomainsCount, commit
       const rows = (d.ip_rows || []).map(row=>{
         const vt = row.vt || {};
         return [row.role || '-', row.ip || '-', vt.asn, vt.as_owner, vt.country,
-          includeVT ? `${Number(vt.malicious || 0)}/${Number(vt.suspicious || 0)}` : 'off'];
+          preparedVtScore(vt, includeVT)];
       });
       mountDomainAnalysisPage(body, 'domainAnalysisTable', ['Role','IP','ASN','AS owner','Country','VT (M/S)'], rows, 12);
     });
@@ -1827,23 +1837,14 @@ function applyDomainAnalysisFilter(commits=null, selectedOverride){
   if(!commits) staged.forEach(commit=>commit());
 }
 
-function pruneDomainAnalysisSelection(){
-  const set = getDomainAnalysisSelectionSet();
-  const validNames = new Set(
-    (Array.isArray(window.DOMAIN_ANALYSIS_CACHE) ? window.DOMAIN_ANALYSIS_CACHE : [])
-      .map(d=>String((d && d.domain) || '').trim())
-      .filter(Boolean)
-  );
-  const keep = new Set();
-  set.forEach(name=>{
-    if(validNames.has(name)) keep.add(name);
-  });
-  window.DOMAIN_ANALYSIS_SELECTED_REMOVE = keep;
+function removableAnalysisTargets(){
+  return new Set((window.DOMAIN_ANALYSIS_CACHE || []).filter(isDomainNonResolving).map(d=>d.domain));
 }
 
 async function removeDomainsFromConfig(domainNames, successMessage){
   if(!domainAnalysisManageMode || !canManageDomainAnalysis() || domainAnalysisRemovalPending) return false;
   const epoch = domainAnalysisManageEpoch;
+  const revision = domainAnalysisRevision;
   const names = Array.from(new Set((domainNames || []).map(v=>String(v || '').trim()).filter(Boolean)));
   if(!names.length){
     setDomainRemoveStatus('No domains selected', 'err');
@@ -1866,17 +1867,25 @@ async function removeDomainsFromConfig(domainNames, successMessage){
     const cfg = await cfgResp.json();
     if(!current()) return false;
     if(!Array.isArray(cfg?.domains) || !Number.isSafeInteger(cfg.revision) || cfg.revision<0) throw new Error('Invalid configuration receipt');
-    const currentDomains = Array.isArray(cfg.domains) ? cfg.domains : [];
+    const eligible = removableAnalysisTargets();
+    if(cfg.revision !== revision || revision !== domainAnalysisRevision || names.some(name=>!eligible.has(name))){
+      setDomainRemoveStatus('Settings or observations changed. Refresh and reselect before removing.', 'err');
+      return false;
+    }
+    const currentDomains = cfg.domains;
     const removeSet = new Set(names);
     const matched = new Set();
+    const identities = new Set();
     const nextDomains = currentDomains.filter(item=>{
       const name = domainStorageName(item);
       if(!removeSet.has(name)) return true;
       matched.add(name);
+      identities.add(domainConfigIdentity(item));
       return false;
     });
     const removedCount = currentDomains.length - nextDomains.length;
-    if(matched.size !== names.length || removedCount !== matched.size){
+    if(matched.size !== names.length || removedCount !== matched.size || identities.size !== matched.size ||
+       nextDomains.some(item=>identities.has(domainConfigIdentity(item)))){
       setDomainRemoveStatus('Missing or ambiguous targets in config. Reload before removing.', 'err');
       return false;
     }
@@ -1916,17 +1925,9 @@ async function removeDomainsFromConfig(domainNames, successMessage){
 function selectNonResolvingDomainsForBulk(){
   if(!domainAnalysisManageMode || !canManageDomainAnalysis()) return;
   const set = getDomainAnalysisSelectionSet();
-  const allDomains = Array.isArray(window.DOMAIN_ANALYSIS_CACHE) ? window.DOMAIN_ANALYSIS_CACHE : [];
-  let added = 0;
-  allDomains.forEach(d=>{
-    const name = String((d && d.domain) || '').trim();
-    if(!name) return;
-    if(!isDomainNonResolving(d)) return;
-    if(!set.has(name)){
-      set.add(name);
-      added += 1;
-    }
-  });
+  const before = set.size;
+  for(const name of removableAnalysisTargets()) set.add(name);
+  const added = set.size - before;
   applyDomainAnalysisFilter();
   setDomainRemoveStatus(added > 0 ? `Selected ${set.size} non-resolving domain(s)` : 'No non-resolving domains to select', added > 0 ? 'ok' : 'err');
 }
@@ -1945,11 +1946,8 @@ async function removeSelectedNonResolvingDomains(){
     setDomainRemoveStatus('No selected domains', 'err');
     return;
   }
-  const domainMap = new Map(
-    (Array.isArray(window.DOMAIN_ANALYSIS_CACHE) ? window.DOMAIN_ANALYSIS_CACHE : [])
-      .map(d=>[String((d && d.domain) || '').trim(), d])
-  );
-  const nonResolvingSelected = selectedNames.filter(name=>isDomainNonResolving(domainMap.get(name)));
+  const eligible = removableAnalysisTargets();
+  const nonResolvingSelected = selectedNames.filter(name=>eligible.has(name));
   if(!nonResolvingSelected.length){
     setDomainRemoveStatus('Selected domains are not non-resolving', 'err');
     return;
@@ -1984,13 +1982,18 @@ async function refreshDomainAnalysis(){
       domainAnalysisPageReady = true;
       window.DOMAIN_ANALYSIS_CACHE = j.domains.slice(0, 200);
       window.DOMAIN_ANALYSIS_INCLUDE_VT = includeVT;
-      pruneDomainAnalysisSelection();
+      const source = j.snapshot?.source_version;
+      const revision = !j.snapshot?.stale && Array.isArray(source) ? source[1] : null;
+      const eligible = removableAnalysisTargets();
+      window.DOMAIN_ANALYSIS_SELECTED_REMOVE = new Set(revision === domainAnalysisRevision
+        ? [...getDomainAnalysisSelectionSet()].filter(name=>eligible.has(name)) : []);
       // Stage the whole view: no filter/table/timestamp is published until all
       // renderers succeed. A retained validator must describe every panel.
       const commits = [];
       const selected = populateDomainAnalysisFilter(window.DOMAIN_ANALYSIS_CACHE, commits);
       applyDomainAnalysisFilter(commits, selected);
       commits.forEach(commit=>commit());
+      domainAnalysisRevision = revision;
     }catch(error){
       domainAnalysisPageReady = previousPageReady;
       window.DOMAIN_ANALYSIS_CACHE = previousCache;
@@ -3537,6 +3540,7 @@ function collectDomainsFromUI(excludedRow){
       if(!String((r.querySelector('.domain-name') || {}).value || '').trim()) throw new Error('DHT display label is required');
     }
     const name = ((r.querySelector('.domain-name') || {}).value || '').trim();
+    if(!name && r._original) throw new Error('A saved target needs a name. Use Remove to delete it.');
     const group = r.querySelector('.resolver-group-id').value;
     const members = r.querySelector('.resolver-servers').value;
     const view = {};
@@ -4355,12 +4359,11 @@ function updateIpsMeta(j){
   const total = Number(j.ips_total_count || 0);
   const shown = Number(j.ips_displayed_count || 0);
   const offset = Number(j.ips_offset || 0);
-  const limit = Number(j.ips_limit || 0);
   const includeVT = !!j.include_vt;
   const vtBudget = Number(j.vt_budget || 0);
   const vtWorkers = Number(j.vt_workers || 0);
-  const start = total ? (offset + 1) : 0;
-  const end = Math.min(total, offset + shown);
+  const start = shown ? offset + 1 : 0;
+  const end = shown ? Math.min(total, offset + shown) : 0;
   let txt = `showing ${start}-${end} / total ${total}`;
   if(includeVT) txt += ` / VT page budget ${vtBudget} (workers ${vtWorkers})`;
   el.textContent = txt;
@@ -4389,7 +4392,7 @@ function openIpDetail(section, item, opener){
   panel.append(heading, close, viewNode('p','Last observed: '+formatUnixTsLocal(item.last_ts)),
     viewNode('p',`Retained occurrences: ${item.count ?? 'unknown'}; not independent queries or infections.`),
     viewNode('pre','Related targets:\n'+(item.domains||[]).join('\n')),
-    viewNode('p',item.vt ? `VT M/S: ${item.vt.malicious ?? 'unknown'}/${item.vt.suspicious ?? 'unknown'} · ASN: ${item.vt.asn ?? 'unknown'} · ${item.vt.country || 'country unknown'}` : 'No VT result in this accepted page.'));
+    viewNode('p',item.vt ? `VT M/S: ${preparedVtScore(item.vt, true)} · ASN: ${item.vt.asn ?? 'unknown'} · ${item.vt.country || 'country unknown'}` : 'No VT result in this accepted page.'));
   panel.appendChild(lazyViewDetails('Source / AS / VT record',body=>{
     if(current()) body.appendChild(viewNode('pre',JSON.stringify(item,null,2)));
   }));
@@ -4436,20 +4439,15 @@ async function refreshIPs(){
 
       const tdTs = document.createElement('td'); tdTs.textContent = formatUnixTsLocal(it.last_ts);
       const tdVtScore = document.createElement('td');
-      const vt = it.vt || null;
-      if(vt){
-        const m = Number(vt.malicious || 0);
-        const s = Number(vt.suspicious || 0);
-        const badge = document.createElement('span');
+      const score = preparedVtScore(it.vt, includeVT);
+      if(includeVT && it.vt){
+        const badge = viewNode('span', score);
         badge.className = 'vt-badge';
-        if(m > 0) badge.classList.add('high');
-        else if(s > 0) badge.classList.add('mid');
-        badge.textContent = `${m}/${s}`;
+        if(it.vt.malicious > 0) badge.classList.add('high');
+        else if(it.vt.suspicious > 0) badge.classList.add('mid');
         tdVtScore.appendChild(badge);
-
       } else {
-        tdVtScore.textContent = includeVT ? '-' : 'off';
-
+        tdVtScore.textContent = score;
       }
 
       tr.appendChild(tdIp);

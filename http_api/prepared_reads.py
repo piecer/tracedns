@@ -5,6 +5,7 @@ import json
 import time
 from bisect import bisect_right
 
+from .domain_analysis import domain_vt_eligible
 from .utils import qs_bool, send_json
 
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -27,7 +28,8 @@ def _report(reports, ip):
 def _domain_reports(rows, reports):
     out = []
     for row in rows:
-        ips = [dict(item, vt=_report(reports, item['ip'])) for item in row['ip_rows']]
+        ips = [dict(item, vt=_report(reports, item['ip']) if domain_vt_eligible(row, item['role'], item['ip']) else None)
+               for item in row['ip_rows']]
         counters = {}
         for item in ips:
             vt = item['vt'] or {}
@@ -185,7 +187,8 @@ def serve_prepared(handler, model, enrichment, kind, qs):
         if include_vt:
             progress = {'status': 'unavailable'}
             ips = ([row['ip'] for row in page] if kind == 'ips'
-                   else [item['ip'] for row in page for item in row['ip_rows']])
+                   else [item['ip'] for row in page for item in row['ip_rows']
+                         if domain_vt_eligible(row, item['role'], item['ip'])])
             if enrichment is not None:
                 reports, progress = enrichment.request(
                     ips, budget=_number(qs, 'vt_budget', 200),

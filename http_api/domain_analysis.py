@@ -9,6 +9,7 @@ class DomainAnalysisDependencies:
     """The facade owns source state and resolves replaceable hooks at use time."""
     snapshot_current: Callable[[], tuple[int, dict]]
     snapshot_history_meta: Callable[[], tuple[int, dict]]
+    normalize_domains: Callable
     domain_storage_name: Callable[[dict], str]
     is_global_external_lookup_ip: Callable[[str], bool]
     canonical_ip: Callable[[str], str]
@@ -17,13 +18,15 @@ class DomainAnalysisDependencies:
     end_cache_batch: Callable
 
 
-def _add_ips(target, values):
+def _add_ips(target, values, *, ipv6_only=False):
     for value in values or []:
         ip = str(value or '').strip()
         if not ip:
             continue
         try:
-            ipaddress.ip_address(ip)
+            address = ipaddress.ip_address(ip)
+            if ipv6_only and (address.version != 6 or '%' in ip):
+                continue
             target.add(ip)  # Preserve observed spelling, including expanded IPv6.
         except Exception:
             continue
@@ -31,16 +34,7 @@ def _add_ips(target, values):
 
 def build_domain_map(configured, current, history_meta, storage_name):
     """Combine configured targets and observed roles without running lookups."""
-    types = {}
-    for item in configured:
-        if isinstance(item, dict):
-            name = storage_name(item)
-            record_type = str(item.get('type') or 'A').upper()
-        else:
-            name = str(item or '').strip()
-            record_type = 'A'
-        if name:
-            types[name] = record_type
+    types = {storage_name(item): item['type'] for item in configured}
 
     lifecycle = {}
     for name, meta in history_meta.items():
@@ -57,6 +51,7 @@ def build_domain_map(configured, current, history_meta, storage_name):
         life = lifecycle.get(name, {})
         return {
             'record_types': record_types, 'resolved_ips': set(), 'decoded_ips': set(), 'last_ts': 0,
+            'has_answer': False,
             'nxdomain_active': bool(life.get('nxdomain_active', False)),
             'nxdomain_since': int(life.get('nxdomain_since') or 0),
             'dns_error_only_active': bool(life.get('dns_error_only_active', False)),
@@ -74,16 +69,28 @@ def build_domain_map(configured, current, history_meta, storage_name):
             if record_type == 'A':
                 transformed = str(info.get('a_decode') or '').strip().lower() not in ('', 'none')
                 _add_ips(row['decoded_ips' if transformed else 'resolved_ips'], info.get('values'))
+                if transformed and (info.get('raw_a_values') or info.get('raw_a_omitted')):
+                    row['has_answer'] = True
+            elif record_type == 'AAAA':
+                _add_ips(row['resolved_ips'], info.get('values'), ipv6_only=True)
+            elif record_type in ('TXT', 'CNAME', 'MX', 'NS', 'SRV', 'CAA'):
+                if any(str(v or '').strip() for v in info.get('values') or ()):
+                    row['has_answer'] = True
             _add_ips(row['decoded_ips'], info.get('decoded_ips'))
     return domains
+
+
+def domain_vt_eligible(row, role, ip):
+    # Direct AAAA is local evidence. Legacy A and decoded rows keep their policy.
+    return role != 'resolved' or ':' not in ip or 'AAAA' not in row['record_types']
 
 
 def _background_reports(handler, qs, domains, service, deps):
     if service is None:
         return {}, {'status': 'unavailable'}
     ips = sorted({ip for row in domains.values()
-                  for ip in row['resolved_ips'] | row['decoded_ips']
-                  if deps.is_global_external_lookup_ip(ip)})
+                  for role in ('resolved', 'decoded') for ip in row[role + '_ips']
+                  if domain_vt_eligible(row, role, ip) and deps.is_global_external_lookup_ip(ip)})
     try:
         budget = max(0, min(5000, int(qs.get('vt_budget', ['200'])[0])))
     except (ValueError, TypeError):
@@ -111,7 +118,8 @@ def _domain_row(name, row, report_for):
     decoded = sorted(row['decoded_ips'])
     ip_rows = []
     for ip in resolved:
-        ip_rows.append({'role': 'resolved', 'ip': ip, 'vt': report_for(ip)})
+        report = report_for(ip) if domain_vt_eligible(row, 'resolved', ip) else None
+        ip_rows.append({'role': 'resolved', 'ip': ip, 'vt': report})
     for ip in decoded:
         ip_rows.append({'role': 'decoded', 'ip': ip, 'vt': report_for(ip)})
     return {
@@ -121,7 +129,7 @@ def _domain_row(name, row, report_for):
         'decoded_ips': decoded,
         'ip_rows': ip_rows,
         'as_summary': _as_summary(ip_rows),
-        'resolving': bool(resolved or decoded),
+        'resolving': bool(resolved or decoded or row['has_answer']),
         'last_ts': row['last_ts'],
         'nxdomain_active': row['nxdomain_active'],
         'nxdomain_since': row['nxdomain_since'],
@@ -189,7 +197,7 @@ def handle_domain_analysis(handler, qs, shared_config, deps: DomainAnalysisDepen
         configured = shared_config.get('domains', []) or []
         _, current = deps.snapshot_current()
         _, history_meta = deps.snapshot_history_meta()
-        domains = build_domain_map(configured, current, history_meta, deps.domain_storage_name)
+        domains = build_domain_map(deps.normalize_domains(configured), current, history_meta, deps.domain_storage_name)
         cache = {}
         enrichment = {'status': 'disabled'}
         if vt_mode == 'background' and include_vt:
