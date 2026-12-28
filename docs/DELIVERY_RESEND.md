@@ -5,6 +5,10 @@ saved A, TXT, ENS, SNS, DHT or RPC target card. This deliberately sends the
 current managed IPs again to the selected saved Teams and/or MISP integrations.
 It is not a force lookup, queue reset, history deletion, or retry of failed items.
 For RPC, only decoded C2 IPs are eligible; ciphertext and auxiliary roles are not.
+If a provider still has a snapshot tagged with a previous record type, neither
+its addresses nor its timestamp contribute to the preview. With no eligible
+addresses the preview returns `no_managed_ips`. Untyped legacy snapshots retain
+the configured-type fallback.
 
 ## Preview, then confirm
 

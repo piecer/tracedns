@@ -65,7 +65,7 @@ class TargetLease:
 
 
 class MonitorStateRepository:
-    def __init__(self, current, history, history_dir, domains=(), *, startup=False):
+    def __init__(self, current, history, history_dir, domains=(), *, startup=False, preserve_membership_from=None):
         self.current = current
         self.history = history
         self.history_dir = history_dir
@@ -79,6 +79,8 @@ class MonitorStateRepository:
         self._lookup_success = None
         self._lookup_coverage = 'unknown'
         self._pending_cleanup = set()
+        self.startup_cleanup_allowed = preserve_membership_from is None
+        self._inactive_history = {}
         self._targets = {
             domain_storage_name(vars(domain)): _Target(deepcopy(domain))
             for domain in normalized_domain_specs(domains)
@@ -87,19 +89,27 @@ class MonitorStateRepository:
             # Include late .json files; quarantined evidence must survive orphan cleanup.
             from urllib.parse import unquote
             names = set(current) | set(history)
-            if history_dir:
+            if history_dir and self.startup_cleanup_allowed:
                 try:
                     names.update(unquote(f[:-5]) for f in os.listdir(history_dir)
                                  if f.endswith('.json'))
                 except FileNotFoundError:
                     pass
                 # Other discovery failures abort startup: no unsafe admission.
-            self._pending_cleanup.update(names - set(self._targets))
+            inactive = names - self._targets.keys()
+            saved = {domain_storage_name(d) for d in normalize_domains((preserve_membership_from or {}).get('domains'))}
             with state_lock():
-                for name in self._pending_cleanup:
-                    current.pop(name, None)
-                    history.pop(name, None)
-            self.retry_cleanup()
+                for name in inactive:
+                    snapshots = current.pop(name, {})
+                    entry = history.pop(name, None)
+                    # Keep only saved targets, with no public rows or leases until
+                    # an explicit replacement reactivates or retires them.
+                    if name in saved and entry is not None:
+                        self._inactive_history[name] = (snapshots, entry)
+            # A temporary selection scopes memory, not the lifetime of saved files.
+            if self.startup_cleanup_allowed:
+                self._pending_cleanup.update(inactive)
+                self.retry_cleanup()
 
     def _publish_lookup_health(self):
         # Producer-only aggregation under repository ownership; HTTP never calls
@@ -185,12 +195,16 @@ class MonitorStateRepository:
                 self._lookup_coverage = 'unknown'
             self._publish_lookup_health()
             for name in retired:
+                self._inactive_history.pop(name, None)
                 self.current.pop(name, None)
                 self.history.pop(name, None)
                 self._pending_cleanup.add(name)
             scoped = False
             provider = str(providers.get('ens_rpc_url') or '').strip()
             for name, definition in definitions.items():
+                if name in self._inactive_history:
+                    self.current[name], self.history[name] = self._inactive_history.pop(name)
+                    scoped = True
                 if isinstance(definition, DnsViewSpec):
                     history = self.history.setdefault(name, {'meta': {}, 'events': [], 'current': {}})
                     revision = view_revisions.get(definition.resolver_group_id, 0)

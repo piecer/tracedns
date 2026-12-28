@@ -18,7 +18,7 @@ from copy import deepcopy
 
 from alerts import init_from_alerts as alerts_init_from_dict  # noqa: F401 - legacy import seam
 from alerts import init_from_config as alerts_init  # noqa: F401 - legacy import seam
-from config_manager import configured_dns_views, normalize_domains, read_config
+from config_manager import configured_dns_views, normalize_domains, read_startup_config as read_config
 from sns_query import DEFAULT_SOLAR_PROXY_HOSTS
 from history_manager import ensure_history_dir, load_history_files
 from http_server import ThreadingHTTPServer, make_handler
@@ -209,8 +209,11 @@ def main():
     http_port = int(args.http_port)
     max_workers_arg = max(1, int(args.max_workers))
 
-    # load file config once
-    file_cfg = read_config(config_path)
+    try:
+        file_cfg = read_config(config_path)
+    except (OSError, ValueError, RecursionError):
+        logger.error('Cannot read saved configuration; monitor not started')
+        raise SystemExit(2) from None
     # Check the file before legacy CLI defaults or coercions can authorize a
     # saved view. The effective configuration is checked again before cleanup.
     try:
@@ -259,7 +262,9 @@ def main():
     })
 
     # The same compiler and publication owner serve startup and HTTP writes.
-    config_service = ConfigService(shared_config, config_lock, config_path)
+    saved_membership = file_cfg if cli_specified['domains'] or 'domains' not in file_cfg else None
+    config_service = ConfigService(shared_config, config_lock, config_path,
+                                   preserve_membership_from=saved_membership)
     try:
         config_service.initialize_decoders()
     except ConfigError:
@@ -278,8 +283,10 @@ def main():
         raise SystemExit(2) from None
     current_results = restore_current_results(history)
     from monitor.repository import MonitorStateRepository
-    state_repository = MonitorStateRepository(current_results, history, history_dir,
-                                               shared_config['domains'], startup=True)
+    state_repository = MonitorStateRepository(
+        current_results, history, history_dir, shared_config['domains'], startup=True,
+        preserve_membership_from=saved_membership,
+    )
     config_service.state_repository = state_repository
     config_service.current_results = current_results
     config_service.history = history

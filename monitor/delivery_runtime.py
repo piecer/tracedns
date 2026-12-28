@@ -163,7 +163,8 @@ class DeliveryRuntime:
         from .runtime_state import state_lock, bump_state_version
         with self.config.lock:
             leases = self.repository.capture()
-        self.store.prune_dht(set(leases))
+        if self.repository.startup_cleanup_allowed:
+            self.store.prune_dht(set(leases))
         for name, lease in leases.items():
             if lease.target.definition.type != 'DHT':
                 continue

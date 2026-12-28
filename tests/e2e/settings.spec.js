@@ -17,7 +17,8 @@ const plain = {name:'app.example', type:'A'};
 const other = {name:'other.example', type:'A'};
 for (const [shape, raw, expected] of [
   ['mixed CSV and view', ['app.example,other.example', view], [plain, other, view]],
-  ['multiline string', ' App.Example. , \r\nother.example\nAPP.EXAMPLE ', [{...plain, name:'App.Example.'}, other]],
+  // Each new spelling needs a separate identity: the shared server retains the first registration.
+  ['multiline string', ' Multi.Example. , \r\nother.example\nMULTI.EXAMPLE ', [{...plain, name:'Multi.Example.'}, other]],
   ['single view', underscore, [underscore]],
 ]) {
   test(`Settings and Verify preserve startup targets: ${shape}`, async ({page}) => {
@@ -31,6 +32,7 @@ for (const [shape, raw, expected] of [
     await expect(page.locator('#domainSettingsStatus')).toHaveText('Loaded saved configuration');
     const seed = await config(page, {revision:(await config(page)).revision, servers:view.resolver_servers, domains:expected});
     expect(seed.status).toBe('ok');
+    expect(seed.config.domains).toEqual(expected);
     // A normal POST canonicalizes domains. Reproduce the legacy startup shape
     // only on reads; exercise real Force admission, saves and readback.
     const legacyRead = async route => {

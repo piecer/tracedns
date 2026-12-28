@@ -92,10 +92,16 @@ def catalog(config, view):
 class ConfigService:
     def __init__(self, shared_config, config_lock, config_path, *, state_repository=None,
                  read_model=None, purge_removed_domains_state=None, current_results=None,
-                 history=None, history_dir=''):
+                 history=None, history_dir='', preserve_membership_from=None):
         self.shared_config = shared_config
         self.config_lock = config_lock if config_lock is not None else threading.RLock()
         self.config_path = config_path
+        # None: the active list is authoritative. An empty mapping means the
+        # file did not declare membership, not that the user saved an empty list.
+        self._saved_membership = None
+        if preserve_membership_from is not None:
+            self._saved_membership = ({'domains': deepcopy(preserve_membership_from['domains'])}
+                                      if 'domains' in preserve_membership_from else {})
         self.state_repository = state_repository
         self.read_model = read_model
         self.purge = purge_removed_domains_state
@@ -172,8 +178,14 @@ class ConfigService:
         from monitor.runtime_state import state_lock
         cm = config_manager
         removed = []
+        prior_domains = candidate.get('domains', [])
         try:
             groups = cm.configured_dns_views(data, self.shared_config)
+            if 'domains' in data and self._saved_membership:
+                # Validate against both the active selection and the saved owners.
+                # Only the latter can authorize retention of saved decoder options.
+                prior_domains = self._saved_membership['domains']
+                cm.configured_dns_views(data, {**self.shared_config, **self._saved_membership})
         except ValueError as error:
             raise ConfigError(str(error)) from None
         if 'domains' in data:
@@ -181,10 +193,10 @@ class ConfigService:
                 from decoder_validation import prepare_domain_decoders
                 cm.validate_dht_domains(data['domains'])
                 cm.validate_rpc_domains(data['domains'])
-                admitted_domains = prepare_domain_decoders(data['domains'], candidate.get('domains', []))
+                admitted_domains = prepare_domain_decoders(data['domains'], prior_domains)
             except ValueError as error:
                 raise ConfigError(str(error)) from None
-            prev = cm.normalize_domains(candidate.get('domains', []))
+            prev = cm.normalize_domains(prior_domains)
             # The config replace, not a later successful scan, retires the old
             # votes. Keep the last binding change per group, not the global
             # revision: unrelated edits and member ordering have no effect.
@@ -196,13 +208,29 @@ class ConfigService:
                     for group, members in groups.items()
                 }
             normalized = admitted_domains
-            identities = {cm.domain_identity(d) for d in normalized}
-            storage = {cm.domain_storage_name(d).rstrip('.').lower() for d in normalized}
-            removed = {cm.domain_storage_name(d) for d in prev if cm.domain_identity(d) not in identities}
+            # Legacy DNS identity ignores case and the final dot, but its on-disk
+            # history key preserves spelling. Do not retire that key on a form save.
+            previous = {cm.domain_identity(d): d for d in prev}
+            if self._saved_membership:
+                for active in cm.normalize_domains(candidate.get('domains', [])):
+                    previous.setdefault(cm.domain_identity(active), active)
+            for domain in normalized:
+                identity = cm.domain_identity(domain)
+                old = previous.get(identity)
+                if old and cm.domain_identity(old['name']) == identity == cm.domain_identity(domain['name']):
+                    domain['name'] = old['name']
+            # A typed label can change its exact file/checkpoint key without
+            # changing identity. Hidden targets have no active lease to retire it.
+            retained = {cm.domain_identity(d): cm.domain_storage_name(d) for d in normalized}
+            removed = set()
+            for old in prev:
+                name = cm.domain_storage_name(old)
+                if retained.get(cm.domain_identity(old)) != name:
+                    removed.add(name)
+            storage = {name.rstrip('.').lower() for name in retained.values()}
             with state_lock():
                 keys = set(self.current_results or {}) | set(self.history or {})
             removed.update(str(k) for k in keys if k and str(k).rstrip('.').lower() not in storage)
-            previous = {cm.domain_identity(d): d for d in prev}
             prior_metadata = candidate.get('domain_metadata') or {}
             now = datetime.now(timezone.utc).isoformat()
             metadata = {}
@@ -330,6 +358,7 @@ class ConfigService:
                     raise ConfigError('config_revision_exhausted', 503, code='config_revision_exhausted')
                 candidate = persistent(self.shared_config)
                 explicit_servers = command == 'config' and 'servers' in data
+                explicit_domains = command == 'config' and 'domains' in data
                 removed = []
                 repair_channels = ()
                 if command == 'config':
@@ -345,11 +374,13 @@ class ConfigService:
                 else:
                     self._decoder_candidate(candidate, command, data)
                 view = prepare_decoders(candidate, previous=self.shared_config)
+                preserved = self._saved_membership if not explicit_domains else None
                 for key, field in (('custom_decoders', 'txt_decode'), ('custom_a_decoders', 'a_decode')):
                     old_names = {d['name'] for d in self.shared_config.get(key, [])}
                     new_names = {d['name'] for d in candidate.get(key, [])}
                     deleted = old_names - new_names
-                    if any(d.get(field) in deleted for d in config_manager.normalize_domains(candidate.get('domains', []))):
+                    if deleted and any(d.get(field) in deleted for cfg in (candidate, preserved or {})
+                                       for d in config_manager.normalize_domains(cfg.get('domains', []))):
                         raise ConfigError('decoder is referenced by a configured target')
                 candidate['config_revision'] = revision + 1
                 validate = getattr(self.state_repository, 'validate_config', None)
@@ -364,6 +395,13 @@ class ConfigService:
                     stored = candidate
                     if self.shared_config.get('_implicit_dns_servers') and not explicit_servers:
                         stored = {k: v for k, v in candidate.items() if k != 'servers'}
+                    if preserved is not None:
+                        stored = {k: v for k, v in stored.items() if k != 'domains'}
+                        stored.update(preserved)
+                        try:
+                            config_manager.configured_dns_views(stored)
+                        except ValueError as error:
+                            raise ConfigError(str(error)) from None
                     unknown = object()
                     preimage = expected = unknown
                     try:
@@ -394,6 +432,8 @@ class ConfigService:
                                 self.shared_config['_raw_history_storage_unknown'] = True
                             raise ConfigError('config_storage_unavailable', 503,
                                               code='config_storage_unavailable') from None
+                if explicit_domains:
+                    self._saved_membership = None
                 warnings = []
 
                 def effect(callback, *args, **kwargs):
