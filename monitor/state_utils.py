@@ -26,6 +26,11 @@ def collect_active_ip_map(current_results: Dict[str, Any], allowed_domains: Opti
     return out
 
 
+def matches_record_type(snapshot, rtype):
+    """Only untyped legacy observations may inherit the target's record type."""
+    return isinstance(snapshot, dict) and str(snapshot.get('type') or rtype).upper() == rtype
+
+
 def collect_domain_managed_ips(current_results: Dict[str, Any], domain: str, rtype: Optional[str] = None,
                                active_servers=None) -> Set[str]:
     """Collect the current managed IP set for one domain across all DNS servers."""
@@ -42,9 +47,10 @@ def collect_domain_managed_ips(current_results: Dict[str, Any], domain: str, rty
     for _srv, snap_obj in server_map.items():
         if active_servers is not None and _srv not in active_servers:
             continue
+        if prefer and not matches_record_type(snap_obj, prefer):
+            continue
         snap = Snapshot.from_legacy(snap_obj)
         use_type = prefer or str(snap.type or '').upper()
-        # Force interpretation in case legacy snapshot has mixed fields
         if use_type in ('TXT', 'ENS', 'SNS', 'DHT', 'RPC'):
             for ip in (snap.decoded_ips or []):
                 s = str(ip or '').strip()

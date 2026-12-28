@@ -230,6 +230,26 @@ def validate_dht_domains(values):
             validate_dht_domain(item)
 
 
+def read_startup_config(path):
+    """Missing configuration allows first use; a failed read is never an empty save."""
+    if not path:
+        return {}
+    try:
+        stream = open(path, 'r', encoding='utf-8')
+    except FileNotFoundError:
+        return {}
+    with stream:
+        config = json.load(stream)
+    if not isinstance(config, dict):
+        raise ValueError('configuration must be an object')
+    domains = config.get('domains', [])
+    for row in domains if isinstance(domains, list) else [domains]:
+        name = row.get('name') if isinstance(row, dict) else row
+        if not isinstance(name, str) or not (name.strip() if isinstance(row, dict) else _plain_names(name)):
+            raise ValueError('invalid saved target')
+    return config
+
+
 def read_config(path):
     """
     Read a JSON config file and return as a dict.
@@ -241,11 +261,8 @@ def read_config(path):
     Returns:
         dict: parsed config or empty dict
     """
-    if not path:
-        return {}
     try:
-        with open(path, 'r', encoding='utf-8') as f:
-            return json.load(f) or {}
+        return read_startup_config(path)
     except Exception as e:
         logging.warning("read_config failed (%s): %s", path, e)
         return {}

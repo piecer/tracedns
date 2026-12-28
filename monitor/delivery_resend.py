@@ -13,7 +13,7 @@ from .delivery_store import _TransactionResolution
 from .delivery_types import encode, size, encode_body, TeamsPayloadTooLarge, valid_binding
 from .repository import TargetLease
 from .runtime_state import state_lock
-from .state_utils import collect_domain_managed_ips
+from .state_utils import collect_domain_managed_ips, matches_record_type
 from .targets import providers_for
 
 
@@ -124,7 +124,7 @@ class ResendCoordinator:
         except ValueError:
             raise _Refusal('no_managed_ips') from None
         times = [snap.get('ts') for provider, snap in lease.current.items()
-                 if provider in providers and isinstance(snap, dict) and type(snap.get('ts')) is int
+                 if provider in providers and matches_record_type(snap, domain.type) and type(snap.get('ts')) is int
                  and 0 < snap['ts'] < 2**53]
         from .delivery_runtime import digest
         # Keep (target, provider, type) keys as JSON values, not object keys.
