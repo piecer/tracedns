@@ -61,7 +61,8 @@ def test_sync_projection_and_live_providers(monkeypatch):
         monkeypatch.setattr(facade, 'end_cache_batch', lambda *, flush: calls.append(('end', flush)))
 
     monkeypatch.setattr(facade, 'snapshot_current_results_only', read)
-    monkeypatch.setattr(facade, 'domain_storage_name', lambda item: 'a.test')
+    storage = facade.domain_storage_name
+    monkeypatch.setattr(facade, 'domain_storage_name', lambda item: 'a.test' if item['name'] == 'alias' else storage(item))
     monkeypatch.setattr(facade, 'get_ip_report', lambda ip: pytest.fail('stale provider'))
     monkeypatch.setattr(facade, 'begin_cache_batch', begin)
     monkeypatch.setattr(facade, 'end_cache_batch', lambda **kw: pytest.fail('stale flush'))
@@ -181,7 +182,7 @@ def unexpected(*args, **kwargs):
 
 deps = DomainAnalysisDependencies(
     snapshot_current=lambda: (1, {'x': {'one': {'values': ['10.0.0.1']}}}),
-    snapshot_history_meta=lambda: (2, {}), domain_storage_name=unexpected,
+    snapshot_history_meta=lambda: (2, {}), normalize_domains=lambda items: items, domain_storage_name=unexpected,
     report_provider=unexpected, begin_cache_batch=unexpected, end_cache_batch=unexpected,
     is_global_external_lookup_ip=unexpected, canonical_ip=unexpected,
 )

@@ -15,10 +15,18 @@ def _compact(report):
     """
     if not isinstance(report, dict):
         return None
+    # Both legacy transports default missing counters to zero. If the original
+    # data envelope is available, only publish counters actually measured.
+    raw = report.get('raw')
+    data = raw.get('data') if isinstance(raw, dict) else None
+    stats = report
+    if isinstance(data, dict):
+        attrs = data.get('attributes')
+        stats = attrs.get('last_analysis_stats') if isinstance(attrs, dict) else None
     result = {}
-    for field in ("malicious", "suspicious", "harmless", "undetected",
-                  "last_analysis_date", "asn"):
-        value = report.get(field)
+    for field in ("malicious", "suspicious", "harmless", "undetected", "last_analysis_date", "asn"):
+        source = report if field in ('last_analysis_date', 'asn') else stats
+        value = source.get(field) if isinstance(source, dict) else None
         if type(value) is int and 0 <= value < 2**63:
             result[field] = value
     for field, limit in (("as_owner", 256), ("country", 8)):

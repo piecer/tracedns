@@ -23,14 +23,22 @@ def _new_entry():
     }
 
 
-def _history_ips(source, record_type):
-    # A values are managed addresses, with provenance on the same snapshot.
-    if record_type == 'A':
-        for ip in source.get('values', []):
-            yield ip, source
-    if record_type in ('TXT', 'A', 'ENS', 'SNS', 'DHT', 'RPC'):
-        for ip in source.get('decoded_ips', []):
-            yield ip, source
+def history_ip_fields(event):
+    """Yield managed fields in observation order with each side's own provenance."""
+    if 'new' in event or 'old' in event:
+        sources = (event.get('new'), event.get('old'))
+    elif 'values' in event:
+        sources = (event,)
+    else:
+        return
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        kind = source.get('type') or event.get('type', 'A')
+        if kind == 'A':
+            yield source, kind, 'values'
+        if kind in ('TXT', 'A', 'ENS', 'SNS', 'DHT', 'RPC'):
+            yield source, kind, 'decoded_ips'
 
 
 def project_ip_rows(current_snapshot, history_snapshot):
@@ -64,19 +72,11 @@ def project_ip_rows(current_snapshot, history_snapshot):
         events = hist_obj.get('events', []) if isinstance(hist_obj, dict) else []
         for ev in events:
             ts = ev.get('ts', 0)
-            rtype = ev.get('type', 'A')
-            if 'new' in ev or 'old' in ev:
-                sources = (ev.get('new', {}), ev.get('old', {}))
-                changed_ips = set()
-            elif 'values' in ev:
-                # Legacy flat events are observations, not change timestamps.
-                sources = (ev,)
-                changed_ips = None
-            else:
-                continue
-            for source in sources:
-                for ip, decoder_source in _history_ips(source, rtype):
-                    observe(ip, domain, ts, decoder_source, rtype)
+            # Legacy flat events are observations, not change timestamps.
+            changed_ips = set() if 'new' in ev or 'old' in ev else None
+            for source, rtype, field in history_ip_fields(ev):
+                for ip in source.get(field) or ():
+                    observe(ip, domain, ts, source, rtype)
                     if changed_ips is not None:
                         changed_ips.add(ip)
             if changed_ips is not None and int(ts or 0) > 0:

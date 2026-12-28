@@ -29,7 +29,7 @@ from txt_decoder import TXT_DECODE_METHODS, analyze_domain_decoding, decode_txt_
 # Refactor: move common handlers into smaller modules.
 from http_api import domain_analysis
 from http_api.context import HttpContext
-from http_api.ip_projection import project_ip_rows
+from http_api.ip_projection import history_ip_fields, project_ip_rows
 from http_api.domain_precheck import PrecheckDependencies, handle_domain_precheck as _handle_domain_precheck_feature
 from http_api.basic_handlers import handle_config as _handle_config_basic
 from http_api.basic_handlers import handle_results as _handle_results_basic
@@ -327,6 +327,7 @@ def attach_api_handlers(
         deps = domain_analysis.DomainAnalysisDependencies(
             snapshot_current=lambda: snapshot_current_results_only(current_results),
             snapshot_history_meta=lambda: snapshot_history_meta_only(history),
+            normalize_domains=lambda items: normalize_domains(items),
             domain_storage_name=lambda item: domain_storage_name(item),
             is_global_external_lookup_ip=lambda ip: _is_global_external_lookup_ip(ip),
             canonical_ip=lambda ip: str(ipaddress.ip_address(ip)),
@@ -719,49 +720,20 @@ def attach_api_handlers(
         for d, hist_obj in history_snapshot.items():
             events = hist_obj.get('events', []) if isinstance(hist_obj, dict) else (hist_obj or [])
             for ev in events:
-                rtype = ev.get('type', 'A')
-                ts = ev.get('ts', 0)
-                if 'new' in ev:
-                    if rtype == 'A' and (ip in ev.get('new', {}).get('values', []) or ip in ev.get('old', {}).get('values', [])):
-                        matches.append({
-                            'domain': d,
-                            'server': ev.get('server'),
-                            'type': 'history',
-                            'rtype': rtype,
-                            'ts': ts,
-                            'old': ev.get('old'),
-                            'new': ev.get('new')
-                        })
-                    if rtype in ('TXT', 'A', 'ENS', 'SNS', 'DHT', 'RPC') and (ip in ev.get('new', {}).get('decoded_ips', []) or ip in ev.get('old', {}).get('decoded_ips', [])):
-                        matches.append({
-                            'domain': d,
-                            'server': ev.get('server'),
-                            'type': 'history',
-                            'rtype': rtype,
-                            'ts': ts,
-                            'old': ev.get('old'),
-                            'new': ev.get('new')
-                        })
-                elif 'values' in ev:
-                    if rtype == 'A' and ip in ev.get('values', []):
-                        matches.append({
-                            'domain': d,
-                            'server': ev.get('server'),
-                            'type': 'history',
-                            'rtype': rtype,
-                            'ts': ts,
-                            'values': ev.get('values')
-                        })
-                    if rtype in ('TXT', 'A', 'ENS', 'SNS', 'DHT', 'RPC') and ip in ev.get('decoded_ips', []):
-                        matches.append({
-                            'domain': d,
-                            'server': ev.get('server'),
-                            'type': 'history',
-                            'rtype': rtype,
-                            'ts': ts,
-                            'values': ev.get('values'),
-                            'decoded_ips': ev.get('decoded_ips')
-                        })
+                seen = set()
+                for source, rtype, field in history_ip_fields(ev):
+                    if (rtype, field) in seen or ip not in (source.get(field) or ()):
+                        continue
+                    seen.add((rtype, field))
+                    match = {'domain': d, 'server': ev.get('server'), 'type': 'history',
+                             'rtype': rtype, 'ts': ev.get('ts', 0)}
+                    if 'new' in ev or 'old' in ev:
+                        match.update(old=ev.get('old'), new=ev.get('new'))
+                    else:
+                        match['values'] = ev.get('values')
+                        if field == 'decoded_ips':
+                            match[field] = ev[field]
+                    matches.append(match)
         return self._send_json({'ip': ip, 'matches': matches})
     
     def do_GET(self):

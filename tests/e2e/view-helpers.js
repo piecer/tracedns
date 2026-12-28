@@ -6,6 +6,8 @@ async function withViewServer(options, run) {
   const child = spawn(process.env.PYTHON || '.venv/bin/python', [
     'tests/e2e/view_server.py', '--delivery', options.delivery || 'acked', '--rows', String(options.rows || 12),
     ...(options.documentation ? ['--documentation'] : []),
+    ...(options.dnsAnswers ? ['--dns-answers'] : []),
+    ...(options.duplicates ? ['--duplicates'] : []),
     ...(options.aEvidence ? ['--a-evidence'] : [])
   ], {stdio:['ignore', 'pipe', 'pipe']});
   let stderr = '';
