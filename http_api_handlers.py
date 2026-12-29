@@ -101,6 +101,7 @@ ALLOWED_STATIC_FILES = {
     "settings.html",
     "dns_frontend.css",
     "dns_frontend.js",
+    "ui_target_identity.js",
     "delivery_health.js",
     "static/history_view.js",
     "static/domain_verify_view.js",

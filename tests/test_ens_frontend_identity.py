@@ -2,7 +2,8 @@ from test_dht_frontend import run_js
 
 
 def test_domain_config_identity_preserves_ens_text_key_case():
-    run_js(['normalizeDomainName', 'domainConfigIdentity'], r"""
+    run_js([], r"""
+const {domainConfigIdentity} = require('./ui_target_identity.js');
 assert.notStrictEqual(
   domainConfigIdentity({name: 'example.eth', type: 'ENS', ens_text_key: 'Host'}),
   domainConfigIdentity({name: 'example.eth.', type: 'ENS', ens_text_key: 'host'}),
@@ -11,8 +12,8 @@ assert.notStrictEqual(
 
 
 def test_domain_removal_selects_only_exact_ens_and_sns_storage_names():
-    run_js(['normalizeDomainName', 'domainConfigIdentity', 'domainStorageName',
-            'canManageDomainAnalysis', 'removeDomainsFromConfig'], r"""
+    run_js(['canManageDomainAnalysis', 'removeDomainsFromConfig'], r"""
+const {domainConfigIdentity, domainStorageName} = require('./ui_target_identity.js');
 const name = 'Same.test', dns = {name, type:'A'};
 const ens = {name, type:'ENS', ens_text_key:'Host'};
 const lower = {...ens, ens_text_key:'host'};

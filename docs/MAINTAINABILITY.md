@@ -18,6 +18,7 @@ per-stage status and verification receipts are recorded separately.
 | Cluster hints and graph nodes/edges for display | `tracedns/relationship_presentation.py` | Scoring, HTTP, jobs and external lookups |
 | Relationship feature extraction, enrichment, jobs and response orchestration | `http_api/relationship_handlers.py` | A second implementation of the scoring rules |
 | TXT custom decoder creation and registration | `txt_decoder.py` | Independent copies of the DSL interpreter for preview and registration |
+| Target identities, saved rows and storage names | `ui_target_identity.js` | Settings writes, deletion decisions and requests |
 | History selection, requests, pages and lazy raw details | `static/history_view.js` | Authentication policy and global navigation |
 | Domain Verify summary and paged evidence panels | `static/domain_verify_view.js` | Request ownership, authentication and result storage |
 | Offline research CSV and full-export input | `tracedns/research_iocs.py` | Network, subprocesses, web routes and service state |
@@ -87,7 +88,9 @@ The UI continues to use classic scripts without a bundler. `delivery_health.js`,
 define factories; loading a file must not start timers,
 requests or mutations. `dns_frontend.js` explicitly creates each component at its
 existing initialization point. The HTML loads these definitions once, synchronously,
-before the main script.
+before the main script. `ui_target_identity.js` exports pure functions for Settings,
+Verify, analysis and resend. Keep first-identity-wins and storage spelling distinct;
+only bare config strings expand into lists.
 
 Keep each component's state, request ownership and lifecycle together:
 

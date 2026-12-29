@@ -39,7 +39,7 @@ const crypto = require('node:crypto');
   const cfg = JSON.parse(process.argv[1]);
   assert.equal(cfg.driver, 'tests/ai_settings_auth_recovery_browser.js');
   const root = process.cwd(), source = fs.readFileSync(cfg.driver, 'utf8');
-  const names = ['dns_frontend.js', 'auth_frontend.js', 'delivery_health.js', 'ai_settings.js'];
+  const names = ['dns_frontend.js', 'auth_frontend.js', 'delivery_health.js', 'ai_settings.js','ui_target_identity.js'];
   const sources = new Map(names.map(name => [name, fs.readFileSync(path.join(root, name))]));
   const origin = 'http://application.invalid', observer = 'http://observer.invalid';
   const out = 'synthetic-output-never-written', events = [], listeners = new Map();
@@ -437,7 +437,7 @@ def test_auth_recovery_original_body_oracles_and_80s_fixture_bound_are_retained(
         "assert(!requests.some(r => r.path.startsWith('/ai/jobs')));",
         'assert.deepEqual(errors, []);',
         "assert(bytes.equals(expected), 'executed JS must equal the tested source');",
-        "if(report.passed) for(const name of ['dns_frontend.js','auth_frontend.js','delivery_health.js','ai_settings.js']) assert(sources.some(row => row.name === name));",
+        "if(report.passed) for(const name of ['dns_frontend.js','auth_frontend.js','delivery_health.js','ai_settings.js','ui_target_identity.js']) assert(sources.some(row => row.name === name));",
         "assert.deepEqual(errors, [], 'page execution and exact source observation must succeed');",
         'try { if(context) await context.close(); } finally { await browser.close(); }',
     ):

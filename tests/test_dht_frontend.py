@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def run_js(names, assertions, *, snapshot=None):
-    source = (ROOT / "dns_frontend.js").read_text()
+    source = (ROOT / "dns_frontend.js").read_text() if names else ''
     functions = []
     for name in names:
         match = re.search(r"^(?:async )?function " + name + r"\([^\n]*\)\{[\s\S]*?^\}", source, re.M)
@@ -26,7 +26,8 @@ def run_js(names, assertions, *, snapshot=None):
 
 
 def test_dht_identity_and_inputs_preserve_label_and_exact_key():
-    run_js(["normalizeDomainName", "domainConfigIdentity", "parseJsonObjectInput", "parseDhtInputs"], r"""
+    run_js(["parseJsonObjectInput", "parseDhtInputs"], r"""
+const {domainConfigIdentity} = require('./ui_target_identity.js');
 const key = 'AB'.repeat(32);
 const target = {name:'Research label.', type:'DHT', dht_public_key:key};
 assert.equal(domainConfigIdentity(target), 'research label.|DHT|' + key.toLowerCase());
@@ -87,8 +88,8 @@ assert.equal(formatDhtSequence('0'), '0');
 
 
 def test_dht_storage_name_removal_is_key_specific():
-    run_js(["normalizeDomainName", "domainConfigIdentity", "domainStorageName",
-            "canManageDomainAnalysis", "removeDomainsFromConfig"], r"""
+    run_js(["canManageDomainAnalysis", "removeDomainsFromConfig"], r"""
+const {domainConfigIdentity, domainStorageName} = require('./ui_target_identity.js');
 let domainAnalysisManageMode = true, domainAnalysisManageEpoch = 1, domainAnalysisRemovalPending = false;
 (async()=>{
   const first = {name:'Label.',type:'DHT',dht_public_key:'AB'.repeat(32)};

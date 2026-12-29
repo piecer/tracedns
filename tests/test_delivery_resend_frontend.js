@@ -49,8 +49,8 @@ function setup(role='admin'){
   context.window=context;
   vm.runInContext(fs.readFileSync('auth_frontend.js','utf8'),context);
   vm.runInContext(fs.readFileSync('delivery_resend.js','utf8'),context);
-  vm.runInContext(app.slice(app.indexOf('function normalizeDomainName('),app.indexOf('function domainStorageName(')),context);
-  context.TraceDeliveryResend.bind(()=>revision,context.domainConfigIdentity);
+  vm.runInContext(fs.readFileSync('ui_target_identity.js','utf8'),context);
+  context.TraceDeliveryResend.bind(()=>revision,context.TraceTargetIdentity.domainConfigIdentity);
   context.TraceDeliveryResend.savedConfig();
   const open=()=>node('domainTable').emit('click',{target:button});
   const click=id=>node(id).emit('click');
@@ -62,8 +62,8 @@ function setup(role='admin'){
 (async()=>{
   const env=setup();await tick();
   const {node,calls,context}=env;
-  assert.equal(context.domainConfigIdentity({name:'Example.ETH.',type:'ENS',ens_text_key:'key',ens_node:'ABC',ens_resolver:'DEF'}),'example.eth|ENS|key|abc|def');
-  assert.equal(context.domainConfigIdentity({name:'Example.SOL',type:'SNS'}),'example.sol|SNS|TXT');
+  assert.equal(context.TraceTargetIdentity.domainConfigIdentity({name:'Example.ETH.',type:'ENS',ens_text_key:'key',ens_node:'ABC',ens_resolver:'DEF'}),'example.eth|ENS|key|abc|def');
+  assert.equal(context.TraceTargetIdentity.domainConfigIdentity({name:'Example.SOL',type:'SNS'}),'example.sol|SNS|TXT');
   assert.equal(env.button.hidden,false);assert.equal(env.button.disabled,false);
   await env.open();assert(node('deliveryResendDialog').open);assert.equal(calls.length,0);
   assert.equal(node('deliveryResendTarget').textContent,env.row._original.name);
