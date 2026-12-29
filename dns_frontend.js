@@ -1209,29 +1209,9 @@ function cancelQuery(message = 'Browser read cancelled. Already dispatched provi
   const status=document.getElementById('queryStatus'); if(status) status.textContent=message;
   const cancel=document.getElementById('cancelQuery'); if(cancel) cancel.disabled=true;
 }
-function renderQueryList(part, value, rows){
-  const root=document.getElementById(queryParts[part][0]);
-  const projection={value,rows}; queryResultViews.set(part,projection);
-  const render=offset=>{
-    if(queryResultViews.get(part)!==projection) return;
-    const fragment=document.createDocumentFragment();
-    const empty=part==='local'?'No current matches':part==='history'?'No history matches':'No MISP matches';
-    fragment.appendChild(viewNode('p',`${rows.length ? rows.length+' matches' : empty} · query: ${value} · ${rows.length ? `showing ${offset+1}–${Math.min(offset+50,rows.length)}` : 'recorded data only'}`));
-    for(const [label,next] of [['Previous matches',offset-50],['Next matches',offset+50]]){
-      const button=viewNode('button',label); button.disabled=next<0 || next>=rows.length;
-      button.onclick=()=>render(next); fragment.appendChild(button);
-    }
-    rows.slice(offset,offset+50).forEach(row=>{
-      const title=part==='misp'?`${row.value || 'value unknown'} · ${row.type || 'type unknown'} · event ${row.event_id || 'unknown'}`
-        : `${row.domain || 'target unknown'} · ${row.rtype || row.type || 'observation'} · ${formatUnixTsLocal(row.ts)}`;
-      fragment.appendChild(lazyViewDetails(title,body=>{
-        if(queryResultViews.get(part)===projection) body.appendChild(viewNode('pre',JSON.stringify(row,null,2)));
-      }));
-    });
-    root.replaceChildren(fragment);
-  };
-  render(0);
-}
+var renderQueryList = window.TraceQueryResults.create({
+  document, queryParts, queryResultViews, viewNode, lazyViewDetails, formatUnixTsLocal
+});
 async function runQuery(v){
   const value=String(v || '').trim();
   if(!value){ document.getElementById('queryStatus').textContent='Enter a search value.'; return; }

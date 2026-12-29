@@ -85,6 +85,16 @@ for(const role of ['admin','operator','viewer']) for(const size of sizes){
         expect(requests.slice(before).filter(r=>r.method==='POST')).toEqual([]);
         expect(errors).toEqual([]);
         await info.attach('whole-view-evidence',{body:JSON.stringify({role,size,geometry,requests,accessible}),contentType:'application/json'});
+        if(role==='viewer' && size.label==='desktop'){
+          await actor.click('#menuQuery');
+          await actor.fill('#queryValue','192.0.2.1');
+          await actor.click('#doQuery');
+          await expect(actor.locator('#queryStatus')).toContainText('Search finished');
+          await expect(actor.locator('#queryResult')).toContainText('target-000.test');
+          await expect(actor.locator('#queryMispStatus')).toContainText('MISP requires operator/admin access');
+          expect(requests.filter(r=>r.path==='/misp/search')).toEqual([]);
+          expect(errors).toEqual([]);
+        }
         // Server RBAC, not just hidden client controls. This denial is last so
         // the resulting intentional permission invalidation cannot mask reflow.
         if(role!=='admin'){

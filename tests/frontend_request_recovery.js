@@ -53,6 +53,7 @@ function environment(transport){
   vm.runInContext(fs.readFileSync('static/domain_verify_view.js','utf8'),context);
   vm.runInContext(fs.readFileSync('ai_settings.js','utf8'),context);
   vm.runInContext(fs.readFileSync('ui_target_identity.js','utf8'),context);
+  vm.runInContext(fs.readFileSync('ui_query_results.js','utf8'),context);
   return {context,timers,elements,node,listeners,redirects, async tick(ms){
     now+=ms;
     for(const [id,t] of [...timers]) if(t.at<=now){timers.delete(id);t.fn();}

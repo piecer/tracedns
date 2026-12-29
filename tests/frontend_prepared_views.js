@@ -22,6 +22,7 @@ async function environment(){
  await page.addScriptTag({content:fs.readFileSync('static/domain_verify_view.js','utf8')});
  await page.addScriptTag({content:fs.readFileSync('ai_settings.js','utf8')});
  await page.addScriptTag({content:fs.readFileSync('ui_target_identity.js','utf8')});
+ await page.addScriptTag({content:fs.readFileSync('ui_query_results.js','utf8')});
  await page.addScriptTag({content:fs.readFileSync('dns_frontend.js','utf8')});
  await page.evaluate(()=>TraceAuth.ready);
  return page;
