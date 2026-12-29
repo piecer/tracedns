@@ -52,6 +52,7 @@
 !teams_test.js
 !txt_decoder.py
 !ui_target_identity.js
+!ui_query_results.js
 !view_feedback.js
 !vt_lookup.py
 !vt_transport.py

@@ -91,7 +91,7 @@ async function browserRegression() {
     cdp.on('Debugger.scriptParsed', event => {
       if(!event.url) return;
       const name = new URL(event.url).pathname.slice(1);
-      if(!['dns_frontend.js','auth_frontend.js','delivery_health.js','ai_settings.js','ui_target_identity.js'].includes(name)) return;
+      if(!['dns_frontend.js','auth_frontend.js','delivery_health.js','ai_settings.js','ui_target_identity.js','ui_query_results.js'].includes(name)) return;
       pendingSources.push(cdp.send('Debugger.getScriptSource', {scriptId:event.scriptId}).then(result => {
         const bytes = Buffer.from(result.scriptSource);
         const expected = fs.readFileSync(path.join(root, name));
@@ -155,7 +155,7 @@ async function browserRegression() {
   } finally {
     try {
       await Promise.all(pendingSources);
-      if(report.passed) for(const name of ['dns_frontend.js','auth_frontend.js','delivery_health.js','ai_settings.js','ui_target_identity.js']) assert(sources.some(row => row.name === name));
+      if(report.passed) for(const name of ['dns_frontend.js','auth_frontend.js','delivery_health.js','ai_settings.js','ui_target_identity.js','ui_query_results.js']) assert(sources.some(row => row.name === name));
       report.passed = report.passed && errors.length === 0;
       fs.writeFileSync(path.join(out, 'auth-recovery.json'), JSON.stringify({...report, errors, requests, sources}, null, 2));
       assert.deepEqual(errors, [], 'page execution and exact source observation must succeed');
