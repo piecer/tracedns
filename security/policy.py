@@ -7,6 +7,7 @@ OPERATE = {'/resolve', '/ip', '/analyze', '/verify', '/domain-precheck', '/ip-li
            '/ip-relationship-jobs', '/ip-relationship-analysis', '/misp/search', '/misp/event-ips'}
 PAGES = {'/', '/dns_frontend.html', '/dns_dashboard.html', '/dns_frontend.js', '/dns_frontend.css',
          '/delivery_health.js', '/ai_settings.js', '/domain_verify_vt.js',
+         '/ui_target_identity.js',
          '/local_ai_frontend.js', '/local_ai_frontend.css',
          '/view_feedback.js', '/static/history_view.js',
          '/static/domain_verify_view.js', '/static/research_evidence.js',

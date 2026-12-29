@@ -313,6 +313,7 @@ def settings_source_manifest():
     root = Path(__file__).resolve().parents[1]
     names = (
         'dns_frontend.html', 'dns_frontend.js', 'dns_frontend.css', 'auth_frontend.js',
+        'ui_target_identity.js',
         'local_ai_frontend.js', 'local_ai_frontend.css', 'ai_settings.js',
         'delivery_health.js', 'delivery_diagnostics.js', 'delivery_resend.js',
         'view_feedback.js', 'teams_test.js', 'security_ui.js', 'login.html',

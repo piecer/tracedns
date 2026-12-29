@@ -3,7 +3,8 @@ from test_dht_frontend import run_js
 
 
 def test_rpc_identity_and_managed_ips_never_include_ciphertext():
-    run_js(['normalizeDomainName', 'domainConfigIdentity', 'domainStorageName', 'managedIpsForResult'], r"""
+    run_js(['managedIpsForResult'], r"""
+const {domainConfigIdentity, domainStorageName} = require('./ui_target_identity.js');
 const target = {name:'Polygon label.',type:'RPC',rpc_profile:'polygon_aes_gcm_v1'};
 assert.equal(domainConfigIdentity(target), 'polygon label.|RPC|polygon_aes_gcm_v1');
 assert.equal(domainStorageName(target), 'Polygon label. [RPC:polygon_aes_gcm_v1]');
