@@ -13,6 +13,7 @@ async function openView(page, origin, testInfo) {
   await loginView(page, origin);
   for(const name of ['dns_frontend.js', 'delivery_health.js', 'ai_settings.js',
                      'ui_target_identity.js',
+                     'ui_query_results.js',
                      'static/history_view.js', 'static/domain_verify_view.js']) {
     const response = await page.request.get(origin + '/' + name);
     expect(response.status()).toBe(200);
