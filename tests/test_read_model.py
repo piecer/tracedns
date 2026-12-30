@@ -336,6 +336,36 @@ def test_invalid_or_oversized_payload_never_replaces_last_good(factory, bad_payl
     assert metadata["error_code"] == "build_failed"
 
 
+@pytest.mark.parametrize('margin', [0, -1])
+def test_escaped_byte_gate_needs_no_second_full_buffer(factory, monkeypatch, margin):
+    import json
+    from types import SimpleNamespace
+
+    payload = {'도메인': ['한글', '😀', '\\', '\n']}
+    size = len(json.dumps(payload, allow_nan=False).encode('utf-8'))
+    copied = []
+
+    class Encoded(str):
+        def encode(self, *args, **kwargs):
+            copied.append(len(self))
+            return super().encode(*args, **kwargs)
+
+    def dumps(*args, **kwargs):
+        return Encoded(json.dumps(*args, **kwargs))
+
+    module = importlib.import_module('http_api.read_model')
+    monkeypatch.setattr(module, 'json', SimpleNamespace(dumps=dumps))
+    model = factory(lambda previous: (1, payload), lambda inputs: inputs, max_bytes=size + margin, interval=10)
+    model.start()
+    eventually(lambda: model.read()[1]['status'] != 'building')
+    value, info = model.read()
+    if margin == 0:
+        assert value is payload and info['ready']
+    else:
+        assert value is None and info['error_code'] == 'build_failed'
+    assert not copied
+
+
 def test_json_byte_limit_and_one_worker_only_encoding(factory, monkeypatch):
     module = importlib.import_module("http_api.read_model")
     import json

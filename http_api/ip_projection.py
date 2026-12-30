@@ -41,6 +41,21 @@ def history_ip_fields(event):
             yield source, kind, 'decoded_ips'
 
 
+def ip_window(rows, offset, limit, cutoff):
+    """Count matching cached IPs but keep only the requested row references."""
+    end = offset + limit
+    if cutoff is None:
+        return rows[offset:end], len(rows)
+    window = []
+    total = 0
+    for row in rows:
+        if row.get('last_ts', 0) >= cutoff:
+            if offset <= total < end:
+                window.append(row)
+            total += 1
+    return window, total
+
+
 def project_ip_rows(current_snapshot, history_snapshot):
     ip_map = defaultdict(_new_entry)
 

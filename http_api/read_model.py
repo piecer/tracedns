@@ -134,7 +134,9 @@ class BackgroundReadModel:
                     payload = self._build(inputs)
                     if not isinstance(payload, dict):
                         raise ValueError("payload must be a dictionary")
-                    if len(json.dumps(payload, allow_nan=False).encode("utf-8")) > self._max_bytes:
+                    # Escaped ASCII has one UTF-8 byte per character. Do not
+                    # allocate another snapshot-sized buffer just to count it.
+                    if len(json.dumps(payload, ensure_ascii=True, allow_nan=False)) > self._max_bytes:
                         raise ValueError("payload exceeds byte limit")
             except Exception:
                 error = "build_failed"

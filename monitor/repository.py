@@ -85,6 +85,8 @@ class MonitorStateRepository:
             domain_storage_name(vars(domain)): _Target(deepcopy(domain))
             for domain in normalized_domain_specs(domains)
         }
+        self._lookup_failed = 0
+        self._lookup_uncertain = len(self._targets)
         if startup:
             # Include late .json files; quarantined evidence must survive orphan cleanup.
             from urllib.parse import unquote
@@ -111,17 +113,22 @@ class MonitorStateRepository:
                 self._pending_cleanup.update(inactive)
                 self.retry_cleanup()
 
+    def _set_lookup_flags(self, target, *, failed, uncertain):
+        # Only current leases under _coord can contribute a transition.
+        self._lookup_failed += failed - target.lookup_failed
+        self._lookup_uncertain += uncertain - target.lookup_uncertain
+        target.lookup_failed = failed
+        target.lookup_uncertain = uncertain
+
     def _publish_lookup_health(self):
-        # Producer-only aggregation under repository ownership; HTTP never calls
-        # this method or walks the target registry.
         if self.delivery_runtime is None:
             return
         from .delivery_progress import counter
         self.delivery_runtime.publish_lookup_health({
             'last_attempt_at': self._lookup_attempt, 'last_success_at': self._lookup_success,
             'in_flight': counter(self._lookup_in_flight),
-            'failed_targets': counter(sum(t.lookup_failed for t in self._targets.values())),
-            'uncertain_targets': counter(sum(t.lookup_uncertain for t in self._targets.values())),
+            'failed_targets': counter(self._lookup_failed),
+            'uncertain_targets': counter(self._lookup_uncertain),
             'coverage': self._lookup_coverage, 'counts_stale': False,
         })
 
@@ -133,7 +140,7 @@ class MonitorStateRepository:
             if starting and self.valid(lease) and self.delivery_runtime is not None:
                 from .delivery_progress import counter
                 self._lookup_attempt = counter(self.delivery_runtime.clock())
-                lease.target.lookup_uncertain = True
+                self._set_lookup_flags(lease.target, failed=lease.target.lookup_failed, uncertain=True)
                 self._lookup_coverage = 'partial'
             self._publish_lookup_health()
 
@@ -141,8 +148,7 @@ class MonitorStateRepository:
         with self._coord:
             if not self.valid(lease) or self.delivery_runtime is None:
                 return
-            lease.target.lookup_failed = not complete
-            lease.target.lookup_uncertain = not (complete and accepted)
+            self._set_lookup_flags(lease.target, failed=not complete, uncertain=not (complete and accepted))
             if accepted and successful:
                 from .delivery_progress import counter
                 self._lookup_success = counter(self.delivery_runtime.clock())
@@ -191,6 +197,9 @@ class MonitorStateRepository:
                 for name, definition in definitions.items()
             }
             self._providers = providers
+            # Surviving targets keep their facts; new and rebound ones start uncertain.
+            self._lookup_failed = sum(t.lookup_failed for t in self._targets.values())
+            self._lookup_uncertain = sum(t.lookup_uncertain for t in self._targets.values())
             if changed_targets or changed_providers:
                 self._lookup_coverage = 'unknown'
             self._publish_lookup_health()
@@ -353,8 +362,11 @@ class MonitorStateRepository:
                 if self.lookup_runtime is not None or eligible is not None:
                     admission['cancelled'] = lambda: runtime.stopping or self.producer_stopping \
                         or (eligible is not None and not eligible())
-                result = runtime.store.record_domain(observation, runtime.authority(), runtime.bindings(),
-                                                     **admission)
+                # record_domain consumes only live validity. We already own the
+                # lease/version fence and signed this target; full-map authority
+                # belongs to configuration, bootstrap and scan reconciliation.
+                result = runtime.store.record_domain(observation, {'valid': not runtime.stopping},
+                                                     runtime.bindings(), **admission)
                 if result['outcome'] == 'stale':
                     return False
             # The original lease cannot be revoked between admission and publish.
