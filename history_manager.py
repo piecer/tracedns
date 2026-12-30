@@ -252,6 +252,41 @@ def history_document(history_obj):
             'current': current if isinstance(current, dict) else {}}
 
 
+def history_identity(path):
+    """An optimization hint, never sufficient without an exact document comparison."""
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except OSError:
+        return None
+    if stat.S_ISREG(info.st_mode):
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return None
+
+
+def matches_saved_history(path, history, predecessor, confirmed):
+    """Compare the pinned, size-limited predecessor outside the publication lock."""
+    if predecessor is None or confirmed is None or history_identity(path) != confirmed:
+        return False
+    fd, _ = predecessor
+    try:
+        if not os.path.samestat(os.fstat(fd), os.stat(path, follow_symlinks=False)):
+            return False
+        raw = os.pread(fd, confirmed[2] + 1, 0)
+        if len(raw) != confirmed[2]:
+            return False
+        # Stream the candidate: a small predecessor does not bound the next event.
+        saved = raw.decode('utf-8')
+        offset = 0
+        encoder = json.JSONEncoder(indent=2, ensure_ascii=False, allow_nan=False)
+        for chunk in encoder.iterencode(history_document(history)):
+            if not saved.startswith(chunk, offset):
+                return False
+            offset += len(chunk)
+        return offset == len(saved) and history_identity(path) == confirmed
+    except (AttributeError, OSError, TypeError, ValueError, RecursionError):
+        return False
+
+
 def persist_history_entry(history_dir, domain, history_obj, *, commit=None, detailed=False):
     """
     도메인의 히스토리를 파일에 저장합니다.

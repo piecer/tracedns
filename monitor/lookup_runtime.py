@@ -144,7 +144,7 @@ class LookupRuntime:
                 if self.cancelled(work):
                     raise NotDispatched()
                 if str(work.domain.type).upper() == 'DHT':
-                    candidate = self.repository.observation_candidate(work.lease)
+                    candidate = self.repository.observation_candidate(work.lease, append_only=True)
                     if candidate is None or self.cancelled(work):
                         raise NotDispatched()
                     version, _, history, _ = candidate
