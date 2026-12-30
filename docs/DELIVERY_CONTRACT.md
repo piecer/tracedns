@@ -467,6 +467,10 @@ class BoundDestinationAdapter:
 
 `ObservationCommitResult` separates `source_accepted`, `history_persistence` (`saved|failed|uncertain`) and `delivery: AdmissionResult`. It must not collapse history failure into a successful save or delivery outage into a rejected DNS observation. `ReconcileResult` separates source-generation validity from delivery coverage; delivery failure does not tell the scheduler to repeatedly force full scans or starve its ordinary cadence. `record_domain`'s durable cursor CAS is internal idempotency; its `authority` has already been validated inside the repository/config boundary, not a caller-supplied substitute for `TargetLease`.
 
+The owned lookup reducer may use an append-only event draft. Previously published events never enter this writable draft. Only accepted observations merge the retained event prefix and account for rotation. The independent full candidate API still deep-copies history. After admission a byte-identical primary write may be omitted only for the immediately preceding confirmed version of the same target, with a matching pinned file, a complete canonical JSON comparison and current lease/deadline checks. Never infer durability from address equality or a file left behind after an uncertain directory sync.
+
+An idle claim can return without a writer transaction only under store ownership, with no unresolved transaction, identical applied adapter settings, and a single read proving both exact durable control equality and **no receipt on that channel**. The health sample is refreshed. This leaves the previous real transaction marker intact. Other operations, including future retries, blocked rows, old bindings, and ambiguous commits, retain their normal maintenance and recovery path.
+
 Implementation ownership:
 
 | Owner | Files / responsibility |

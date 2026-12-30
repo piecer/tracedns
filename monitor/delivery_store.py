@@ -1301,6 +1301,31 @@ class DeliveryStore:
             self._execute('UPDATE receipt SET batch_id=id WHERE id=?', (row[0],))
         return True
 
+    def _idle_channel(self, binding):
+        """Prove the complete claim body is inert before opening a writer.
+
+        The store lock serializes the sole writer. One read snapshot must
+        establish both durable control equality and *no* receipt, not just
+        no due work: even a blocked row can require maintenance or repair.
+        """
+        channel = binding['channel']
+        if (self._db is None or self._cleanup_pending or self._unresolved is not None
+                or self._pending_addition_epoch is not None
+                or 'adapter_revision_' + channel not in self._control
+                or self._control.get('enabled_' + channel) is not binding['enabled']):
+            return False
+        try:
+            if (self._db.in_transaction is not False
+                    or self._control.get('adapter_' + channel) != encode(binding)):
+                return False
+            row = self._one('SELECT data FROM control WHERE id=1 AND NOT EXISTS '
+                            '(SELECT 1 FROM receipt WHERE channel=?)', (channel,))
+            return row is not None and row[0] == encode(self._control)
+        except (AttributeError, sqlite3.Error, OSError, ValueError, TypeError):
+            # Missing proof never grants a no-op. The existing transaction
+            # owns write failure, rollback and uncertain-commit resolution.
+            return False
+
     def claim_next(self, bound_adapter, now):
         """Called with config ownership already held; descriptor has no secrets."""
         with self._lock:
@@ -1308,6 +1333,9 @@ class DeliveryStore:
                 return None
             b = bound_adapter
             if not valid_binding(b):
+                return None
+            if self._idle_channel(b):
+                self._safe_refresh()
                 return None
             channel = b["channel"]
             def apply():
