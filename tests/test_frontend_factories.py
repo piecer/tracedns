@@ -34,7 +34,7 @@ def test_factory_definition_script_load_order():
     parser.feed((ROOT / 'dns_frontend.html').read_text())
     paths = [script.get('src') for script in parser.scripts]
     for path in ('/delivery_health.js', '/ai_settings.js', '/static/history_view.js', '/static/domain_verify_view.js',
-                 '/ui_target_identity.js', '/ui_query_results.js'):
+                 '/ui_target_identity.js', '/ui_query_results.js', '/static/query_history.js'):
         assert paths.count(path) == 1
         assert paths.index('/auth_frontend.js') < paths.index(path) < paths.index('/dns_frontend.js')
         script = parser.scripts[paths.index(path)]

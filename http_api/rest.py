@@ -22,6 +22,7 @@ ROUTES = {
     '/results': {'GET': 'GET'},
     '/domains': {'GET': 'GET'},
     '/history': {'GET': 'GET'},
+    '/history-search': {'GET': 'GET'},
     '/ips': {'GET': 'GET'},
     '/ip': {'GET': 'GET', 'POST': 'POST'},
     '/domain-analysis': {'GET': 'GET'},
