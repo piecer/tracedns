@@ -30,14 +30,15 @@ def build_read_views(inputs):
         prefix.append(prefix[-1] + max(1, len(row['ip_rows'])))
     return {
         'results': results, 'result_keys': sorted(results['results_agg']),
-        'ips': ips, 'valid_ips': [row for row in ips if row['valid']],
+        'ips': ips, 'valid_ip_positions': [i for i, row in enumerate(ips) if row['valid']],
         'domains': domain_rows, 'domain_prefix': prefix,
     }
 
 
 def create_read_model(config, config_lock, current, history):
     from .read_model import BackgroundReadModel
+    from .view_budget import partition
     return BackgroundReadModel(
         lambda previous: capture_read_inputs(config, config_lock, current, history, previous),
-        build_read_views,
+        build_read_views, partition=partition,
     )

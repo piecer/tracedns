@@ -366,6 +366,37 @@ def test_escaped_byte_gate_needs_no_second_full_buffer(factory, monkeypatch, mar
     assert not copied
 
 
+def test_oversize_is_memoized_by_source_and_epoch_not_as_a_success(factory):
+    state, builds, probes = [1], [], []
+
+    def capture(previous):
+        probes.append(previous)
+        return None if previous == state[0] else (state[0], state[0])
+
+    def build(token):
+        builds.append(token)
+        return {'v': 'x' * (10 if token == 2 else 9)}
+
+    model = factory(capture, build, interval=0.01, max_bytes=18)
+    model.start()
+    eventually(lambda: model.read()[1]['ready'])
+    state[0] = 2
+    model.invalidate()
+    eventually(lambda: model.read()[1]['status'] == 'error')
+    start = len(probes)
+    eventually(lambda: len(probes) >= start + 3)
+    assert builds == [1, 2]
+    data, metadata = model.read()
+    assert data == {'v': 'x' * 9} and metadata['stale'] and metadata['source_version'] == 1
+    model.invalidate(hard=True)
+    eventually(lambda: len(builds) >= 3 and model.read()[1]['status'] == 'error')
+    assert model.read()[0] is None and builds == [1, 2, 2]
+    state[0] = 3
+    model.invalidate()
+    eventually(lambda: model.read()[1]['source_version'] == 3)
+    assert model.read()[1]['version'] == 2 and not model.read()[1]['stale']
+
+
 def test_json_byte_limit_and_one_worker_only_encoding(factory, monkeypatch):
     module = importlib.import_module("http_api.read_model")
     import json

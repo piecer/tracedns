@@ -1,6 +1,24 @@
 const {test, expect} = require('@playwright/test');
 const {withViewServer, loginView} = require('./view-helpers');
 
+test('raw response from a different publication cannot join a matching aggregate', async ({page}) => {
+  await withViewServer({rows:2, documentation:true, aEvidence:true}, async origin => {
+    await loginView(page, origin, undefined, undefined, false);
+    await expect(page.locator('#resultsTable tbody tr').first()).toContainText('123.test');
+    await page.click('#pauseRefreshBtn');
+    await page.route('**/results?**', async route => {
+      if(new URL(route.request().url()).searchParams.get('include_raw') !== '1') return route.continue();
+      const response = await route.fetch(), data = await response.json();
+      data.snapshot.version += 1;
+      await route.fulfill({response, json:data});
+    });
+    await page.locator('#resultsTable tbody tr').first().getByRole('button',{name:'Details'}).click();
+    await page.click('#targetEvidence > summary');
+    await expect(page.locator('#targetEvidence')).toContainText('Refresh and reopen details');
+    await expect(page.locator('#targetEvidence')).not.toContainText('Raw A:');
+  });
+});
+
 for (const target of ['123.test', 'mixed.test']) test(`A evidence preserves provider identity for ${target}`, async ({page}) => {
   await withViewServer({rows:2, documentation:true, aEvidence:true}, async origin => {
     await loginView(page, origin, undefined, undefined, false);

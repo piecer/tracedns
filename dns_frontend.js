@@ -3998,6 +3998,7 @@ function aEventText(event){
   }
   return transformedA(event.a_decode) ? aSnapshotText(event) : '';
 }
+const statusGeneration = snapshot => JSON.stringify([snapshot?.source_version, snapshot?.version, snapshot?.generated_at]);
 async function loadAResponse(selection, output){
   const {domain} = selection;
   output.textContent = 'Loading saved A responses…';
@@ -4014,7 +4015,7 @@ async function loadAResponse(selection, output){
       {signal:controller.signal, feedback:token});
     if(!current()) return;
     const text = currentAText(data.results?.[domain]);
-    if(!text || JSON.stringify(data.results_agg?.[domain]) !== JSON.stringify(selection.info)){
+    if(!text || statusGeneration(data.snapshot) !== selection.generation || JSON.stringify(data.results_agg?.[domain]) !== JSON.stringify(selection.info)){
       feedback?.fail(token, 'invalid_response');
       output.textContent = 'Matching A snapshot unavailable. Refresh and reopen details, or select History.';
       return;
@@ -4047,7 +4048,7 @@ function openTargetDetail(domain, opener, focus = true){
   const entry = statusPageRows.get(domain) || {info:{}, meta:{}, snapshot:'unknown'};
   closeTargetDetail(false);
   opener?.setAttribute('aria-expanded','true');
-  const selection = selectedTarget = {domain, info:entry.info, meta:entry.meta, snapshot:entry.snapshot, opener, controller:null};
+  const selection = selectedTarget = {domain, info:entry.info, meta:entry.meta, snapshot:entry.snapshot, generation:entry.generation, opener, controller:null};
   const panel = document.getElementById('targetDetail');
   const heading = viewNode('h4', domain); heading.id = 'targetDetailHeading'; heading.tabIndex = -1;
   const close = viewNode('button', 'Close details'); close.id = 'closeTargetDetail'; close.onclick = () => closeTargetDetail();
@@ -4210,7 +4211,7 @@ async function refreshResults(){
     });
     const offsets = new Map(keys.map((d,i)=>[d, (j.page?.offset || 0) + i]));
     for(const d of rows) statusPageRows.set(d, {info:resultsAgg[d] || {}, meta:domainMeta[d] || {}, offset:offsets.get(d),
-      row:tbody._preparedRows.get(d).row, snapshot:formatUnixTsLocal(j.snapshot?.generated_at)});
+      row:tbody._preparedRows.get(d).row, generation:statusGeneration(j.snapshot), snapshot:formatUnixTsLocal(j.snapshot?.generated_at)});
     const previousPage = preparedViews.get('status')?.page;
     if(statusFilter && previousPage && j.page && previousPage.offset !== j.page.offset) statusFilter.value = '';
     // Rebind the selection before the filter can close it on a changed IP.
@@ -4220,7 +4221,7 @@ async function refreshResults(){
       else {
         selectedTarget.opener = current.row.querySelector('button');
         selectedTarget.opener.setAttribute('aria-expanded','true');
-        if(JSON.stringify(current.info) !== JSON.stringify(selectedTarget.info) || JSON.stringify(current.meta) !== JSON.stringify(selectedTarget.meta)){
+        if(current.generation !== selectedTarget.generation || JSON.stringify(current.info) !== JSON.stringify(selectedTarget.info) || JSON.stringify(current.meta) !== JSON.stringify(selectedTarget.meta)){
           document.getElementById('targetDetailUpdate').hidden = false;
         }
       }
