@@ -7,6 +7,7 @@ from bisect import bisect_right
 
 from .domain_analysis import domain_vt_eligible
 from .utils import qs_bool, send_json
+from .view_budget import Publication
 
 MAX_RESPONSE_BYTES = 1024 * 1024
 
@@ -105,7 +106,13 @@ def _ip_window(data, qs, offset, limit, selection):
     # Only retain page references for retries, never the full filtered list.
     rows = data['ips']
     if qs_bool(qs, 'valid_only'):
-        rows = data['valid_ips'] if 'valid_ips' in data else [row for row in rows if row['valid']]
+        if 'valid_ip_positions' in data:
+            positions = data['valid_ip_positions']
+            if cutoff is None:
+                return [rows[i] for i in positions[offset:offset + limit]], len(positions)
+            rows = (data['ips'][i] for i in positions)
+        else:
+            rows = data['valid_ips'] if 'valid_ips' in data else [row for row in rows if row['valid']]
     if cutoff is not None:
         rows = [row for row in rows if row['last_ts'] >= cutoff]
     window = rows[offset:offset + limit]
@@ -172,6 +179,11 @@ def serve_prepared(handler, model, enrichment, kind, qs):
     data, metadata = model.read() if model is not None else (None, {'ready': False, 'stale': True, 'status': 'unavailable'})
     if data is None:
         return send_json(handler, {'snapshot': metadata}, 202)
+    if isinstance(data, Publication):
+        raw = kind == 'results' and qs_bool(qs, 'include_raw', default=not qs_bool(qs, 'aggregate'))
+        data, metadata = data.select(kind, metadata, raw=raw)
+        if data is None:
+            return send_json(handler, {'error': 'Prepared view exceeds snapshot limit; download full legacy JSON.'}, 422)
     offset = _number(qs, 'offset', 0, maximum=10000000)
     limit = _number(qs, 'limit', 100, minimum=1, maximum=200)
     include_vt = kind != 'results' and qs_bool(qs, 'include_vt', default=kind == 'domains')
