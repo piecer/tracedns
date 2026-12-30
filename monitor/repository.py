@@ -8,7 +8,7 @@ import os
 import threading
 
 from config_manager import configured_dns_views, domain_storage_name, normalize_domains
-from history_manager import history_file_path
+from history_manager import history_file_path, trim_history_events
 from models import DnsViewSpec, DomainSpec, coerce_domains
 from .ens_watch import scope_watch_sources
 from .runtime_state import bump_state_version, state_lock
@@ -51,6 +51,7 @@ class _Target:
     active: bool = True
     failures: dict = field(default_factory=dict)
     version: int = 0
+    saved_history: tuple | None = None  # last confirmed (target version, file identity)
     lookup_failed: bool = False
     lookup_uncertain: bool = True
     raw_history_owner: str | None = None  # allocated only for a failed, eligible save
@@ -286,15 +287,18 @@ class MonitorStateRepository:
                 and self.history.get(lease.name) is lease.history
             )
 
-    def observation_candidate(self, lease):
-        """Detach source state once; the version remains part of admission CAS."""
+    def observation_candidate(self, lease, *, append_only=False):
+        """Private collectors write only new events; full-copy callers remain isolated."""
         retry = getattr(self.delivery_runtime, 'raw_history', None)
         if retry is not None:
             retry.before_observation(lease)  # before taking locks or starting a DHT ticket
         with self._coord, state_lock():
             if not self.valid(lease):
                 return None
-            return (lease.target.version, deepcopy(lease.current), deepcopy(lease.history),
+            history = lease.history
+            if append_only:
+                history = {**history, 'events': []}
+            return (lease.target.version, deepcopy(lease.current), deepcopy(history),
                     deepcopy(lease.target.failures))
 
     def begin_dht(self, lease, version, history):
@@ -335,13 +339,24 @@ class MonitorStateRepository:
                                            lambda: runtime.stopping or self.producer_stopping)
 
     def accept_observation(self, lease, version, current, history, failures, observation, *, dht_token=None,
-                           eligible=None):
+                           eligible=None, append_only=False):
         runtime = self.delivery_runtime
         with runtime.config.lock, self._coord:
             with state_lock():
                 valid = (not self.producer_stopping and not runtime.stopping
                          and self.valid(lease) and lease.target.version == version
                          and (eligible is None or eligible()))
+                if valid and append_only:
+                    # Existing events belong to the published version. Never let
+                    # a private reducer modify them or trim a rejected prefix.
+                    retained = lease.history.get('events', [])
+                    discarded = None
+                    if history['events']:
+                        combined = retained + history['events']
+                        retained = trim_history_events(combined)
+                        dropped = len(combined) - len(retained)
+                        if dropped:
+                            discarded = history.get('meta', {}).get('events_discarded', 0) + dropped
             if not valid:
                 if dht_token is not None and self.lookup_runtime is None:
                     runtime.store.abort_dht(lease.name, dht_token)
@@ -374,6 +389,12 @@ class MonitorStateRepository:
             with state_lock():
                 if runtime.stopping or self.producer_stopping or (eligible is not None and not eligible()):
                     return False
+                # Ownership transfer: from here through persistence the merged
+                # document is read-only. Future event writers replace the list.
+                if append_only:
+                    history['events'] = retained
+                    if discarded is not None:
+                        history.setdefault('meta', {})['events_discarded'] = discarded
                 lease.current.clear()
                 lease.current.update(current)
                 lease.history.clear()

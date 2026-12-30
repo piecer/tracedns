@@ -229,8 +229,8 @@ def test_stop_fences_ready_admission_and_retains_ledger(tmp_path, monkeypatch):
     app = owned_app(tmp_path, servers=['healthy'])
     entered, release = threading.Event(), threading.Event()
     candidate = app.repo.observation_candidate
-    def delayed(lease):
-        result = candidate(lease)
+    def delayed(lease, **kwargs):
+        result = candidate(lease, **kwargs)
         entered.set()
         assert release.wait(10)
         return result

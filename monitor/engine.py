@@ -9,7 +9,8 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from alerts import alert_new_ips, alert_removed_ips
 from config_manager import domain_storage_name
 from ens_decoder import RECORD_METHOD, WATCH_METHOD, canonical_ens_method
-from history_manager import persist_history_entry, trim_history_events
+from history_manager import (history_file_path, history_identity, matches_saved_history,
+                             persist_history_entry, trim_history_events)
 from models import RAW_A_FIELDS, DnsViewSpec, DomainSpec, coerce_domains, raw_a_evidence, Snapshot
 
 from .collect import collect_snapshot
@@ -231,7 +232,7 @@ def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
             cycle_quality.append(False)
         return []
     import uuid
-    candidate = state_repository.observation_candidate(target_lease)
+    candidate = state_repository.observation_candidate(target_lease, append_only=True)
     if candidate is None:
         if cycle_quality is not None:
             cycle_quality.append(False)
@@ -239,7 +240,7 @@ def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
     version, current, history, failures = candidate
     name = target_lease.name
     domain = kwargs['domain']
-    admission = {}
+    admission = {'append_only': True}
     if eligible is not None:
         admission['eligible'] = eligible
     if str(domain.type).upper() == 'DHT':
@@ -250,7 +251,7 @@ def run_domain_cycle(*, state_repository=None, target_lease=None, cycle_id='',
             return []
         admission['dht_token'] = token
         if owned_dht_token is None:
-            candidate = state_repository.observation_candidate(target_lease)
+            candidate = state_repository.observation_candidate(target_lease, append_only=True)
             if candidate is None:
                 return []
             version, current, history, failures = candidate
@@ -307,13 +308,39 @@ def _persist_admitted(repository, lease, history, history_dir, *, version, opera
         return not runtime.stopping and lease.target.version == version and (eligible is None or eligible())
 
     with runtime.raw_history.pin(lease, version) as prior:
+        staged = None
+        owned = repository.lookup_runtime is not None and prior is not None
+
+        def commit(temporary, destination):
+            nonlocal staged
+            if owned:
+                staged = history_identity(temporary)
+            return repository.commit_history(lease, temporary, destination, eligible=current)
+
         try:
-            persistence = persist_history_entry(history_dir, lease.name, history, detailed=True,
-                commit=lambda temporary, destination: repository.commit_history(lease, temporary, destination,
-                                                                                eligible=current))
+            if owned:
+                destination = history_file_path(history_dir, lease.name)
+                saved = lease.target.saved_history
+                if (saved and saved[0] == version - 1 and current()
+                        and matches_saved_history(destination, history, prior.predecessor, saved[1])):
+                    with repository._coord:
+                        if (lease.target.saved_history is saved and repository.valid(lease)
+                                and not repository.producer_stopping and current()):
+                            lease.target.saved_history = (version, saved[1])
+                            runtime.history_persistence = 'saved'
+                            return
+            persistence = persist_history_entry(history_dir, lease.name, history, detailed=True, commit=commit)
         except Exception:
             persistence = 'failed'
         outcome = persistence if isinstance(persistence, str) else ('saved' if persistence else 'failed')
+        # Confirm only the actual staged file after both fsyncs. Never carry a
+        # proof across a failed/uncertain attempt, new lease or missed version.
+        if owned and outcome == 'saved' and staged is not None:
+            installed = history_identity(destination)
+            if installed and installed[:4] == staged[:4]:
+                with repository._coord:
+                    if lease.target.version == version and lease.target.active:
+                        lease.target.saved_history = (version, installed)
         runtime.history_persistence = outcome
         if outcome != 'saved':
             runtime.note_history_failure()
@@ -321,7 +348,7 @@ def _persist_admitted(repository, lease, history, history_dir, *, version, opera
 
 
 def _owned_lifecycle(repository, lease, statuses, complete, args, eligible, *, finished_dht=None):
-    candidate = repository.observation_candidate(lease)
+    candidate = repository.observation_candidate(lease, append_only=True)
     if candidate is None or repository.producer_stopping or repository.delivery_runtime.stopping or not eligible():
         return
     version, current, history, failures = candidate
@@ -347,7 +374,8 @@ def _owned_lifecycle(repository, lease, statuses, complete, args, eligible, *, f
             'source_operation_id': uuid.uuid4().hex, 'cycle_id': '',
             'observed_at': repository.delivery_runtime.clock(), 'label': lease.name,
             'source_type': str(domain.type).upper()}
-    if repository.accept_observation(lease, version, current, history, failures, observation, eligible=eligible):
+    if repository.accept_observation(lease, version, current, history, failures, observation,
+                                     eligible=eligible, append_only=True):
         _persist_admitted(repository, lease, history, args['history_dir'], version=version + 1,
                           operation=observation['source_operation_id'] if observation else None, eligible=eligible,
                           finished_dht=finished_dht[1] if finished_dht and finished_dht[0] == version else None)
@@ -641,8 +669,10 @@ def _collect_domain_cycle(
                     if not state_repository.valid(target_lease):
                         return []
                     hist_obj = history[name]
+                    # Owned reducers append only to their private delta. Preserve
+                    # the legacy helper's list identity, but detach provider arrays.
                     events = hist_obj.setdefault('events', [])
-                    events.append(ev)
+                    events.append(deepcopy(ev))
                     try:
                         hist_obj['events'] = trim_history_events(events)
                         meta = hist_obj.setdefault('meta', {})
