@@ -726,6 +726,21 @@ class DeliveryStore:
             self._health = {**self._health, "counts_stale": True, "storage_ok": False,
                             "status": "degraded", "last_error": "delivery_storage"}
 
+    def _receipt_counts(self):
+        # Aggregate once per refresh, not once per state and channel. Keep
+        # error selection separate: the first blocked error is ordered by id.
+        cursor = self._db.execute("""
+            SELECT channel,
+                   COUNT(CASE WHEN state IN ('pending','unsealed','in_flight') THEN 1 END),
+                   COUNT(CASE WHEN state='blocked_config' THEN 1 END),
+                   COUNT(CASE WHEN state='retry_wait' THEN 1 END)
+            FROM receipt GROUP BY channel
+        """)
+        try:
+            return {channel: (pending, blocked, retry) for channel, pending, blocked, retry in cursor}
+        finally:
+            cursor.close()
+
     def _refresh(self):
         health = copy.deepcopy(self._health)
         used = self._one("SELECT COUNT(*),COALESCE(SUM(reserved),0),MIN(created) FROM receipt")
@@ -741,8 +756,10 @@ class DeliveryStore:
         age = elapsed(wall, oldest[1]) if oldest is not None else None
         if oldest is not None and previous[0] == oldest[0] and previous[1] is not None:
             age = max(age or 0, previous[1] + (elapsed(sampled, previous[2]) or 0))
-        retries = {c: self._one("SELECT COUNT(*) FROM receipt WHERE channel=? AND state='retry_wait'", (c,))[0]
-                   for c in CHANNELS}
+        counts = self._receipt_counts()
+        for channel in CHANNELS:
+            counts.setdefault(channel, (0, 0, 0))
+        retries = {c: counts[c][2] for c in CHANNELS}
         epoch = self._pending_addition_epoch or self._control['addition_epoch']
         # Match the committed target gate in rebaseline_absence. Unrepresented
         # targets have no exact cardinality: retain bounded row counts and
@@ -754,16 +771,21 @@ class DeliveryStore:
         anchors = (oldest[0] if oldest is not None else None, age, sampled, wall, retries, rebasing, absence, cursor_count)
         health["capacity"]["used_receipts"] = used[0]
         health["capacity"]["used_payload_bytes"] = used[1]
-        health["pending"] = self._one("SELECT COUNT(*) FROM receipt WHERE state IN ('pending','unsealed','in_flight')")[0]
-        health["blocked"] = self._one("SELECT COUNT(*) FROM receipt WHERE state='blocked_config'")[0]
-        health["retry_wait"] = self._one("SELECT COUNT(*) FROM receipt WHERE state='retry_wait'")[0]
+        health["pending"] = sum(pending for pending, _, _ in counts.values())
+        health["blocked"] = sum(blocked for _, blocked, _ in counts.values())
+        health["retry_wait"] = sum(retry for _, _, retry in counts.values())
         for channel in CHANNELS:
+            pending, blocked, _ = counts[channel]
+            error = None
+            if blocked:
+                error = self._one("SELECT error FROM receipt WHERE channel=? AND state='blocked_config' "
+                                  "AND error IS NOT NULL ORDER BY id LIMIT 1", (channel,))
             health["channels"][channel] = {
                 "enabled": self._control.get("enabled_" + channel, False),
-                "pending": self._one("SELECT COUNT(*) FROM receipt WHERE channel=? AND state IN ('pending','unsealed','in_flight')", (channel,))[0],
-                "blocked": self._one("SELECT COUNT(*) FROM receipt WHERE channel=? AND state='blocked_config'", (channel,))[0],
+                "pending": pending,
+                "blocked": blocked,
                 "last_success_at": self._control.get("success_" + channel),
-                "last_error": (self._one("SELECT error FROM receipt WHERE channel=? AND state='blocked_config' AND error IS NOT NULL ORDER BY id LIMIT 1", (channel,)) or [self._control.get("error_" + channel)])[0],
+                "last_error": error[0] if error is not None else self._control.get("error_" + channel),
             }
         health["oldest_pending_age_seconds"] = counter(age)
         for key in ("missed_total", "failed_total", "acked_total", "accounting_complete", "tracking_complete"):
@@ -1808,17 +1830,19 @@ class DeliveryStore:
         saved = self._control.get('delivery_diagnostics')
         if type(saved) is not dict:
             saved = {}
-        channels = {}
-        for channel in CHANNELS:
-            grouped = {}
-            cursor = self._db.execute("SELECT error,COUNT(*) FROM receipt WHERE channel=? "
-                                      "AND state='blocked_config' GROUP BY error", (channel,))
-            try:
-                for reason, count in cursor:
+        reasons = {channel: {} for channel in CHANNELS}
+        cursor = self._db.execute("SELECT channel,error,COUNT(*) FROM receipt "
+                                  "WHERE state='blocked_config' GROUP BY error,channel")
+        try:
+            for channel, reason, count in cursor:
+                if channel in reasons:
+                    grouped = reasons[channel]
                     reason = stable_reason(reason) or 'delivery_unknown'
                     grouped[reason] = grouped.get(reason, 0) + count
-            finally:
-                cursor.close()
+        finally:
+            cursor.close()
+        channels = {}
+        for channel, grouped in reasons.items():
             data = {'blocked_by_reason': [{'reason': r, 'count': n} for r, n in sorted(grouped.items())]}
             for key in ('latest_result', 'latest_failure'):
                 by_channel = saved.get(key)

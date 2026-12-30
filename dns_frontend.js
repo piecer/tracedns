@@ -3011,8 +3011,7 @@ function domainEditorState(row){
   return JSON.stringify([...row.querySelectorAll('input:not(.resolver-group-id,.resolver-servers), select, textarea')].map(el=>el.value));
 }
 
-function addDomainRow(obj, metadata){
-  const tbody = document.querySelector('#domainTable tbody');
+function buildDomainRow(obj, metadata){
   const tr = document.createElement('tr');
   tr._original = obj ? {...obj} : null;
 
@@ -3367,17 +3366,18 @@ function addDomainRow(obj, metadata){
   group.addEventListener('input', refreshName);
   sel.addEventListener('change', ()=>{ badge.textContent = sel.value; refreshName(); });
   tr._initialState = domainEditorState(tr);
-  tbody.appendChild(tr);
-  filterDomainSettings();
-  uiOverview.configured = document.querySelectorAll('#domainTable tbody tr').length;
-  updateOverviewPanel();
+  return tr;
 }
 
 document.getElementById('addDomain').onclick = ()=>{
   if(window.TraceDeliveryResend) window.TraceDeliveryResend.changed();
   document.getElementById('domainSettingsSearch').value = '';
-  addDomainRow();
-  document.querySelector('#domainTable tbody tr:last-child .domain-name').focus();
+  const tbody = document.querySelector('#domainTable tbody');
+  const row = tbody.appendChild(buildDomainRow());
+  filterDomainSettings();
+  uiOverview.configured = tbody.rows.length;
+  updateOverviewPanel();
+  row.querySelector('.domain-name').focus();
 };
 
 // Settings tab switching (domains vs custom decoders)
@@ -3566,9 +3566,10 @@ if(window.TraceDeliveryResend) window.TraceDeliveryResend.bind(() => configRevis
 
 function applyDomainConfig(j){
   const domains = domainConfigRows(j.domains);
+  const rows = document.createDocumentFragment();
+  domains.forEach(obj=>rows.appendChild(buildDomainRow(obj, (j.domain_metadata || {})[domainConfigIdentity(obj)])));
+  document.querySelector('#domainTable tbody').replaceChildren(rows);
   configRevision = j.revision;
-  document.querySelector('#domainTable tbody').innerHTML = '';
-  domains.forEach(obj=>addDomainRow(obj, (j.domain_metadata || {})[domainConfigIdentity(obj)]));
   uiOverview.configured = domains.length;
   updateOverviewPanel();
   const servers = j.servers || [];
@@ -5122,7 +5123,7 @@ function safeLocalStorageSet(key, value){
   }
 }
 
-function setIpRelView(name){
+function setIpRelView(name, options){
   closeIpRelationshipEvidence(false);
   if(name !== 'graph'){
     resetIpRelVisualCaches();
@@ -5134,7 +5135,7 @@ function setIpRelView(name){
     for(const selector of ['#ipRelPairsTable tbody','#ipRelClustersTable tbody']){
       const body=document.querySelector(selector); if(body) body.textContent='';
     }
-  }else if(window.IP_REL_CACHE) renderFilteredIpRelationshipResults();
+  }else if(window.IP_REL_CACHE && !options?.loading) renderFilteredIpRelationshipResults();
   const table = document.getElementById('ipRelTableView');
   const graph = document.getElementById('ipRelGraphView');
   const map = document.getElementById('ipRelMapView');
@@ -5888,7 +5889,6 @@ function setIpRelPairsPanelVisible(visible, options){
     btn.textContent = txt;
     btn.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
   }
-  if(window.IP_REL_CACHE) renderFilteredIpRelationshipResults();
 }
 
 function wireIpRelPairsToggle(){
@@ -5903,6 +5903,7 @@ function wireIpRelPairsToggle(){
       if(c != null) pairCount = Number(c);
     }catch(e){}
     setIpRelPairsPanelVisible(!currentlyVisible, { pairCount });
+    renderFilteredIpRelationshipResults();
   });
   let initialCount = null;
   try{
@@ -6617,8 +6618,8 @@ async function analyzeIpRelationships(){
   ipRelActiveJobId = null;
   updateRelationshipRunState('running');
 
-  // default view
-  setIpRelView('table');
+  // The loading placeholders replace both tables, not the last result.
+  setIpRelView('table', {loading:true});
 
   if(meta) meta.textContent = 'Analyzing similarity...';
   if(pairsBody) setSummaryMessage(pairsBody, 4, 'Loading...');

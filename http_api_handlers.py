@@ -29,7 +29,7 @@ from txt_decoder import TXT_DECODE_METHODS, analyze_domain_decoding, decode_txt_
 # Refactor: move common handlers into smaller modules.
 from http_api import domain_analysis
 from http_api.context import HttpContext
-from http_api.ip_projection import history_ip_fields, project_ip_rows
+from http_api.ip_projection import history_ip_fields, ip_window, project_ip_rows
 from http_api.domain_precheck import PrecheckDependencies, handle_domain_precheck as _handle_domain_precheck_feature
 from http_api.basic_handlers import handle_config as _handle_config_basic
 from http_api.basic_handlers import handle_results as _handle_results_basic
@@ -304,8 +304,9 @@ def attach_api_handlers(
                 })
     
             # also include any domains present in current_results but not in config (likely ephemeral)
+            configured_names = {row['name'] for row in domains}
             for d, v in seen_map.items():
-                if d and not any(x['name'] == d for x in domains):
+                if d and d not in configured_names:
                     life = lifecycle_map.get(d, {})
                     domains.append({
                         'name': d,
@@ -614,22 +615,23 @@ def attach_api_handlers(
             vt_workers = _qs_int('vt_workers', 8, 1, 32)
             vt_budget = _qs_int('vt_budget', limit, 0, 5000)
 
-            out = [dict(row) for row in base_rows if cutoff is None or row.get('last_ts', 0) >= cutoff]
-            total = len(out)
-            page = [dict(row) for row in out[offset: offset + limit]]
+            window, total = ip_window(base_rows, offset, limit, cutoff)
+            page = [dict(row) for row in window]
             truncated = (offset + limit) < total
+            vt_eligible_rows = [row for row in page if _is_global_external_lookup_ip(row.get('ip'))]
 
             enrichment = {'status': 'disabled'}
             if vt_mode == 'background' and include_vt:
                 enrichment = {'status': 'unavailable'}
                 if background_enrichment is not None:
                     reports, enrichment = background_enrichment.request(
-                        [row['ip'] for row in page if _is_global_external_lookup_ip(row['ip'])],
+                        [row['ip'] for row in vt_eligible_rows],
                         budget=vt_budget,
                         owner=str((getattr(self, 'principal', None) or {}).get('id', 'local')))
                     for row in page:
-                        row['vt'] = (reports.get(str(ipaddress.ip_address(row['ip'])))
-                                     if _is_global_external_lookup_ip(row['ip']) else None)
+                        row['vt'] = None
+                    for row in vt_eligible_rows:
+                        row['vt'] = reports.get(str(ipaddress.ip_address(row['ip'])))
 
             # Synchronous mode is retained for existing API clients only.
             if vt_mode != 'background' and include_vt and get_ip_report and vt_budget > 0 and page:
@@ -637,11 +639,7 @@ def attach_api_handlers(
                 try:
                     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-                    vt_eligible_rows = [
-                        row for row in page
-                        if _is_global_external_lookup_ip(row.get('ip'))
-                    ]
-                    budgeted = vt_eligible_rows[: min(len(vt_eligible_rows), vt_budget)]
+                    budgeted = vt_eligible_rows[:vt_budget]
                     if vt_workers <= 1 or len(budgeted) <= 1:
                         for row in budgeted:
                             try:
@@ -674,12 +672,8 @@ def attach_api_handlers(
                 'include_vt': bool(include_vt),
                 'vt_budget': vt_budget,
                 'vt_workers': vt_workers,
-                'vt_eligible_count': sum(
-                    1 for row in page if _is_global_external_lookup_ip(row.get('ip'))
-                ),
-                'vt_skipped_non_global': sum(
-                    1 for row in page if not _is_global_external_lookup_ip(row.get('ip'))
-                ),
+                'vt_eligible_count': len(vt_eligible_rows),
+                'vt_skipped_non_global': len(page) - len(vt_eligible_rows),
             })
         except Exception as e:
             self._send_json({'error': str(e)}, 500)

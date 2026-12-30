@@ -92,6 +92,27 @@ def _send_versioned(handler, payload, qs):
     handler.wfile.write(body)
 
 
+def _ip_window(data, qs, offset, limit, selection):
+    cutoff = None
+    if qs.get('since'):
+        cutoff = int(time.time()) - _number(qs, 'since', 0, maximum=315360000)
+    if 'ips' in selection:
+        previous, capacity, window, total = selection['ips']
+        if previous == cutoff and limit <= capacity:
+            return window[:limit], total
+
+    # Keep the fast single-pass list filter on the usual, single-fit request.
+    # Only retain page references for retries, never the full filtered list.
+    rows = data['ips']
+    if qs_bool(qs, 'valid_only'):
+        rows = data['valid_ips'] if 'valid_ips' in data else [row for row in rows if row['valid']]
+    if cutoff is not None:
+        rows = [row for row in rows if row['last_ts'] >= cutoff]
+    window = rows[offset:offset + limit]
+    selection['ips'] = cutoff, limit, window, len(rows)
+    return window, len(rows)
+
+
 def _project_page(data, metadata, kind, qs, offset, limit, *, selection=None):
     # One immutable publication/query per serve_prepared request, not a shared cache.
     if selection is None:
@@ -116,14 +137,8 @@ def _project_page(data, metadata, kind, qs, offset, limit, *, selection=None):
     else:
         include_vt = qs_bool(qs, 'include_vt', default=kind == 'domains')
         if kind == 'ips':
-            rows = data['ips']
-            if qs_bool(qs, 'valid_only'):
-                rows = data['valid_ips'] if 'valid_ips' in data else [row for row in rows if row['valid']]
-            if qs.get('since'):
-                cutoff = int(time.time()) - _number(qs, 'since', 0, maximum=315360000)
-                rows = [row for row in rows if row['last_ts'] >= cutoff]
-            total = len(rows)
-            page = [dict(row) for row in rows[offset:offset + limit]]
+            window, total = _ip_window(data, qs, offset, limit, selection)
+            page = [dict(row) for row in window]
             payload.update(ips=page, ips_total_count=total, ips_displayed_count=len(page),
                            ips_offset=offset, ips_limit=limit, ips_truncated=offset + len(page) < total,
                            include_vt=include_vt, vt_budget=_number(qs, 'vt_budget', limit), vt_workers=4)

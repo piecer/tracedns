@@ -16,6 +16,29 @@ async function installResult(page,payload=result){
   return ()=>posts;
 }
 
+test('relationship publication renders once on initial run and rerun with visible pairs',async({page})=>{
+  await withViewServer({},async origin=>{
+    await loginView(page,origin);
+    await page.evaluate(()=>{
+      const render=window.renderFilteredIpRelationshipResults;
+      window.renderCount=0;
+      window.renderFilteredIpRelationshipResults=(...args)=>{ window.renderCount++; return render(...args); };
+    });
+    const posts=await installResult(page);
+    const counts=[await page.evaluate(()=>window.renderCount)];
+    await page.click('#ipRelPairsToggleBtn');
+    await expect(page.locator('#ipRelPairsTable tbody tr')).toHaveCount(result.pairs.length);
+    counts.push(await page.evaluate(()=>window.renderCount));
+    await page.click('#runIpRelationshipBtn');
+    await expect.poll(posts).toBe(2);
+    await expect(page.locator('#ipRelRunStatus')).toHaveAttribute('data-state','complete');
+    await expect(page.locator('#ipRelPairsToggleBtn')).toHaveAttribute('aria-expanded','true');
+    await expect(page.locator('#ipRelPairsTable tbody tr')).toHaveCount(result.pairs.length);
+    counts.push(await page.evaluate(()=>window.renderCount));
+    expect(counts).toEqual([1,2,3]);
+  });
+});
+
 test('relationship evidence is selected, bounded and lazy without external reads',async({page})=>{
   await withViewServer({},async origin=>{
     await loginView(page,origin); const posts=await installResult(page);
