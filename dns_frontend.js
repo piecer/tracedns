@@ -1203,15 +1203,16 @@ const queryParts = {local:['queryResult','queryLocalStatus'], history:['queryHis
 function cancelQuery(message = 'Browser read cancelled. Already dispatched provider work may finish; previous results, if any, are stale.'){
   if(currentQuery){
     currentQuery.controller.abort();
-    for(const part of Object.values(currentQuery.parts)) part.scope?.invalidate();
+    for(const part of Object.values(currentQuery.parts)){
+      part.scope?.invalidate();
+      if(part.pending) part.status.textContent='Read cancelled. Previous results, if any, are stale. Search again explicitly.';
+    }
     currentQuery = null;
   }
   const status=document.getElementById('queryStatus'); if(status) status.textContent=message;
   const cancel=document.getElementById('cancelQuery'); if(cancel) cancel.disabled=true;
 }
-var renderQueryList = window.TraceQueryResults.create({
-  document, queryParts, queryResultViews, viewNode, lazyViewDetails, formatUnixTsLocal
-});
+var renderQueryList = window.TraceQueryResults.create({document, queryParts, queryResultViews, viewNode, lazyViewDetails, formatUnixTsLocal});
 async function runQuery(v){
   const value=String(v || '').trim();
   if(!value){ document.getElementById('queryStatus').textContent='Enter a search value.'; return; }
@@ -1219,26 +1220,27 @@ async function runQuery(v){
   const owner={value,controller:new AbortController(),parts:{}}; currentQuery=owner;
   const current=()=>currentQuery===owner && !owner.controller.signal.aborted;
   for(const [part,[root,id]] of Object.entries(queryParts)){
-    const scope=viewFeedbackOwner('query-'+part,id);
-    owner.parts[part]={scope,token:scope?.begin(value)};
+    const scope=viewFeedbackOwner('query-'+part,id), status=document.getElementById(id);
+    owner.parts[part]={scope,token:scope?.begin(value),status,pending:true};
     if(queryResultViews.get(part)?.value!==value){queryResultViews.delete(part);document.getElementById(root).replaceChildren();}
-    document.getElementById(id).textContent=`Reading ${part} for ${value}…${queryResultViews.has(part)?' Previous result is stale.':''}`;
+    status.textContent=`Reading ${part} for ${value}…${queryResultViews.has(part)?' Previous result is stale.':''}`;
   }
   document.getElementById('queryStatus').textContent=`Searching ${isIPv4(value)?'IPv4 index':'text fragment'}: ${value}. Local and MISP outcomes are independent.`;
   document.getElementById('cancelQuery').disabled=false;
   const read=(part,url)=>window.TraceAuth.readJSON(url,{signal:owner.controller.signal,feedback:owner.parts[part].token});
+  const report=(part,text)=>{ owner.parts[part].pending=false; owner.parts[part].status.textContent=text; };
   const success=(part,rows,text)=>{
     if(!current()) return;
     renderQueryList(part,value,rows); owner.parts[part].scope?.succeed(owner.parts[part].token);
-    document.getElementById(queryParts[part][1]).textContent=text+' · last read (browser): '+new Date().toISOString();
+    report(part,text+' · last read (browser): '+new Date().toISOString());
   };
   const failed=(part,error,text)=>{
     if(!current()) return;
     feedbackFailure(owner.parts[part].scope,owner.parts[part].token,error);
-    document.getElementById(queryParts[part][1]).textContent=text+' Previous results, if any, are stale. Search again explicitly.';
+    report(part,text+' Previous results, if any, are stale. Search again explicitly.');
   };
   const local=async()=>{
-    let domains;
+    let domains, historyScope;
     try{
       if(isIPv4(value)){
         const data=await read('local','/ip?ip='+encodeURIComponent(value));
@@ -1247,7 +1249,8 @@ async function runQuery(v){
         success('history',data.matches.filter(row=>row.type==='history'),'History index read complete');
         return;
       }
-      const data=await read('local','/results?aggregate=1');
+      const data=await read('local','/results?aggregate=1&history_scope=1');
+      historyScope=data.history_scope;
       if(!data.results_agg || typeof data.results_agg!=='object' || Array.isArray(data.results_agg)) throw new Error('Invalid aggregate');
       domains=Object.keys(data.results_agg);
       const matches=[];
@@ -1261,6 +1264,7 @@ async function runQuery(v){
       failed('history',error,'History not searched: current target list or IP index unavailable.');
       return;
     }
+    if(historyScope && window.TraceQueryHistory) return window.TraceQueryHistory({owner, scope:historyScope, current, read, success, failed});
     const history=[]; let failures=0;
     for(const domain of domains){
       if(!current()) return;
@@ -1269,7 +1273,7 @@ async function runQuery(v){
         const events=Array.isArray(data.history)?data.history:(data.history?.events || []);
         if(!Array.isArray(events)) throw new Error('Invalid history');
         for(const event of events){
-          if([...(event.new?.values||[]),...(event.old?.values||[]),...(event.values||[])].some(item=>String(item).includes(value))) history.push({domain,...event});
+          if([...(event.new?.values||[]),...(event.old?.values||[]),...(event.values||[])].some(item=>String(item).includes(value))) history.push({...event,domain});
         }
       }catch(error){
         if(!current()) return;
@@ -1279,7 +1283,7 @@ async function runQuery(v){
     if(!current()) return;
     if(failures){
       renderQueryList('history',value,history);
-      document.getElementById('queryHistoryStatus').textContent=`History partial: ${failures} of ${domains.length} target reads failed. Only successful target histories are represented; search again explicitly.`;
+      report('history',`History partial: ${failures} of ${domains.length} target reads failed. Only successful target histories are represented; search again explicitly.`);
     }else success('history',history,`History read complete for ${domains.length} currently listed targets; not global history search`);
   };
   const misp=async()=>{
@@ -1287,8 +1291,7 @@ async function runQuery(v){
       const user=await window.TraceAuth.ready;
       if(!current()) return;
       if(window.TraceAuth.accessInvalidated || !['admin','operator'].includes(user?.role)){
-        document.getElementById('queryMispStatus').textContent='MISP requires operator/admin access; no external request made.';
-        return;
+        return report('misp','MISP requires operator/admin access; no external request made.');
       }
       const data=await read('misp','/misp/search?value='+encodeURIComponent(value));
       if(data.status!=='ok' || !Array.isArray(data.attributes)) throw new Error('Invalid MISP result');
@@ -1296,10 +1299,9 @@ async function runQuery(v){
     }catch(error){ failed('misp',error,'MISP read failed.'); }
   };
   await Promise.all([local(),misp()]);
-  if(current()){
-    document.getElementById('cancelQuery').disabled=true;
-    document.getElementById('queryStatus').textContent=`Search finished for ${value}. Check each source status for failures or partial coverage.`;
-  }
+  if(!current()) return;
+  owner.finished=true; document.getElementById('cancelQuery').disabled=!owner.parts.history.pending;
+  document.getElementById('queryStatus').textContent=`Search finished for ${value}. Check each source status for failures or partial coverage.`;
 }
 
 function setSummaryMessage(tbody, colSpan, message){

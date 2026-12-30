@@ -262,7 +262,10 @@ BODIES['/analyze']['anyOf'] = [{'required': ['txt']}, {'required': ['sample']}]
 for _path in ('/domain-precheck/vt-jobs', '/domain-precheck/vt-jobs/{job_id}/cancel'):
     BODIES[_path]['additionalProperties'] = False
 QUERIES: dict[str, dict[str, dict]] = {
-    '/results': {'aggregate': {'type': 'boolean', 'default': False}, 'include_raw': BOOLEAN},
+    '/results': {'aggregate': {'type': 'boolean', 'default': False}, 'include_raw': BOOLEAN,
+                 'history_scope': {**BOOLEAN, 'description': 'Request a scope for local /history-search (sync only).'}},
+    '/history-search': {'scope': STRING, 'q': {**STRING, 'minLength': 1, 'maxLength': 1024},
+                        'cursor': {**STRING, 'description': 'Omit initially. Use next_cursor with the same scope and query.'}},
     '/history': {'domain': STRING}, '/ip': {'ip': STRING},
     '/ips': {'since': {'type': 'integer', 'description': 'Relative age in seconds, NOT an epoch timestamp.'},
              'offset': {'type': 'integer', 'minimum': 0, 'maximum': 10000000, 'default': 0},
@@ -322,6 +325,10 @@ DESCRIPTIONS = {
     '/results': 'Read current results/results_agg/domain_meta. aggregate=1 omits raw results unless include_raw=1. Observed values are not a maliciousness verdict.',
     '/domains': 'Read domains with resolving/last_ts/samples and NXDOMAIN state. resolving is a historical observation hint, not a current health guarantee.',
     '/history': 'Read history for an exact storage-name domain. Preserve bracketed ENS/SNS and DNS view identities; URL-encode query values.',
+    '/history-search': 'Search old, new and legacy values of currently listed targets in order. '
+                       'Use /results?aggregate=1&history_scope=1. Up to 50 matches, 128 targets, 2048 events '
+                       'and 1 MiB per page. A page may be empty with a continuation. failed_targets is per page. '
+                       'Restart on 409; requires both results and history read permissions.',
     '/ips': 'Read paginated stored IP rows (ips,ips_total_count,ips_displayed_count,ips_offset,ips_limit,ips_truncated). include_vt=1 performs external enrichment, needs operator/admin and CSRF.',
     '/ip': 'GET: read IP-related history/current observations. POST: search only current observations (matches).',
     '/domain-analysis': 'Read grouped domain analysis. DEFAULT include_vt=1 can cause external lookups. Live synchronous VT does not honor vt_budget.',
@@ -503,7 +510,14 @@ READ_RESPONSES = {
     '/auth/sessions': obj({'sessions': {'type': 'array', 'items': SESSION}}, ('sessions',)),
     '/config': CONFIG_READ,
     '/settings': obj({'settings': obj({'alerts': OBJECT}, ('alerts',)), 'revision': REVISION}, ('settings', 'revision')),
+    '/history-search': obj({'scope': STRING, 'next_cursor': NULLABLE_STRING,
+                            'matches': {'type': 'array', 'maxItems': 50, 'items': OBJECT},
+                            **{key: INTEGER for key in ('scanned_events', 'scanned_targets', 'completed_targets',
+                                                       'total_targets', 'failed_targets')}},
+                           ('scope', 'next_cursor', 'matches', 'scanned_events', 'scanned_targets',
+                            'completed_targets', 'total_targets', 'failed_targets')),
     '/results': obj({'results': {'type': 'object', 'additionalProperties': SERVER_MAP}, 'results_total_count': INTEGER,
+                     'history_scope': STRING,
                      'results_agg': {'type': 'object', 'additionalProperties': AGGREGATE},
                      'domain_meta': {'type': 'object', 'additionalProperties': DOMAIN_META}}, ('results_agg', 'domain_meta')),
     '/domains': obj({'domains': {'type': 'array', 'items': obj({
@@ -670,6 +684,9 @@ def _operation_responses(path, method) -> dict[str, dict[str, Any]]:
         409: 'Revision conflict', 413: 'Body too large', 429: 'Login or queue capacity limit',
         500: 'Internal failure', 503: 'Service/audit unavailable',
     }
+    if path == '/history-search':
+        errors[409] = 'List generation changed; restart search.'
+        errors[422] = 'History page exceeds its response limit.'
     if path == '/ip-relationship-jobs':
         errors[502] = 'Requested MISP context could not be fetched.'
     return {success: result, **{
@@ -791,7 +808,8 @@ def openapi_document():
                                    'schema': {'type': 'string', 'pattern': '^' + pattern + '$'}})
             if method == 'GET':
                 for key, schema in QUERIES.get(path, {}).items():
-                    params.append({'name': key, 'in': 'query', 'required': path in ('/history', '/ip', '/misp/search'), 'schema': schema})
+                    required = path in ('/history', '/ip', '/misp/search') or (path == '/history-search' and key != 'cursor')
+                    params.append({'name': key, 'in': 'query', 'required': required, 'schema': schema})
             else:
                 params.append({'name': 'Origin', 'in': 'header', 'required': True, 'schema': STRING,
                                'description': 'Exact server public origin, scheme + authority; no path.'})

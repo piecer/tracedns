@@ -103,6 +103,7 @@ ALLOWED_STATIC_FILES = {
     "dns_frontend.js",
     "ui_target_identity.js",
     "ui_query_results.js",
+    "static/query_history.js",
     "delivery_health.js",
     "static/history_view.js",
     "static/domain_verify_view.js",
@@ -766,6 +767,9 @@ def attach_api_handlers(
                 return self._send_json({'allowed_ops': ops, 'decoder_types': ['TXT', 'A']})
             except Exception:
                 return self._send_json({'error': 'unable to list ops'}, 500)
+        if parsed.path == '/history-search':
+            from http_api.history_search import handle_history_search
+            return handle_history_search(ctx, self, qs)
         if parsed.path == '/history':
             domain = qs.get('domain', [None])[0]
             return self._handle_history(domain)

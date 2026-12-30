@@ -361,19 +361,17 @@ def handle_results(ctx: HttpContext, handler, qs: Dict[str, Any]) -> None:
                     cached_payload = cached.get('payload', {})
         # Cached payloads are replaced, never mutated. Serialization, security
         # projection and socket writes must not own a lock shared with readers.
-        if cached_payload is not None:
-            return send_json(handler, cached_payload)
-
-        snap_version, current_snapshot, history_meta_snapshot = snapshot_results_inputs(ctx.current_results, ctx.history)
-        payload = _build_results_payload(current_snapshot, history_meta_snapshot, include_raw=include_raw)
-
-        if ctx.cache_lock is not None:
-            with ctx.cache_lock:
-                ctx.results_cache[cache_key] = {
-                    'version': snap_version,
-                    'payload': payload,
-                }
-
+        if cached_payload is None:
+            version, current, metadata = snapshot_results_inputs(ctx.current_results, ctx.history)
+            payload = _build_results_payload(current, metadata, include_raw=include_raw)
+            if ctx.cache_lock is not None:
+                with ctx.cache_lock:
+                    ctx.results_cache[cache_key] = {'version': version, 'payload': payload}
+        else:
+            payload = cached_payload
+        if qs_bool(qs, 'history_scope'):
+            from .history_search import with_scope
+            payload = with_scope(ctx, payload, version)
         send_json(handler, payload)
     except Exception as e:
         send_json(handler, {'error': str(e)}, 500)

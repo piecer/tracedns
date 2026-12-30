@@ -8,7 +8,7 @@ OPERATE = {'/resolve', '/ip', '/analyze', '/verify', '/domain-precheck', '/ip-li
 PAGES = {'/', '/dns_frontend.html', '/dns_dashboard.html', '/dns_frontend.js', '/dns_frontend.css',
          '/delivery_health.js', '/ai_settings.js', '/domain_verify_vt.js',
          '/ui_target_identity.js',
-         '/ui_query_results.js',
+         '/ui_query_results.js', '/static/query_history.js',
          '/local_ai_frontend.js', '/local_ai_frontend.css',
          '/view_feedback.js', '/static/history_view.js',
          '/static/domain_verify_view.js', '/static/research_evidence.js',
@@ -37,6 +37,8 @@ def allowed(role, method, path, qs=None, body=None):
         return True
     if method == 'POST' and path in SELF_POST:
         return True
+    if method == 'GET' and path == '/history-search':
+        return all(allowed(role, method, source, qs) for source in ('/results', '/history'))
     if method == 'GET' and path in READ:
         return role != 'viewer' or not external_read(path, qs)
     if method == 'GET' and path in ('/delivery-health', '/delivery-diagnostics'):

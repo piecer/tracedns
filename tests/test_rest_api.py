@@ -12,6 +12,24 @@ from test_http_auth_integration import Client, app as http_app
 app = http_app
 
 
+@pytest.mark.parametrize('prefix', ['', '/api/v1'])
+def test_history_scope_and_search_are_authorized_together(app, prefix):
+    _, client, _ = app
+    assert client.call('GET', prefix + '/history-search?q=x&scope=test')[0] == 401
+    assert client.login()[0] == 200
+    code, doc = client.call('GET', '/api/v1/openapi.json')
+    assert code == 200 and '/history-search' in doc['paths']
+    viewer = account(app, 'viewer')
+    status, listing = viewer.call('GET', prefix + '/results?aggregate=1&history_scope=1')
+    assert status == 200
+    path = prefix + '/history-search?q=absent&scope=' + listing['history_scope']
+    status, body = viewer.call('GET', path)
+    assert status == 200 and not body['matches'] and body['next_cursor'] is None
+    assert viewer.call('GET', path + 'old')[0] == 409
+    operation = doc['paths']['/history-search']['get']
+    Draft202012Validator(operation['responses']['200']['content']['application/json']['schema']).validate(body)
+
+
 def test_versioned_login_read_and_mutation_share_legacy_state(app):
     _, client, config = app
     assert client.call('GET', '/api/v1/config')[0] == 401
@@ -368,6 +386,10 @@ def test_read_responses_match_documented_schemas(app):
         if '{job_id}' in path or path == '/misp/search':
             continue  # dedicated worker and MISP HTTP tests exercise these with owned inputs
         query = '?domain=example.org' if path == '/history' else '?ip=192.0.2.1' if path == '/ip' else ''
+
+        if path == '/history-search':
+            _, listing = client.call('GET', '/api/v1/results?aggregate=1&history_scope=1')
+            query = '?q=missing&scope=' + listing['history_scope']
         status, body = client.call('GET', '/api/v1' + path + query)
         if path in ('/delivery-health', '/delivery-diagnostics'):
             # This fixture intentionally has no delivery owner. Healthy and

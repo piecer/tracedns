@@ -136,6 +136,7 @@ Do not infer that a GET is local, or that a POST is a write to monitoring config
 | Discover | GET `/`, GET `/openapi.json` | viewer; inspect the deployed operation, not the whole document in a prompt |
 | Target configuration | GET `/config`, POST/PATCH `/config` | viewer read; operator writes `domains` + `revision` only; other edits admin |
 | Stored observations | GET `/domains`, GET `/results`, GET `/history` | viewer; `domain` query uses the exact storage name |
+| Local fragment search | GET `/history-search` | viewer; get `history_scope` from `/results?aggregate=1&history_scope=1`, pass it as `scope` with `q`, follow `next_cursor` as `cursor` even on empty pages. Report `failed_targets` and restart on 409. |
 | IP matches | GET `/ip`, POST `/ip` | viewer GET `ip` includes history; operator POST `{"ip":"192.0.2.1"}` searches current data only |
 | Stored analysis | GET `/ips`, GET `/domain-analysis` | viewer with `include_vt=0`; VT requires operator + CSRF |
 | Explicit refresh | POST `/resolve` | operator; configured targets, can send alerts |

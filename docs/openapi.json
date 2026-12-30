@@ -28075,6 +28075,224 @@
         ]
       }
     },
+    "/history-search": {
+      "get": {
+        "description": "Search old, new and legacy values of currently listed targets in order. Use /results?aggregate=1&history_scope=1. Up to 50 matches, 128 targets, 2048 events and 1 MiB per page. A page may be empty with a continuation. failed_targets is per page. Restart on 409; requires both results and history read permissions.",
+        "operationId": "get_history_search",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "description": "Omit initially. Use next_cursor with the same scope and query.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "completed_targets": {
+                      "type": "integer"
+                    },
+                    "failed_targets": {
+                      "type": "integer"
+                    },
+                    "matches": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "maxItems": 50,
+                      "type": "array"
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "scanned_events": {
+                      "type": "integer"
+                    },
+                    "scanned_targets": {
+                      "type": "integer"
+                    },
+                    "scope": {
+                      "type": "string"
+                    },
+                    "total_targets": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "scope",
+                    "next_cursor",
+                    "matches",
+                    "scanned_events",
+                    "scanned_targets",
+                    "completed_targets",
+                    "total_targets",
+                    "failed_targets"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Role, CSRF, origin, host or password-change restriction"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unknown route/resource or expired/inaccessible job"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Method not allowed"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "List generation changed; restart search."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Body too large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "History page exceeds its response limit."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Login or queue capacity limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal failure"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service/audit unavailable; worker saturation may return an empty body"
+          }
+        },
+        "summary": "GET /history-search",
+        "x-roles": [
+          "viewer",
+          "operator",
+          "admin"
+        ]
+      }
+    },
     "/ip": {
       "get": {
         "description": "GET: read IP-related history/current observations. POST: search only current observations (matches).",
@@ -32044,6 +32262,15 @@
           },
           {
             "in": "query",
+            "name": "history_scope",
+            "required": false,
+            "schema": {
+              "description": "Request a scope for local /history-search (sync only).",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "read_mode",
             "required": false,
             "schema": {
@@ -32173,6 +32400,9 @@
                             "type": "object"
                           },
                           "type": "object"
+                        },
+                        "history_scope": {
+                          "type": "string"
                         },
                         "page": {
                           "additionalProperties": true,

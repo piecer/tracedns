@@ -274,6 +274,7 @@ Timeout/transport error 후에는 전송됐을 수도 있으므로 Teams를 확�
 | 관측 결과 | GET `/results` | aggregate=1, include_raw=0/1 |
 | 대상 상태 | GET `/domains` | domains 배열, resolving은 과거 관측 기반 힌트 |
 | 도메인 이력 | GET `/history` | domain: 정확한 storage name, URL 인코딩 |
+| 현재 목록의 이력 검색 | GET `/history-search` | scope, q, 선택 cursor. 결과와 이력을 모두 읽을 권한 필요 |
 | IP 목록 | GET `/ips` | limit 1–5000(기본 500), offset, since, include_vt, vt_budget, vt_workers |
 | IP 역조회 | GET `/ip`, POST `/ip` | GET ip query: 현재+이력, POST ip body: 현재만 |
 | 도메인 그룹 분석 | GET `/domain-analysis` | include_vt 기본 1, 저장정보만 보려면 0 |
@@ -502,6 +503,22 @@ VT 작업의 실행/대기/보관에는 상한이 있으며 한도 초과 항목
 생성 중 입력/후보와 진행 중 응답이 이전 참조를 일시 보유할 수 있다. 이는 프로세스
 전체 메모리 상한이 아니다. 실행 중 VT/생성 작업은 강제로 종료할 수 없으며,
 서버는 새 작업을 중단하고 공유 1초 배수 예산 뒤에도 남은 실행을 사실대로 보고한다.
+
+## 현재 대상의 이력 부분 검색
+
+`GET /results?aggregate=1&history_scope=1`이 돌려준 `history_scope`를 `scope`로,
+검색 문자열(1~1,024자)을 `q`로 URL 인코딩하여 `/history-search`에 전달한다.
+대상은 현재 목록 순서, 이력은 저장 순서다. 일치 항목의 `domain`은 이벤트 내부 필드가 아니라 목록의 저장 이름이다.
+대소문자를 구분해 공개 가능한 `new.values`,
+`old.values`, 구형 `values`를 검색한다. IPv4 정확 검색과 외부 MISP 요청은 별도다.
+페이지당 최대 128개 대상, 이벤트 2,048개, 검사 원본 약 4 MiB, 응답 1 MiB 및 50개 일치로 제한한다.
+`matches`가 비어도 `next_cursor`가 null이 아니면 같은 scope·q와 해당 `cursor`로 계속한다.
+`completed_targets`는 시작부터 처리한 수, `scanned_targets`, `scanned_events`, `failed_targets`는
+이번 페이지 수치다. 손상·과대 항목은 해당 대상의 나머지를 건너뛰고 실패로 센다. 실패가 있거나
+페이지가 남으면 전체 무일치로 해석하지 않는다. 409는 세대 만료로 처음부터 재검색한다.
+Query에서 검색을 취소하거나 다른 화면으로 이동하면 표시 중인 결과는 남지만 서버 페이지 이동은 중지된다.
+다시 검색하면 새 결과가 도착할 때까지 같은 검색어의 이전 결과에 오래된 데이터임을 표시한다.
+이전 서버처럼 scope가 없으면 기존 개별 이력 읽기를 사용한다. 검색 오류 시 자동으로 재요청하지 않는다.
 
 ## 안전한 대상 수정
 
