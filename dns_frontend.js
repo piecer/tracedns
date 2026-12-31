@@ -474,11 +474,17 @@ window.DOMAIN_ANALYSIS_INCLUDE_VT = true;
 window.DOMAIN_ANALYSIS_SELECTED_REMOVE = window.DOMAIN_ANALYSIS_SELECTED_REMOVE || new Set();
 window.DOMAIN_VERIFY_LAST = null;
 window.IP_REL_GRAPH_SIGNATURE = '';
-window.IP_REL_MAP_SIGNATURE = '';
-window.IP_REL_COUNTRY_CENTROIDS = null;
-window.IP_REL_COUNTRY_CENTROIDS_PROMISE = null;
-window.IP_REL_WORLD_GEOJSON = null;
-window.IP_REL_WORLD_GEOJSON_PROMISE = null;
+var {
+  render: renderIpRelMapFromCache,
+  clear: clearIpRelMapMarkers,
+  invalidate: invalidateIpRelMap
+} = window.TraceRelationshipMap.create({
+  document,
+  getCache: () => window.IP_REL_CACHE,
+  readAsset: url => fetch(url),
+  isKeyboardActivation: event => isKeyboardActivation(event),
+  onCountry: ips => analyzeIpRelCountry(ips)
+});
 
 let ipIntelAnalyzeController = null;
 let ipIntelAnalyzeSeq = 0;
@@ -4781,9 +4787,6 @@ window.addEventListener('load', ()=>{
 // Country bubble map (local GeoJSON)
 window.IP_REL_CACHE = window.IP_REL_CACHE || null;
 window.IP_REL_GRAPH = window.IP_REL_GRAPH || null;
-window.IP_REL_MAP = window.IP_REL_MAP || null;
-window.IP_REL_MAP_MARKERS = window.IP_REL_MAP_MARKERS || [];
-window.IP_REL_MAP_SVG = window.IP_REL_MAP_SVG || null;
 window.IP_REL_LAST_SUCCESS = window.IP_REL_LAST_SUCCESS || null;
 // Authority belongs to the exact accepted result, never the transient active
 // job ID. Restoring an older result restores only that result's original proof.
@@ -5242,7 +5245,7 @@ function getClusterColor(clusterIndex, clusterCount){
 
 function resetIpRelVisualCaches(){
   window.IP_REL_GRAPH_SIGNATURE = '';
-  window.IP_REL_MAP_SIGNATURE = '';
+  invalidateIpRelMap();
   if(window.IP_REL_GRAPH){
     try{ window.IP_REL_GRAPH.destroy(); }catch(e){}
     window.IP_REL_GRAPH = null;
@@ -5494,314 +5497,10 @@ function renderIpRelGraphFromCache(){
   });
 }
 
-async function loadCountryCentroids(){
-  // Served as a static file (see ALLOWED_STATIC_FILES in server)
-  if(window.IP_REL_COUNTRY_CENTROIDS) return window.IP_REL_COUNTRY_CENTROIDS;
-  if(window.IP_REL_COUNTRY_CENTROIDS_PROMISE) return window.IP_REL_COUNTRY_CENTROIDS_PROMISE;
-  window.IP_REL_COUNTRY_CENTROIDS_PROMISE = (async ()=>{
-    try{
-      const r = await fetch('/country_centroids.json');
-      if(!r.ok){
-        window.IP_REL_COUNTRY_CENTROIDS_PROMISE = null;
-        return null;
-      }
-      const j = await r.json();
-      window.IP_REL_COUNTRY_CENTROIDS = j;
-      return j;
-    }catch(e){
-      window.IP_REL_COUNTRY_CENTROIDS_PROMISE = null;
-      return null;
-    }
-  })();
-  return window.IP_REL_COUNTRY_CENTROIDS_PROMISE;
-}
-
-async function loadWorldGeoJson(){
-  if(window.IP_REL_WORLD_GEOJSON) return window.IP_REL_WORLD_GEOJSON;
-  if(window.IP_REL_WORLD_GEOJSON_PROMISE) return window.IP_REL_WORLD_GEOJSON_PROMISE;
-  window.IP_REL_WORLD_GEOJSON_PROMISE = (async ()=>{
-    try{
-      const r = await fetch('/world_countries_110m.geojson');
-      if(!r.ok){
-        window.IP_REL_WORLD_GEOJSON_PROMISE = null;
-        return null;
-      }
-      const j = await r.json();
-      window.IP_REL_WORLD_GEOJSON = j;
-      return j;
-    }catch(e){
-      window.IP_REL_WORLD_GEOJSON_PROMISE = null;
-      return null;
-    }
-  })();
-  return window.IP_REL_WORLD_GEOJSON_PROMISE;
-}
-
-function clearIpRelMapMarkers(){
-  const root=document.getElementById('ipRelMap');
-  if(root){root._viewGeneration=(root._viewGeneration || 0)+1;root.textContent='';}
-  const summary=document.getElementById('ipRelMapSummary'); if(summary) summary.textContent='';
-  try{
-    (window.IP_REL_MAP_MARKERS || []).forEach(m=>{ try{ m.remove(); }catch(e){} });
-  }catch(e){}
-  window.IP_REL_MAP_MARKERS = [];
-  window.IP_REL_MAP_SVG = null;
-  window.IP_REL_MAP_SIGNATURE = '';
-}
-
-function projectLatLon(lat, lon, width, height){
-  const x = ((lon + 180) / 360) * width;
-  const y = ((90 - lat) / 180) * height;
-  return [x, y];
-}
-
-function projectLonLat(lon, lat, width, height){
-  return projectLatLon(lat, lon, width, height);
-}
-
-function buildSvgMap(el, width, height){
-  el.innerHTML = '';
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  svg.setAttribute('width', '100%');
-  svg.setAttribute('height', '100%');
-  svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-  svg.style.display = 'block';
-
-  const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-  bg.setAttribute('x', '0');
-  bg.setAttribute('y', '0');
-  bg.setAttribute('width', String(width));
-  bg.setAttribute('height', String(height));
-  bg.setAttribute('fill', '#f8fbff');
-  bg.setAttribute('stroke', '#d7e4eb');
-  bg.setAttribute('stroke-width', '1');
-  svg.appendChild(bg);
-
-  for(let lon=-180; lon<=180; lon+=60){
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    const x = ((lon + 180) / 360) * width;
-    line.setAttribute('x1', String(x));
-    line.setAttribute('x2', String(x));
-    line.setAttribute('y1', '0');
-    line.setAttribute('y2', String(height));
-    line.setAttribute('stroke', '#e6eef5');
-    line.setAttribute('stroke-width', '1');
-    svg.appendChild(line);
-  }
-  for(let lat=-60; lat<=60; lat+=30){
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    const y = ((90 - lat) / 180) * height;
-    line.setAttribute('x1', '0');
-    line.setAttribute('x2', String(width));
-    line.setAttribute('y1', String(y));
-    line.setAttribute('y2', String(y));
-    line.setAttribute('stroke', '#e6eef5');
-    line.setAttribute('stroke-width', '1');
-    svg.appendChild(line);
-  }
-
-  el.appendChild(svg);
-  return svg;
-}
-
-function geojsonToPath(feature, width, height){
-  const geom = feature && feature.geometry;
-  if(!geom) return '';
-  const type = geom.type;
-  const coords = geom.coordinates || [];
-  const parts = [];
-
-  const ringToPath = (ring)=>{
-    if(!Array.isArray(ring) || ring.length < 2) return '';
-    let d = '';
-    ring.forEach((pt, idx)=>{
-      const lon = Number(pt[0]);
-      const lat = Number(pt[1]);
-      if(!Number.isFinite(lon) || !Number.isFinite(lat)) return;
-      const [x, y] = projectLonLat(lon, lat, width, height);
-      d += (idx === 0 ? 'M' : 'L') + x.toFixed(2) + ' ' + y.toFixed(2) + ' ';
-    });
-    return d + 'Z ';
-  };
-
-  if(type === 'Polygon'){
-    coords.forEach(ring=>{ parts.push(ringToPath(ring)); });
-  } else if(type === 'MultiPolygon'){
-    coords.forEach(poly=>{
-      (poly || []).forEach(ring=>{ parts.push(ringToPath(ring)); });
-    });
-  }
-
-  return parts.join('');
-}
-
-function getIpRelMapRadius(ipCount, maxCount){
-  const count = Math.max(0, Number(ipCount || 0));
-  const maximum = Math.max(1, Number(maxCount || 1));
-  return 12 + 20 * Math.sqrt(Math.min(1, count / maximum));
-}
-
-function formatIpRelCountrySummary(row){
-  const country = String((row && row.country) || 'Unknown').toUpperCase();
-  const ipCount = Math.max(0, Number((row && row.ip_count) || 0));
-  const malicious = Math.max(0, Number((row && row.malicious_ips) || 0));
-  const ratio = ipCount > 0 ? Math.round((malicious / ipCount) * 100) : 0;
-  return `${country}: ${ipCount} IPs, ${malicious} malicious (${ratio}%)`;
-}
-
-function renderIpRelCountrySummary(rows){
-  const summary = document.getElementById('ipRelMapSummary');
-  if(!summary) return;
-  summary.innerHTML = '';
-  const values = (Array.isArray(rows) ? rows : [])
-    .filter(row=>Number((row && row.ip_count) || 0) > 0)
-    .slice()
-    .sort((a, b)=>Number(b.ip_count || 0) - Number(a.ip_count || 0));
-  if(!values.length){
-    const item = document.createElement('li');
-    item.textContent = 'No country risk values are available.';
-    summary.appendChild(item);
-    return;
-  }
-  values.forEach(row=>{
-    const item = document.createElement('li');
-    item.textContent = formatIpRelCountrySummary(row);
-    summary.appendChild(item);
-  });
-}
-
-function buildIpRelMapSignature(cache, width, height){
-  const rows = Array.isArray(cache && cache.country_summary) ? cache.country_summary.slice() : [];
-  rows.sort((a, b)=>String((a && a.country) || '').localeCompare(String((b && b.country) || '')));
-  const rowSig = rows.map(row=>[
-    String((row && row.country) || ''),
-    Number((row && row.ip_count) || 0),
-    Number((row && row.malicious_ips) || 0),
-    Number((row && row.suspicious_ips) || 0),
-    Number((row && row.asn_count) || 0)
-  ].join(':')).join('|');
-  return [Number(width || 0), Number(height || 0), rowSig].join('#');
-}
-
-async function renderIpRelMapFromCache(){
-  const cache = window.IP_REL_CACHE;
-  const el = document.getElementById('ipRelMap');
-  if(!el) return;
-  const generation=el._viewGeneration;
-  const current=()=>cache===window.IP_REL_CACHE && generation===el._viewGeneration && !document.getElementById('ipRelMapView')?.hidden;
-  if(!cache || !Array.isArray(cache.country_summary)){
-    renderIpRelCountrySummary([]);
-    window.IP_REL_MAP_SVG = null;
-    window.IP_REL_MAP_SIGNATURE = '';
-    el.innerHTML = '<div style="padding:12px;color:#5b6a77;">Run Relationships first.</div>';
-    return;
-  }
-
-  const rows = cache.country_summary || [];
-  renderIpRelCountrySummary(rows);
-
-  const centroids = await loadCountryCentroids();
-  if(!current()) return;
-  if(!centroids){
-    window.IP_REL_MAP_SVG = null;
-    window.IP_REL_MAP_SIGNATURE = '';
-    el.innerHTML = '<div style="padding:12px;color:#5b6a77;">country_centroids.json not available.</div>';
-    return;
-  }
-
-  const world = await loadWorldGeoJson();
-  if(!current()) return;
-  if(!world || !Array.isArray(world.features)){
-    window.IP_REL_MAP_SVG = null;
-    window.IP_REL_MAP_SIGNATURE = '';
-    el.innerHTML = '<div style="padding:12px;color:#5b6a77;">world_countries_110m.geojson not available.</div>';
-    return;
-  }
-
-  const rect = el.getBoundingClientRect();
-  const width = Math.max(520, Math.round(rect.width || 520));
-  const height = Math.max(520, Math.round(rect.height || 520));
-  const mapSignature = buildIpRelMapSignature(cache, width, height);
-  if(window.IP_REL_MAP_SVG && window.IP_REL_MAP_SIGNATURE === mapSignature){
-    return;
-  }
-  const svg = buildSvgMap(el, width, height);
-  window.IP_REL_MAP_SVG = svg;
-  window.IP_REL_MAP_SIGNATURE = mapSignature;
-
-  const landGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-  landGroup.setAttribute('fill', '#eef3f8');
-  landGroup.setAttribute('stroke', '#c7d6e4');
-  landGroup.setAttribute('stroke-width', '0.7');
-  svg.appendChild(landGroup);
-
-  world.features.forEach(feat=>{
-    const d = geojsonToPath(feat, width, height);
-    if(!d) return;
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', d.trim());
-    landGroup.appendChild(path);
-  });
-
-  const maxCount = Math.max(1, ...rows.map(x=>Number(x.ip_count||0)));
-  const toColor = (ratio)=>{
-    const r = Math.max(0, Math.min(1, Number(ratio||0)));
-    const rr = Math.round(60 + (220-60)*r);
-    const gg = Math.round(180 + (60-180)*r);
-    const bb = 80;
-    return `rgb(${rr},${gg},${bb})`;
-  };
-
-  rows.forEach(row=>{
-    const cc = String(row.country || '').toUpperCase();
-    const c = centroids[cc];
-    if(!c || !Array.isArray(c) || c.length < 2) return;
-    const ipCount = Number(row.ip_count || 0);
-    if(!ipCount) return;
-
-    const mal = Number(row.malicious_ips || 0);
-    const ratio = mal / Math.max(1, ipCount);
-    const radius = getIpRelMapRadius(ipCount, maxCount);
-    const lat = Number(c[0]);
-    const lon = Number(c[1]);
-    if(!Number.isFinite(lat) || !Number.isFinite(lon)) return;
-
-    const [x, y] = projectLatLon(lat, lon, width, height);
-    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    circle.setAttribute('cx', String(x));
-    circle.setAttribute('cy', String(y));
-    circle.setAttribute('r', String(radius));
-    circle.setAttribute('fill', toColor(ratio));
-    circle.setAttribute('fill-opacity', '0.78');
-    circle.setAttribute('stroke', '#1b2a41');
-    circle.setAttribute('stroke-width', '1');
-    circle.style.cursor = 'pointer';
-    circle.setAttribute('role', 'button');
-    circle.setAttribute('tabindex', '0');
-    circle.setAttribute('aria-label', `${cc}: ${ipCount} IPs, ${mal} malicious. Analyze this country`);
-
-    const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-    title.textContent = `${cc}  IPs:${ipCount}  M:${mal}`;
-    circle.appendChild(title);
-
-    const activateCountry = async ()=>{
-      if(!current()) return;
-      const ipFeat = cache.ip_features || {};
-      const ips = Object.keys(ipFeat).filter(ip=> String((ipFeat[ip]||{}).country||'').toUpperCase() === cc);
-      setIpIntelInputValue(ips.join('\n'));
-      await analyzeIpRelationships();
-      returnIpRelFocusToTable();
-    };
-    circle.addEventListener('click', activateCountry);
-    circle.addEventListener('keydown', event=>{
-      if(!isKeyboardActivation(event)) return;
-      event.preventDefault();
-      void activateCountry();
-    });
-
-    svg.appendChild(circle);
-  });
+async function analyzeIpRelCountry(ips){
+  setIpIntelInputValue(ips.join('\n'));
+  await analyzeIpRelationships();
+  returnIpRelFocusToTable();
 }
 
 function returnIpRelFocusToTable(){

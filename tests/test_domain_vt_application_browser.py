@@ -14,6 +14,7 @@ SOURCES = ('dns_frontend.html', 'dns_frontend.js', 'domain_verify_vt.js', 'auth_
            'static/history_view.js', 'static/domain_verify_view.js',
            'ui_target_identity.js',
            'ui_query_results.js',
+           'static/relationship_map.js',
            'http_server.py', 'http_api_handlers.py', 'http_api/domain_precheck.py',
            'http_api/domain_vt_plan.py', 'http_api/domain_vt_jobs.py', 'http_api/domain_vt_http.py',
            'security/http.py', 'security/policy.py', 'http_api/rest.py', 'vt_lookup.py',

@@ -141,7 +141,7 @@ assert.deepStrictEqual([stats, hints, stale], [1, 1, 1]);
 def test_all_programmatic_ip_mutations_use_the_owned_setter():
     for name in (
         "loadIpIntelFromMisp",
-        "renderIpRelMapFromCache",
+        "analyzeIpRelCountry",
         "renderIpRelationshipClustersTable",
     ):
         body = _function_source(name)

@@ -86,7 +86,8 @@ def _run_node(functions: list[str], body: str) -> None:
     if "closeIpRelationshipEvidence" in functions:
         bindings += SOURCE[SOURCE.index("let ipRelationshipEvidenceOwner ="):SOURCE.index("function closeIpRelationshipEvidence(")]
     script = bindings + "\n".join(_function_source(name) for name in functions) + "\n" + body
-    completed = subprocess.run(["node", "-e", script], text=True, capture_output=True)
+    completed = subprocess.run(["node", "-e", script], cwd=Path(__file__).resolve().parents[1],
+                               text=True, capture_output=True)
     assert completed.returncode == 0, completed.stderr
 
 
@@ -132,8 +133,9 @@ global.setIpIntelInputValue = () => true;
 
 
 def test_map_visual_helpers_enforce_target_size_and_expose_numeric_risk():
-    _run_node(["getIpRelMapRadius", "formatIpRelCountrySummary"], r"""
+    _run_node([], r"""
 const assert = require('assert');
+const {getIpRelMapRadius, formatIpRelCountrySummary} = require('./static/relationship_map.js');
 assert(getIpRelMapRadius(1, 100) >= 12);
 assert.strictEqual(getIpRelMapRadius(100, 100), 32);
 assert.strictEqual(formatIpRelCountrySummary({country:'us', ip_count:4, malicious_ips:1}), 'US: 4 IPs, 1 malicious (25%)');
@@ -405,7 +407,7 @@ assert.strictEqual(revoked, 'blob:test');
 
 
 def test_run_state_and_tabs_execute_accessible_terminal_semantics():
-    _run_node(["setIpRelationshipRunState", "closeIpRelationshipEvidence", "resetIpRelVisualCaches", "clearIpRelMapMarkers", "setIpRelView"], r"""
+    _run_node(["setIpRelationshipRunState", "closeIpRelationshipEvidence", "resetIpRelVisualCaches", "setIpRelView"], r"""
 const assert = require('assert');
 function node(id) {
   return elements[id] ||= {
@@ -418,7 +420,8 @@ const elements = {};
 global.document = {getElementById: node, querySelector:node};
 global.window = {IP_REL_CACHE:null};
 global.renderIpRelGraphFromCache = () => {};
-global.renderIpRelMapFromCache = () => {};
+const {render:renderIpRelMapFromCache, clear:clearIpRelMapMarkers, invalidate:invalidateIpRelMap} =
+  require('./static/relationship_map.js').create({document,getCache:()=>window.IP_REL_CACHE});
 window.IP_REL_LAST_SUCCESS = {status:'ok'};
 setIpRelationshipRunState('running', 'Analyzing relationship job');
 assert.strictEqual(node('ipRelRunStatus').textContent, 'Analyzing relationship job');

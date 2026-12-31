@@ -50,6 +50,7 @@ TraceDNS는 초기에 단일 `dns_monitor.py` 중심으로 구현되었고, 현�
 - `dns_frontend.html`, `dns_frontend.css`, `dns_frontend.js`: 웹 UI입니다.
 - `static/history_view.js`: 선택 대상, 요청 취소, 최근 이력의 누락 경고와 지연 렌더링을 소유합니다.
 - `static/domain_verify_view.js`: 검증 요약과 근거 표의 페이지 이동을 담당합니다. 요청 취소와 결과 보관은 `dns_frontend.js`에 남습니다.
+- `static/relationship_map.js`: 관계 분석의 국가별 수치, 로컬 지도 파일 읽기·재사용, SVG 표시와 이전 마커 해제를 담당합니다. 국가 선택 시 입력 변경·분석 실행·표로 포커스 이동은 `dns_frontend.js`가 처리합니다.
 - `delivery_health.js`, `ai_settings.js`: 독립적인 health/AI settings lifecycle을 소유하는 factory입니다. HTML에서 main 전에 정의를 읽고, main의 기존 초기화 위치에서 명시적으로 설치합니다.
 - `dns_frontend.js`에는 공통 화면 상태와 아직 분리하지 않은 Settings/relationship 기능이 남아 있습니다. 전체 화면을 옮기기 전에 draft/revision·auth invalidation·request owner 경계를 먼저 고정합니다.
 - Botnet Graph/Map 렌더링은 브라우저 안정성을 위해 표시 개수 cap과 렌더 캐시를 사용합니다. 서버 API 응답 스키마는 그대로 유지하고, UI에서만 표시량을 제한합니다.

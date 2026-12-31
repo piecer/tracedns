@@ -20,6 +20,7 @@ per-stage status and verification receipts are recorded separately.
 | TXT custom decoder creation and registration | `txt_decoder.py` | Independent copies of the DSL interpreter for preview and registration |
 | Target identities, saved rows and storage names | `ui_target_identity.js` | Settings writes, deletion decisions and requests |
 | Query current/history/MISP result pages and lazy details | `ui_query_results.js` | Requests, authentication, cancellation and query lifetimes |
+| Relationship country map, SVG, country summaries and local geometry cache | `static/relationship_map.js` | Analysis jobs, input changes, authentication, tab switching and focus |
 | History selection, requests, pages and lazy raw details | `static/history_view.js` | Authentication policy and global navigation |
 | Domain Verify summary and paged evidence panels | `static/domain_verify_view.js` | Request ownership, authentication and result storage |
 | Offline research CSV and full-export input | `tracedns/research_iocs.py` | Network, subprocesses, web routes and service state |
@@ -85,7 +86,7 @@ policy. A generic cross-decoder framework is deliberately not part of this refac
 ## Frontend composition
 
 The UI continues to use classic scripts without a bundler. `delivery_health.js`,
-`static/history_view.js`, `static/domain_verify_view.js`, `static/research_evidence.js` and `ai_settings.js`
+`static/history_view.js`, `static/domain_verify_view.js`, `static/research_evidence.js`, `static/relationship_map.js` and `ai_settings.js`
 define factories; loading a file must not start timers,
 requests or mutations. `dns_frontend.js` explicitly creates each component at its
 existing initialization point. The HTML loads these definitions once, synchronously,
@@ -106,6 +107,11 @@ Keep each component's state, request ownership and lifecycle together:
 - Domain Verify renders one evidence page at a time from the caller's result.
   Opening a panel or turning a page does not run a lookup. Applying a decoder
   calls the existing validation action. The main script retains cancellation.
+- The relationship map shares pending and successful geometry reads within the
+  factory instance. Clearing the view retires pending renders and country controls,
+  not the static geometry. Only an active marker may pass the selected addresses
+  back to the main script for analysis. Keep the map script, HTML, server allowlists
+  and main script together on deploy or rollback; restart the serving process.
 - [Research evidence](RESEARCH_EVIDENCE.md) is an optional, local-only reader.
   Keep the producer and validator's closed code sets, totals and limits in sync.
   Test with actual CLI bytes and the authenticated browser file picker; never
@@ -176,7 +182,7 @@ compress statements or move the same oversized closure intact to satisfy a numbe
 ## Remaining debt
 
 Remaining work includes relationship job admission and HTTP dispatch,
-the complete Settings/graph/map frontend, ConfigService
+the Settings and graph frontend, ConfigService
 reverse dependencies, or monitor/ledger concurrency. Those require their own bounded
 contracts and behavior baselines. Large files can remain where changing their owners
 would introduce more risk than the present maintenance benefit.

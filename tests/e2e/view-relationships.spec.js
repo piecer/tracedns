@@ -271,6 +271,43 @@ test('stale and failed reruns keep actual producer coverage warnings visible',as
   });
 });
 
+test('authenticated map loads lazily, retries local assets and retires old country buttons',async({page})=>{
+  await withViewServer({},async origin=>{
+    const scripts=[], errors=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('response',response=>{
+      if(response.url()===origin+'/static/relationship_map.js') scripts.push(response);
+    });
+    let centroids=0,world=0;
+    await page.route('**/country_centroids.json',route=>++centroids===1
+      ? route.fulfill({status:503,json:{}}) : route.continue());
+    await page.route('**/world_countries_110m.geojson',route=>{world++;return route.continue();});
+    await loginView(page,origin);
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0].status()).toBe(200);
+    expect(await page.evaluate(()=>typeof window.TraceRelationshipMap.create)).toBe('function');
+    const posts=await installResult(page);
+    expect([centroids,world]).toEqual([0,0]);
+    await page.click('#ipRelViewMapBtn');
+    await expect(page.locator('#ipRelMap')).toContainText('country_centroids.json not available');
+    const summary=page.locator('#ipRelMapSummary');
+    await expect(summary).toContainText('US:');
+    await page.click('#ipRelViewTableBtn'); await page.click('#ipRelViewMapBtn');
+    const us=page.locator('#ipRelMap circle[aria-label^="US:"]');
+    await expect(us).toBeVisible();
+    const old=await us.elementHandle();
+    await page.click('#ipRelViewTableBtn'); await page.click('#ipRelViewMapBtn');
+    await expect(us).toBeVisible();
+    await old.evaluate(node=>node.dispatchEvent(new MouseEvent('click')));
+    await expect(page.locator('#ipIntelInput')).toHaveValue(Object.keys(result.ip_features).join('\n'));
+    expect([centroids,world,posts()]).toEqual([2,1,1]);
+    await us.click(); await expect.poll(posts).toBe(2);
+    await expect(page.locator('#ipIntelInput')).toHaveValue(Object.keys(result.ip_features).filter(ip=>result.ip_features[ip].country==='US').join('\n'));
+    await expect(page.locator('#ipRelViewTableBtn')).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+});
+
 test('late map assets cannot mount a hidden predecessor view',async({page})=>{
   await withViewServer({},async origin=>{
     await loginView(page,origin); await installResult(page);
