@@ -17,6 +17,7 @@ def test_settings_evidence_binds_ci_readiness_and_publication_helpers():
         'ui_target_identity.js',
         'ui_query_results.js',
         'static/relationship_map.js',
+        'static/relationship_graph.js',
         'tests/ai_settings_readiness.py',
         'tests/test_ai_settings_readiness.py',
         'tests/test_privacy_slice_resume.py',

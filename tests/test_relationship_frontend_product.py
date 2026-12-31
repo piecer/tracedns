@@ -38,7 +38,10 @@ def test_botnet_screen_has_semantic_input_workbench_and_secondary_results():
 
 
 def test_graph_palette_keeps_white_labels_at_aa_contrast():
-    match = re.search(r"return `hsl\(\$\{hue\},\s*(\d+)%,\s*(\d+)%\)`", JS)
+    graph = (ROOT / "static/relationship_graph.js").read_text(encoding="utf-8")
+    assert "TraceRelationshipGraph.create(" in JS
+    assert "function selectIpRelGraphPairs(" not in JS
+    match = re.search(r"return `hsl\(\$\{hue\},\s*(\d+)%,\s*(\d+)%\)`", graph)
     assert match, "cluster palette must expose fixed saturation/lightness"
     saturation, lightness = (int(value) / 100 for value in match.groups())
     contrasts = []
@@ -47,7 +50,7 @@ def test_graph_palette_keeps_white_labels_at_aa_contrast():
         luminance = _relative_luminance((red, green, blue))
         contrasts.append(1.05 / (luminance + 0.05))
     assert min(contrasts) >= 4.5
-    assert "'color': '#ffffff'" in JS
+    assert "'color': '#ffffff'" in graph
 
 
 def test_visualizations_expose_keyboard_alternative_and_visible_map_values():

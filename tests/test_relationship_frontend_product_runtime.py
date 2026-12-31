@@ -413,13 +413,16 @@ function node(id) {
   return elements[id] ||= {
     id, textContent:'', disabled:false, hidden:false, style:{}, attrs:{},
     classList:{toggle(){}}, setAttribute(k,v){this.attrs[k]=String(v)},
-    getAttribute(k){return this.attrs[k]}, replaceChildren(){this.children=[];}
+    getAttribute(k){return this.attrs[k]}, replaceChildren(){this.children=[];},
+    appendChild(child){this.textContent+=child.textContent;}
   };
 }
 const elements = {};
-global.document = {getElementById: node, querySelector:node};
+global.document = {getElementById: node, querySelector:node, createElement:()=>({style:{}})};
 global.window = {IP_REL_CACHE:null};
-global.renderIpRelGraphFromCache = () => {};
+const {render:renderIpRelGraphFromCache, clear:clearIpRelGraph} = require('./static/relationship_graph.js').create({
+  document, getCache:()=>window.IP_REL_CACHE, getCytoscape:()=>undefined, onInstance:()=>{}
+});
 const {render:renderIpRelMapFromCache, clear:clearIpRelMapMarkers, invalidate:invalidateIpRelMap} =
   require('./static/relationship_map.js').create({document,getCache:()=>window.IP_REL_CACHE});
 window.IP_REL_LAST_SUCCESS = {status:'ok'};
@@ -450,6 +453,7 @@ assert.strictEqual(node('ipRelViewTableBtn').getAttribute('aria-selected'), 'fal
 assert.strictEqual(node('ipRelGraphView').hidden, false);
 assert.strictEqual(node('ipRelTableView').hidden, true);
 assert.strictEqual(node('ipRelGraphView').getAttribute('aria-hidden'), 'false');
+assert.strictEqual(node('ipRelGraph').textContent, 'Run Relationships first.');
 """)
 
 
