@@ -17,7 +17,8 @@ app = auth_app
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'check_maintainability.py'
 FEATURE_ASSETS = ('delivery_health.js', 'ai_settings.js', 'static/history_view.js', 'static/domain_verify_view.js',
-                  'static/research_evidence.js', 'ui_target_identity.js', 'ui_query_results.js')
+                  'static/research_evidence.js', 'ui_target_identity.js', 'ui_query_results.js',
+                  'static/relationship_map.js')
 
 
 def checker():
@@ -189,7 +190,8 @@ def test_repository_satisfies_maintainability_contract():
     assert measurements['http_api/relationship_handlers.py']['lines'] <= 1730
     assert measurements['tracedns/relationship_presentation.py']['lines'] <= 240
     assert measurements['http_api/relationship_topology.py']['lines'] <= 330
-    assert measurements['dns_frontend.js']['lines'] <= 6760
+    assert measurements['dns_frontend.js']['lines'] <= 6480
+    assert measurements['static/relationship_map.js']['lines'] <= 320
     assert measurements['ui_target_identity.js']['lines'] <= 90
     assert measurements['ui_query_results.js']['lines'] <= 55
     assert measurements['static/history_view.js']['lines'] <= 150
@@ -221,6 +223,7 @@ def test_feature_assets_have_exact_authenticated_get_permissions(role):
 
 def test_root_feature_assets_are_included_in_docker_context():
     rules = (ROOT / '.dockerignore').read_text().splitlines()
+    assert '!static/*.js' in rules
     for name in FEATURE_ASSETS:
         if '/' not in name:
             assert '!' + name in rules

@@ -49,7 +49,8 @@ RULES = {
         'max_lines': 1260,
         'functions': {'register_custom_decoder': 40, 'create_custom_decoder': 12},
     },
-    'dns_frontend.js': {'max_lines': 6760},
+    'dns_frontend.js': {'max_lines': 6480},
+    'static/relationship_map.js': {'max_lines': 320},
     'ui_target_identity.js': {'max_lines': 90},
     'ui_query_results.js': {'max_lines': 55},
     'static/query_history.js': {'max_lines': 100},
@@ -212,7 +213,8 @@ def main(argv=None):
     errors.extend(check_script_order(args.root / 'dns_frontend.html',
                                      ['delivery_health.js', 'ai_settings.js', 'static/history_view.js',
                                       'static/domain_verify_view.js', 'static/research_evidence.js',
-                                      'ui_target_identity.js', 'ui_query_results.js', 'static/query_history.js'],
+                                      'ui_target_identity.js', 'ui_query_results.js', 'static/query_history.js',
+                                      'static/relationship_map.js'],
                                      'dns_frontend.js'))
     if args.json:
         print(json.dumps({'measurements': measurements, 'violations': errors}, sort_keys=True, indent=2))

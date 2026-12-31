@@ -104,6 +104,7 @@ ALLOWED_STATIC_FILES = {
     "ui_target_identity.js",
     "ui_query_results.js",
     "static/query_history.js",
+    "static/relationship_map.js",
     "delivery_health.js",
     "static/history_view.js",
     "static/domain_verify_view.js",

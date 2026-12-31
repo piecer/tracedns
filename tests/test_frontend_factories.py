@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.parametrize('module', [
     'delivery_health', 'ai_settings', 'history_view', 'domain_verify_view',
-    'ui_target_identity', 'ui_query_results',
+    'ui_target_identity', 'ui_query_results', 'relationship_map',
 ])
 def test_frontend_factory(module):
     result = subprocess.run(['node', '--test', f'tests/test_{module}_factory.js'],
@@ -34,7 +34,8 @@ def test_factory_definition_script_load_order():
     parser.feed((ROOT / 'dns_frontend.html').read_text())
     paths = [script.get('src') for script in parser.scripts]
     for path in ('/delivery_health.js', '/ai_settings.js', '/static/history_view.js', '/static/domain_verify_view.js',
-                 '/ui_target_identity.js', '/ui_query_results.js', '/static/query_history.js'):
+                 '/ui_target_identity.js', '/ui_query_results.js', '/static/query_history.js',
+                 '/static/relationship_map.js'):
         assert paths.count(path) == 1
         assert paths.index('/auth_frontend.js') < paths.index(path) < paths.index('/dns_frontend.js')
         script = parser.scripts[paths.index(path)]

@@ -61,6 +61,7 @@ def source_manifest():
              "auth_frontend.js", "delivery_health.js", "static/history_view.js", "static/domain_verify_view.js",
              "ui_target_identity.js",
              "ui_query_results.js",
+             "static/relationship_map.js",
              "ai_settings.js", "domain_verify_vt.js",
              "local_ai_frontend.js", "local_ai_frontend.css", "http_server.py",
              "http_api_handlers.py", "tests/local_ai_app_fixture.py", "tests/local_ai_app_browser.js",

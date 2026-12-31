@@ -54,8 +54,11 @@ def test_visualizations_expose_keyboard_alternative_and_visible_map_values():
     assert "Keyboard users can inspect and activate the equivalent pair and cluster controls in Table view." in HTML
     summary = _tag_with_id("ipRelMapSummary")
     assert _attr(summary, "aria-label") == "Country risk values"
-    assert "formatIpRelCountrySummary" in JS
-    assert "getIpRelMapRadius(ipCount, maxCount)" in JS
+    map_view = (ROOT / "static/relationship_map.js").read_text(encoding="utf-8")
+    assert "formatIpRelCountrySummary" in map_view
+    assert "getIpRelMapRadius(ipCount, maxCount)" in map_view
+    assert "TraceRelationshipMap.create(" in JS
+    assert "function geojsonToPath(" not in JS
 
 
 def test_input_and_run_status_are_described_live_regions():

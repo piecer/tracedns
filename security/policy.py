@@ -9,6 +9,7 @@ PAGES = {'/', '/dns_frontend.html', '/dns_dashboard.html', '/dns_frontend.js', '
          '/delivery_health.js', '/ai_settings.js', '/domain_verify_vt.js',
          '/ui_target_identity.js',
          '/ui_query_results.js', '/static/query_history.js',
+         '/static/relationship_map.js',
          '/local_ai_frontend.js', '/local_ai_frontend.css',
          '/view_feedback.js', '/static/history_view.js',
          '/static/domain_verify_view.js', '/static/research_evidence.js',
