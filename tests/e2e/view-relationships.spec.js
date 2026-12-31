@@ -106,6 +106,162 @@ test('real Graph and Map pixels, cached selection and keyboard country reanalysi
   });
 });
 
+test('Graph keeps its guidance after an empty submission without starting a job',async({page})=>{
+  await withViewServer({},async origin=>{
+    await loginView(page,origin);
+    let jobs=0;
+    page.on('request',request=>{if(request.url().endsWith('/ip-relationship-jobs')) jobs++;});
+    await page.click('#menuIpIntel');
+    await page.fill('#ipIntelInput','');
+    await page.click('#ipRelViewGraphBtn');
+    const graph=page.locator('#ipRelGraph');
+    await expect(graph).toHaveText('Run Relationships first.');
+    await page.click('#runIpRelationshipBtn');
+    await expect(page.locator('#ipRelRunStatus')).toContainText('Enter IPs');
+    await expect(page.locator('#ipRelViewGraphBtn')).toHaveAttribute('aria-selected','true');
+    await expect(graph).toHaveText('Run Relationships first.');
+    await expect(graph.getByText('Run Relationships first.',{exact:true})).toHaveCSS('padding','12px');
+    await page.click('#menuStatus');
+    await page.click('#menuIpIntel');
+    await expect(graph).toBeVisible();
+    await expect(graph).toHaveText('Run Relationships first.');
+    await expect(graph.locator('canvas')).toHaveCount(0);
+    expect(jobs).toBe(0);
+  });
+});
+
+for(const view of ['Graph','Map']) test(`${view} selected during a rerun displays the new accepted result`,async({page})=>{
+  const next=JSON.parse(execFileSync(process.env.PYTHON || path.resolve(__dirname,'../../.venv/bin/python'),
+    [path.join(__dirname,'view_relationship_fixture.py'),'10'],{encoding:'utf8'}));
+  await withViewServer({},async origin=>{
+    await loginView(page,origin);
+    const posts=await installResult(page);
+    let release;
+    const gate=new Promise(resolve=>{release=resolve;});
+    await page.route('**/ip-relationship-jobs/fixture-job?result=1',async route=>{
+      await gate;
+      await route.fulfill({json:{status:'completed',status_code:200,result:next}});
+    });
+    await page.fill('#ipIntelInput',Object.keys(next.ip_features).join('\n'));
+    await page.click('#runIpRelationshipBtn');
+    const tab=page.locator(`#ipRelView${view}Btn`);
+    try{
+      await expect.poll(posts).toBe(2);
+      await tab.click();
+      if(view==='Graph'){
+        await expect.poll(()=>page.evaluate(()=>window.IP_REL_GRAPH?.nodes().length)).toBe(result.graph.node_count);
+      }else{
+        await expect(page.locator('#ipRelMap circle[aria-label^="US:"]')).toHaveAttribute('aria-label',/^US: 4 IPs,/);
+      }
+    }finally{release();}
+    await expect(page.locator('#ipRelRunStatus')).toHaveAttribute('data-state','complete');
+    await expect(tab).toHaveAttribute('aria-selected','true');
+    if(view==='Graph'){
+      await expect.poll(()=>page.evaluate(()=>window.IP_REL_GRAPH?.nodes().length)).toBe(next.graph.node_count);
+      await expect(page.locator('#ipRelGraph canvas').first()).toBeVisible();
+    }else{
+      await expect(page.locator('#ipRelMap circle[aria-label^="US:"]')).toHaveAttribute('aria-label',/^US: 5 IPs,/);
+    }
+    await expect(page.locator('#ipRelClustersTable tbody tr')).toHaveCount(0);
+    await page.click('#ipRelViewTableBtn');
+    await expect(page.locator('#ipRelClustersTable tbody tr')).toHaveCount(next.clusters.length);
+    expect(posts()).toBe(2);
+  });
+});
+
+test('Graph preserves producer edges and legacy ordering without repeating analysis',async({page})=>{
+  await withViewServer({},async origin=>{
+    const errors=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    await loginView(page,origin);
+    const posts=await installResult(page);
+    const tab=page.locator('#ipRelViewGraphBtn'), details=page.locator('#ipRelGraphDetails');
+    await tab.click();
+    await expect(details).toContainText('Layout: cose / Server graph');
+    const edges=await page.evaluate(()=>{
+      const cy=window.IP_REL_GRAPH;
+      window.previousCy=cy;
+      cy.edges()[0].emit('tap');
+      return cy.edges().map(e=>[e.source().id(),e.target().id(),e.data('score')]);
+    });
+    expect(edges).toEqual(result.graph.edges.map(e=>[e.source,e.target,e.score]));
+    const edge=result.graph.edges[0];
+    expect(JSON.parse(await details.textContent())).toEqual({type:'pair',a:edge.source,b:edge.target,
+      score:edge.score,same_cluster:edge.same_cluster,evidence:edge.evidence});
+    await tab.click();
+    expect(await page.evaluate(()=>window.previousCy===window.IP_REL_GRAPH)).toBe(true);
+    await page.click('#ipRelViewTableBtn');
+    expect(await page.evaluate(()=>window.previousCy.destroyed() && window.IP_REL_GRAPH===null)).toBe(true);
+    await expect(page.locator('#ipRelGraph canvas')).toHaveCount(0);
+    await expect(details).toHaveText('');
+    await page.evaluate(()=>{
+      const {graph,...legacy}=window.IP_REL_CACHE;
+      window.IP_REL_CACHE={...legacy,min_score:0,pairs:[...legacy.pairs].reverse()};
+    });
+    await tab.click();
+    await expect(details).toContainText('Layout: cose');
+    await expect(details).toContainText('MinScore: 0');
+    await expect(details).not.toContainText('Server graph');
+    const legacy=await page.evaluate(()=>window.IP_REL_GRAPH.edges().map(e=>[e.source().id(),e.target().id(),e.data('score')]));
+    const pairs=[...result.pairs].sort((x,y)=>y.score-x.score || x.a.localeCompare(y.a) || x.b.localeCompare(y.b));
+    expect(legacy).toEqual(pairs.map(p=>[p.a,p.b,p.score]));
+    await tab.press('ArrowLeft');
+    await expect(page.locator('#ipRelViewTableBtn')).toBeFocused();
+    await expect(page.locator('#ipRelGraph canvas')).toHaveCount(0);
+    expect(posts()).toBe(1);
+    expect(errors).toEqual([]);
+  });
+});
+
+test('Graph loads as a separate authenticated factory and keeps the real producer grid bounded',async({page})=>{
+  const dense=JSON.parse(execFileSync(process.env.PYTHON || path.resolve(__dirname,'../../.venv/bin/python'),
+    [path.join(__dirname,'view_relationship_fixture.py'),'40'],{encoding:'utf8',maxBuffer:16*1024*1024}));
+  expect(dense.graph.edge_count).toBe(600);
+  expect(dense.graph.total_pair_count).toBeGreaterThan(dense.graph.edge_count);
+  await withViewServer({},async origin=>{
+    const scripts=[],errors=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('response',response=>{
+      if(response.url()===origin+'/static/relationship_graph.js') scripts.push(response.status());
+    });
+    await loginView(page,origin);
+    expect(scripts).toEqual([200]);
+    expect(await page.evaluate(()=>typeof window.TraceRelationshipGraph.create)).toBe('function');
+    const posts=await installResult(page,dense);
+    const details=page.locator('#ipRelGraphDetails');
+    await page.click('#ipRelViewGraphBtn');
+    await expect(details).toContainText('Layout: grid / Server graph');
+    await expect(details).toContainText(`600/${dense.graph.total_pair_count} edges`);
+    await expect(page.locator('#ipRelGraph canvas').first()).toBeVisible();
+    expect(await page.evaluate(()=>[window.IP_REL_GRAPH.nodes().length,window.IP_REL_GRAPH.edges().length]))
+      .toEqual([dense.graph.node_count,600]);
+    await page.evaluate(()=>{
+      const old=window.IP_REL_GRAPH;
+      window.IP_REL_CACHE=structuredClone(window.IP_REL_CACHE);
+      renderIpRelGraphFromCache();
+      if(!old.destroyed() || window.IP_REL_GRAPH===old) throw new Error('Unretired graph');
+      window.IP_REL_GRAPH.edges()[0].emit('tap');
+    });
+    await expect(details).toContainText('"type": "pair"');
+    await page.click('#ipRelViewTableBtn');
+    await expect(page.locator('#ipRelGraph canvas')).toHaveCount(0);
+    await expect(details).toHaveText('');
+    await page.click('#ipRelViewGraphBtn');
+    await page.evaluate(()=>{
+      window.lastGraph=window.IP_REL_GRAPH;
+      window.lastGraph.nodes()[0].emit('tap');
+    });
+    await expect(details).toContainText('"type": "ip"');
+    await page.route('**/config',route=>route.fulfill({status:403,body:'Forbidden'}));
+    await page.evaluate(()=>fetch('/config').catch(()=>{}));
+    expect(await page.evaluate(()=>window.TraceAuth.accessInvalidated && window.lastGraph.destroyed() &&
+      window.IP_REL_GRAPH===null && window.IP_REL_CACHE===null)).toBe(true);
+    await expect(page.locator('#ipRelGraph canvas')).toHaveCount(0);
+    await expect(details).toHaveText('');
+    expect(posts()).toBe(1); expect(errors).toEqual([]);
+  });
+});
+
 test('Per-IP evidence pages actual API results without hidden bulk DOM or new POSTs',async({page})=>{
   await withViewServer({},async origin=>{
     await loginView(page,origin); await page.click('#menuIpIntel');

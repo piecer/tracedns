@@ -51,6 +51,7 @@ TraceDNS는 초기에 단일 `dns_monitor.py` 중심으로 구현되었고, 현�
 - `static/history_view.js`: 선택 대상, 요청 취소, 최근 이력의 누락 경고와 지연 렌더링을 소유합니다.
 - `static/domain_verify_view.js`: 검증 요약과 근거 표의 페이지 이동을 담당합니다. 요청 취소와 결과 보관은 `dns_frontend.js`에 남습니다.
 - `static/relationship_map.js`: 관계 분석의 국가별 수치, 로컬 지도 파일 읽기·재사용, SVG 표시와 이전 마커 해제를 담당합니다. 국가 선택 시 입력 변경·분석 실행·표로 포커스 이동은 `dns_frontend.js`가 처리합니다.
+- `static/relationship_graph.js`: 서버 그래프 또는 구형 쌍 목록에서 표시 대상을 고르고 Cytoscape 레이아웃, 선택 상세와 인스턴스 해제를 담당합니다. 탭 전환·분석 요청·결과 보관과 키보드용 표는 `dns_frontend.js`에 남습니다.
 - `delivery_health.js`, `ai_settings.js`: 독립적인 health/AI settings lifecycle을 소유하는 factory입니다. HTML에서 main 전에 정의를 읽고, main의 기존 초기화 위치에서 명시적으로 설치합니다.
 - `dns_frontend.js`에는 공통 화면 상태와 아직 분리하지 않은 Settings/relationship 기능이 남아 있습니다. 전체 화면을 옮기기 전에 draft/revision·auth invalidation·request owner 경계를 먼저 고정합니다.
 - Botnet Graph/Map 렌더링은 브라우저 안정성을 위해 표시 개수 cap과 렌더 캐시를 사용합니다. 서버 API 응답 스키마는 그대로 유지하고, UI에서만 표시량을 제한합니다.
@@ -99,5 +100,5 @@ Task 6 측정 기록: 테스트 보강 전 `http_api/relationship_handlers.py`�
 
 - `http_api_handlers.py`에 남은 relationship job admission/POST 라우팅을 별도의 계약으로 분리할 수 있습니다. custom decoder CRUD 분리는 이미 완료된 작업입니다.
 - relationship 분석의 큰 orchestration 함수와 ConfigService의 잔여 HTTP 역의존을 후속 대상으로 검토합니다. 이번 분리로 모두 해결되었다고 보지 않습니다.
-- `dns_frontend.js`의 Settings/graph/map은 owner/lifecycle 회귀 테스트를 먼저 마련한 뒤 추가 분리합니다. CSS cascade 변경은 별도 검증합니다.
+- `dns_frontend.js`의 Settings는 저장·초안·권한 변경 회귀 테스트를 먼저 마련한 뒤 분리합니다. 그래프와 지도는 분리된 모듈의 표시·해제 테스트를 유지합니다. CSS cascade 변경은 별도 검증합니다.
 - 패키지 실행/테스트 편의를 위해 `pyproject.toml` 또는 명시적 package layout을 도입할 수 있습니다.

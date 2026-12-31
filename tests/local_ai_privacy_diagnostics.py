@@ -316,6 +316,7 @@ def settings_source_manifest():
         'ui_target_identity.js',
         'ui_query_results.js',
         'static/relationship_map.js',
+        'static/relationship_graph.js',
         'local_ai_frontend.js', 'local_ai_frontend.css', 'ai_settings.js',
         'delivery_health.js', 'delivery_diagnostics.js', 'delivery_resend.js',
         'view_feedback.js', 'teams_test.js', 'security_ui.js', 'login.html',

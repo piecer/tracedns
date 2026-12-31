@@ -465,15 +465,20 @@ function log(msg){ document.getElementById('log').textContent += msg + "\n"; }
 const IPV4_PATTERN = /^(\d{1,3}\.){3}\d{1,3}$/;
 const IP_REL_PAIR_TABLE_RENDER_LIMIT = 1000;
 const IP_REL_CLUSTER_TABLE_RENDER_LIMIT = 1000;
-const IP_REL_GRAPH_EDGE_RENDER_LIMIT = 600;
-const IP_REL_GRAPH_NODE_RENDER_LIMIT = 400;
-const IP_REL_GRAPH_COSE_NODE_LIMIT = 180;
-const IP_REL_GRAPH_COSE_EDGE_LIMIT = 300;
 window.DOMAIN_ANALYSIS_CACHE = [];
 window.DOMAIN_ANALYSIS_INCLUDE_VT = true;
 window.DOMAIN_ANALYSIS_SELECTED_REMOVE = window.DOMAIN_ANALYSIS_SELECTED_REMOVE || new Set();
 window.DOMAIN_VERIFY_LAST = null;
 window.IP_REL_GRAPH_SIGNATURE = '';
+var {render:renderIpRelGraphFromCache, clear:clearIpRelGraph} = window.TraceRelationshipGraph.create({
+  document,
+  getCache: () => window.IP_REL_CACHE,
+  getCytoscape: () => window.cytoscape,
+  onInstance: (cy, signature) => {
+    window.IP_REL_GRAPH = cy;
+    window.IP_REL_GRAPH_SIGNATURE = signature;
+  }
+});
 var {
   render: renderIpRelMapFromCache,
   clear: clearIpRelMapMarkers,
@@ -536,12 +541,16 @@ function invalidateAnalysisAccess(){
   const quality=document.getElementById('ipRelQualityBanner'); if(quality) quality.textContent='Analysis unavailable after access change.';
 }
 
+function selectedIpRelTab(){
+  return ['Table','Graph','Map'].find(name=>document.getElementById('ipRelView'+name+'Btn')?.getAttribute('aria-selected') === 'true') || 'Table';
+}
+
 let suspendedAnalysisView = null;
 function resumeAnalysisView(){
   if(!suspendedAnalysisView || document.hidden || getActiveSectionId() !== 'ipintel') return;
   const previous = suspendedAnalysisView;
   suspendedAnalysisView = null;
-  if(window.TraceAuth?.accessInvalidated || !window.IP_REL_LAST_SUCCESS || window.IP_REL_CACHE !== window.IP_REL_LAST_SUCCESS) return;
+  if(window.TraceAuth?.accessInvalidated || window.IP_REL_CACHE !== window.IP_REL_LAST_SUCCESS) return;
   const active = document.activeElement;
   // Reconstruct only the selected bounded visualization; never rerun analysis.
   setIpRelView(previous.view);
@@ -552,7 +561,7 @@ function resumeAnalysisView(){
 }
 function suspendAnalysisView(){
   if(!suspendedAnalysisView && getActiveSectionId() === 'ipintel'){
-    const tab = ['Table','Graph','Map'].find(name=>document.getElementById('ipRelView'+name+'Btn')?.getAttribute('aria-selected') === 'true') || 'Table';
+    const tab = selectedIpRelTab();
     suspendedAnalysisView = {view:tab.toLowerCase(), tabId:'ipRelView'+tab+'Btn',
       focus:document.getElementById('ipintel')?.contains(document.activeElement) ? document.activeElement : null};
   }
@@ -567,7 +576,7 @@ function suspendAnalysisView(){
     setIpRelationshipRunState('cancelled','Browser read stopped. Server work may continue; cancellation was not requested. Previous export, if present, is from the previous successful run.');
   }
   closeIpRelationshipEvidence(false); resetIpRelVisualCaches(); clearIpRelMapMarkers();
-  for(const selector of ['#ipRelGraph','#ipRelGraphDetails','#ipRelPairsTable tbody','#ipRelClustersTable tbody']){
+  for(const selector of ['#ipRelPairsTable tbody','#ipRelClustersTable tbody']){
     const el=document.querySelector(selector); if(el) el.textContent='';
   }
   const evidence=document.getElementById('ipIntelEvidence'); if(evidence) evidence.open=false;
@@ -5131,11 +5140,7 @@ function safeLocalStorageSet(key, value){
 
 function setIpRelView(name, options){
   closeIpRelationshipEvidence(false);
-  if(name !== 'graph'){
-    resetIpRelVisualCaches();
-    const root=document.getElementById('ipRelGraph'); if(root) root.textContent='';
-    const details=document.getElementById('ipRelGraphDetails'); if(details) details.textContent='';
-  }
+  if(name !== 'graph') resetIpRelVisualCaches();
   if(name !== 'map') clearIpRelMapMarkers();
   if(name !== 'table'){
     for(const selector of ['#ipRelPairsTable tbody','#ipRelClustersTable tbody']){
@@ -5230,271 +5235,9 @@ function evidenceTypeLabel(t){
   return k || 'Evidence';
 }
 
-function getIpFeature(ip){
-  const cache = window.IP_REL_CACHE;
-  if(!cache || !cache.ip_features) return null;
-  return cache.ip_features[ip] || null;
-}
-
-function getClusterColor(clusterIndex, clusterCount){
-  const idx = Math.max(0, Number(clusterIndex || 0));
-  const total = Math.max(1, Number(clusterCount || 1));
-  const hue = Math.round(((idx % total) * 360) / total);
-  return `hsl(${hue}, 70%, 25%)`;
-}
-
 function resetIpRelVisualCaches(){
-  window.IP_REL_GRAPH_SIGNATURE = '';
+  clearIpRelGraph();
   invalidateIpRelMap();
-  if(window.IP_REL_GRAPH){
-    try{ window.IP_REL_GRAPH.destroy(); }catch(e){}
-    window.IP_REL_GRAPH = null;
-  }
-}
-
-function selectIpRelGraphPairs(rawPairs){
-  const pairs = (Array.isArray(rawPairs) ? rawPairs : [])
-    .filter(p=>p && String(p.a || '').trim() && String(p.b || '').trim())
-    .slice()
-    .sort((a, b)=>(
-      Number((b && b.score) || 0) - Number((a && a.score) || 0)
-    ) || String((a && a.a) || '').localeCompare(String((b && b.a) || '')) || String((a && a.b) || '').localeCompare(String((b && b.b) || '')));
-  const selected = [];
-  const nodesSet = new Set();
-  for(const p of pairs){
-    const a = String(p.a || '').trim();
-    const b = String(p.b || '').trim();
-    if(!a || !b || a === b) continue;
-    let addCount = 0;
-    if(!nodesSet.has(a)) addCount += 1;
-    if(!nodesSet.has(b)) addCount += 1;
-    if(nodesSet.size + addCount > IP_REL_GRAPH_NODE_RENDER_LIMIT) continue;
-    selected.push(p);
-    nodesSet.add(a);
-    nodesSet.add(b);
-    if(selected.length >= IP_REL_GRAPH_EDGE_RENDER_LIMIT) break;
-  }
-  return {pairs: selected, nodesSet};
-}
-
-function getServerIpRelGraphSelection(cache){
-  const graph = (cache && cache.graph && typeof cache.graph === 'object') ? cache.graph : null;
-  if(!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) return null;
-  const nodeIds = new Set();
-  const nodes = [];
-  graph.nodes.forEach(n=>{
-    const id = String((n && n.id) || '').trim();
-    if(!id || nodeIds.has(id)) return;
-    nodeIds.add(id);
-    nodes.push(n);
-  });
-  const edges = graph.edges.filter(e=>e && String(e.source || '').trim() && String(e.target || '').trim());
-  return { nodes, edges, nodesSet: nodeIds, totalPairCount: Number(graph.total_pair_count || edges.length) };
-}
-
-function buildIpRelGraphSignature(cache, selectedPairs, nodesSet){
-  const pairSig = (selectedPairs || []).map(p=>[
-    String((p && p.a) || ''),
-    String((p && p.b) || ''),
-    Number((p && p.score) || 0)
-  ].join(':')).join('|');
-  return [
-    Number((cache && cache.valid_count) || 0),
-    Number((cache && cache.pair_count) || 0),
-    Number((cache && cache.min_score) || 0),
-    Number((cache && cache.top_pairs) || 0),
-    (nodesSet && nodesSet.size) || 0,
-    (selectedPairs || []).length,
-    pairSig
-  ].join('#');
-}
-
-function renderIpRelGraphFromCache(){
-  const cache = window.IP_REL_CACHE;
-  const el = document.getElementById('ipRelGraph');
-  const details = document.getElementById('ipRelGraphDetails');
-  if(!el) return;
-  const serverGraph = getServerIpRelGraphSelection(cache);
-  if(!cache || (!Array.isArray(cache.pairs) && !serverGraph)){
-    resetIpRelVisualCaches();
-    el.innerHTML = '<div style="padding:12px;color:#5b6a77;">Run Relationships first.</div>';
-    return;
-  }
-  if(typeof cytoscape !== 'function'){
-    el.innerHTML = '<div style="padding:12px;color:#5b6a77;">Cytoscape not available (CDN blocked?).</div>';
-    return;
-  }
-
-  const graphSelection = serverGraph || selectIpRelGraphPairs(cache.pairs || []);
-  const pairs = serverGraph
-    ? graphSelection.edges.map(e=>({ a: e.source, b: e.target, score: e.score, evidence: e.evidence, same_cluster: e.same_cluster }))
-    : graphSelection.pairs;
-  const nodesSet = graphSelection.nodesSet;
-  const graphSignature = buildIpRelGraphSignature(cache, pairs, nodesSet);
-  const clusters = Array.isArray(cache.clusters) ? cache.clusters : [];
-  const minScore = Number(cache.min_score || 40);
-  const totalPairs = serverGraph ? Number(graphSelection.totalPairCount || pairs.length) : (Array.isArray(cache.pairs) ? cache.pairs.length : 0);
-  if(!pairs.length){
-    resetIpRelVisualCaches();
-    el.innerHTML = '<div style="padding:12px;color:#5b6a77;">No pairs available for graph rendering.</div>';
-    if(details) details.textContent = `No graphable pairs.\nPairs: ${totalPairs} / MinScore: ${minScore}`;
-    return;
-  }
-  if(window.IP_REL_GRAPH && window.IP_REL_GRAPH_SIGNATURE === graphSignature){
-    try{
-      window.IP_REL_GRAPH.resize();
-      window.IP_REL_GRAPH.fit(undefined, 30);
-    }catch(e){}
-    if(details){
-      const limited = (pairs.length < totalPairs) ? `\nRendered with caps: ${nodesSet.size}/${IP_REL_GRAPH_NODE_RENDER_LIMIT} nodes, ${pairs.length}/${totalPairs} edges.` : '';
-      details.textContent = `Click a node/edge to see details.\nClusters: ${clusters.length} / MinScore: ${minScore}${limited}`;
-    }
-    return;
-  }
-  const ipToCluster = new Map();
-  clusters.forEach((c, idx)=>{
-    const ips = Array.isArray(c && c.ips) ? c.ips : [];
-    ips.forEach(ip=> ipToCluster.set(String(ip || ''), Number(idx + 1)));
-  });
-  const degreeMap = {};
-  pairs.forEach(p=>{
-    const a = String((p && p.a) || '');
-    const b = String((p && p.b) || '');
-    if(!a || !b) return;
-    degreeMap[a] = Number(degreeMap[a] || 0) + 1;
-    degreeMap[b] = Number(degreeMap[b] || 0) + 1;
-  });
-
-  const elements = [];
-  const clusterCount = Math.max(1, clusters.length);
-  const serverNodeMap = new Map();
-  if(serverGraph){
-    graphSelection.nodes.forEach(n=>{
-      const id = String((n && n.id) || '').trim();
-      if(id) serverNodeMap.set(id, n);
-    });
-  }
-  nodesSet.forEach(ip=>{
-    const srv = serverNodeMap.get(ip) || {};
-    const f = getIpFeature(ip) || {};
-    const label = String(srv.label || ip);
-    const country = String(srv.country || f.country || '-');
-    const asn = String(srv.asn || f.asn || '-');
-    const csp = String(srv.csp || f.csp_label || '');
-    const clusterIdx = Number(srv.cluster_idx || ipToCluster.get(ip) || 0);
-    const degree = Number(srv.degree || degreeMap[ip] || 0);
-    const nodeColor = clusterIdx > 0 ? getClusterColor(clusterIdx - 1, clusterCount) : '#5e7891';
-    const nodeSize = Math.max(18, Math.min(42, 18 + (degree * 2.2)));
-    elements.push({ data: { id: ip, label: label, country, asn, csp, cluster_idx: clusterIdx, degree, color: nodeColor, node_size: nodeSize } });
-  });
-  pairs.forEach((p, idx)=>{
-    const a = String(p.a||'');
-    const b = String(p.b||'');
-    const score = Number(p.score || 0);
-    const ca = Number(ipToCluster.get(a) || 0);
-    const cb = Number(ipToCluster.get(b) || 0);
-    const sameCluster = (p.same_cluster != null) ? !!p.same_cluster : (ca > 0 && cb > 0 && ca === cb);
-    const edgeColor = sameCluster ? getClusterColor(Math.max(0, ca - 1), clusterCount) : '#9bb0c4';
-    const edgeStyle = score >= minScore ? 'solid' : 'dashed';
-    const edgeOpacity = sameCluster ? 0.86 : 0.55;
-    elements.push({
-      data: {
-        id: `e${idx}`,
-        source: a,
-        target: b,
-        score: score,
-        evidence: p.evidence || [],
-        edge_color: edgeColor,
-        edge_style: edgeStyle,
-        edge_opacity: edgeOpacity,
-        same_cluster: sameCluster ? 1 : 0
-      }
-    });
-  });
-
-  if(window.IP_REL_GRAPH){
-    try{ window.IP_REL_GRAPH.destroy(); }catch(e){}
-    window.IP_REL_GRAPH = null;
-  }
-
-  const layout =
-    (nodesSet.size <= IP_REL_GRAPH_COSE_NODE_LIMIT && pairs.length <= IP_REL_GRAPH_COSE_EDGE_LIMIT)
-      ? { name: 'cose', animate: false, padding: 30, componentSpacing: 80, nodeRepulsion: 5000 }
-      : { name: 'grid', animate: false, fit: true, padding: 30 };
-
-  window.IP_REL_GRAPH = cytoscape({
-    container: el,
-    elements,
-    style: [
-      { selector: 'node', style: {
-        'label': 'data(label)',
-        'font-size': 10,
-        'text-valign': 'center',
-        'text-halign': 'center',
-        'background-color': 'data(color)',
-        'color': '#ffffff',
-        'width': 'data(node_size)',
-        'height': 'data(node_size)'
-      }},
-      { selector: 'edge', style: {
-        'width': 'mapData(score, 0, 100, 1, 6)',
-        'line-color': 'data(edge_color)',
-        'line-style': 'data(edge_style)',
-        'curve-style': 'bezier',
-        'opacity': 'data(edge_opacity)'
-      }},
-      { selector: 'node:selected', style: { 'border-width': 3, 'border-color': '#ffb703' } },
-      { selector: 'edge:selected', style: { 'line-color': '#ff006e', 'opacity': 1.0 } }
-    ],
-    layout
-  });
-  window.IP_REL_GRAPH_SIGNATURE = graphSignature;
-
-  const cy = window.IP_REL_GRAPH;
-  if(details){
-    const limited = (pairs.length < totalPairs) ? `\nRendered with caps: ${nodesSet.size}/${IP_REL_GRAPH_NODE_RENDER_LIMIT} nodes, ${pairs.length}/${totalPairs} edges.` : '';
-    details.textContent = `Click a node/edge to see details. Keyboard users can use the equivalent pair and cluster controls in Table view.\nClusters: ${clusters.length} / MinScore: ${minScore} / Layout: ${layout.name}${serverGraph ? ' / Server graph' : ''}${limited}`;
-  }
-
-  cy.on('tap', 'node', (evt)=>{
-    if(cache !== window.IP_REL_CACHE || cy !== window.IP_REL_GRAPH) return;
-    const d = evt.target.data();
-    const f = getIpFeature(d.id) || {};
-    const out = {
-      type: 'ip',
-      ip: d.id,
-      country: f.country || '-',
-      asn: f.asn || '-',
-      as_owner: f.as_owner || '-',
-      network: f.network || '-',
-      rir: f.rir || '-',
-      rdap_name: f.rdap_name || '-',
-      rdap_type: f.rdap_type || '-',
-      jarm: f.jarm || '-',
-      cert_sha256: f.cert_sha256 || '-',
-      vt_engine_positive_count: f.vt_engine_positive_count || 0,
-      csp: f.csp_label || '-',
-      cluster_index: d.cluster_idx || 0,
-      degree: d.degree || 0,
-      malicious: f.malicious || 0,
-      suspicious: f.suspicious || 0
-    };
-    if(details) details.textContent = JSON.stringify(out, null, 2);
-  });
-
-  cy.on('tap', 'edge', (evt)=>{
-    if(cache !== window.IP_REL_CACHE || cy !== window.IP_REL_GRAPH) return;
-    const d = evt.target.data();
-    const out = {
-      type: 'pair',
-      a: d.source,
-      b: d.target,
-      score: d.score,
-      same_cluster: !!d.same_cluster,
-      evidence: d.evidence || []
-    };
-    if(details) details.textContent = JSON.stringify(out, null, 2);
-  });
 }
 
 async function analyzeIpRelCountry(ips){
@@ -6299,7 +6042,7 @@ async function analyzeIpRelationships(){
       if(meta) meta.textContent = 'Input is empty. Previous successful result retained as stale.';
       markIpRelationshipResultsStale();
     }else{
-      resetIpRelVisualCaches();
+      // No result was replaced. Keep the guidance in the selected view.
       if(meta) meta.textContent = 'Input IP list first';
       if(pairsBody) setSummaryMessage(pairsBody, 4, 'No data');
       if(clustersBody) setSummaryMessage(clustersBody, 8, 'No data');
@@ -6391,14 +6134,15 @@ async function analyzeIpRelationships(){
         eligible:!mispEventId, controller}));
     }
     feedback?.succeed(token);
-    resetIpRelVisualCaches();
+    clearIpRelGraph();
+    clearIpRelMapMarkers();
     setIpIntelRelationshipInsights(inputSignature, j);
     renderIpRelationshipProductSummary(j);
 
     if(meta){
       const pairCount = Number(j.pair_count || 0);
       const clusterCount = Array.isArray(j.clusters) ? j.clusters.length : 0;
-      let txt = `valid ${j.valid_count || 0} / edges ${pairCount} / clusters ${clusterCount} / minScore ${j.min_score || minScore}`;
+      let txt = `valid ${j.valid_count || 0} / edges ${pairCount} / clusters ${clusterCount} / minScore ${j.min_score ?? minScore}`;
       txt += ` / profile ${profileName || 'balanced'}`;
       if(j.vt_enabled){
         txt += ` / VT attempted ${j.vt_attempted || 0} (budget ${j.vt_budget || 0}, workers ${j.vt_workers || 0})`;
@@ -6423,7 +6167,10 @@ async function analyzeIpRelationships(){
 
     const pairs = Array.isArray(j.pairs) ? j.pairs : [];
     setIpRelPairsPanelVisible(pairPanelWasOpen, { pairCount: pairs.length });
-    renderFilteredIpRelationshipResults();
+    // The user can change tabs while the job is running.
+    const tab = selectedIpRelTab();
+    if(tab === 'Table') renderFilteredIpRelationshipResults();
+    else setIpRelView(tab.toLowerCase());
 
     touchOverviewTs();
     updateRelationshipRunState('complete');

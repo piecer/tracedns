@@ -21,6 +21,7 @@ per-stage status and verification receipts are recorded separately.
 | Target identities, saved rows and storage names | `ui_target_identity.js` | Settings writes, deletion decisions and requests |
 | Query current/history/MISP result pages and lazy details | `ui_query_results.js` | Requests, authentication, cancellation and query lifetimes |
 | Relationship country map, SVG, country summaries and local geometry cache | `static/relationship_map.js` | Analysis jobs, input changes, authentication, tab switching and focus |
+| Relationship graph selection, Cytoscape instance, layout and tap details | `static/relationship_graph.js` | Scoring, requests, accepted result, tabs, table and map |
 | History selection, requests, pages and lazy raw details | `static/history_view.js` | Authentication policy and global navigation |
 | Domain Verify summary and paged evidence panels | `static/domain_verify_view.js` | Request ownership, authentication and result storage |
 | Offline research CSV and full-export input | `tracedns/research_iocs.py` | Network, subprocesses, web routes and service state |
@@ -86,7 +87,8 @@ policy. A generic cross-decoder framework is deliberately not part of this refac
 ## Frontend composition
 
 The UI continues to use classic scripts without a bundler. `delivery_health.js`,
-`static/history_view.js`, `static/domain_verify_view.js`, `static/research_evidence.js`, `static/relationship_map.js` and `ai_settings.js`
+`static/history_view.js`, `static/domain_verify_view.js`, `static/research_evidence.js`,
+`static/relationship_map.js`, `static/relationship_graph.js` and `ai_settings.js`
 define factories; loading a file must not start timers,
 requests or mutations. `dns_frontend.js` explicitly creates each component at its
 existing initialization point. The HTML loads these definitions once, synchronously,
@@ -112,6 +114,14 @@ Keep each component's state, request ownership and lifecycle together:
   not the static geometry. Only an active marker may pass the selected addresses
   back to the main script for analysis. Keep the map script, HTML, server allowlists
   and main script together on deploy or rollback; restart the serving process.
+- The graph uses server-provided order and strengths when available; only legacy
+  pairs are sorted locally. Both paths render at most 400 nodes and 600 edges.
+  A minimum score of zero is valid for both the summary and edge styles.
+  COSE is used up to 180 nodes and 300 edges together, otherwise grid. Keep
+  the local Cytoscape lookup lazy. A matching topology alone cannot authorize
+  a cached renderer: its result and container must still be current. Retire tap
+  callbacks before destroying the instance. The dashboard publishes the active
+  handle for existing consumers and retains the keyboard-accessible Table view.
 - [Research evidence](RESEARCH_EVIDENCE.md) is an optional, local-only reader.
   Keep the producer and validator's closed code sets, totals and limits in sync.
   Test with actual CLI bytes and the authenticated browser file picker; never
@@ -182,7 +192,7 @@ compress statements or move the same oversized closure intact to satisfy a numbe
 ## Remaining debt
 
 Remaining work includes relationship job admission and HTTP dispatch,
-the Settings and graph frontend, ConfigService
+the Settings frontend, ConfigService
 reverse dependencies, or monitor/ledger concurrency. Those require their own bounded
 contracts and behavior baselines. Large files can remain where changing their owners
 would introduce more risk than the present maintenance benefit.
