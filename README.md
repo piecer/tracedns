@@ -11,6 +11,8 @@ Track which IP addresses a record publishes, when they change, and where else th
 
 [English](README.md) · [한국어](README.ko.md)
 
+[Release notes](CHANGELOG.md) · [Deploy with Docker Compose](docs/security/deployment.md#compose)
+
 [Quick Start](#quick-start) · [Monitor your first domain](#monitor-your-first-domain) · [Investigate an IP list](#inside-botnet-ip-analysis) · [REST API](#rest-api-and-external-clients) · [Troubleshooting](#troubleshooting)
 
 </div>
@@ -185,7 +187,10 @@ excluded from responses and audit events.
 
 Automatic refresh does not reset the idle timer. Failed logins and anonymous
 denials are sampled; a successful login and protected actions still require audit.
-See the [deployment guide](docs/security/deployment.md) for Docker, systemd,
+For a host with an HTTPS reverse proxy, [Docker Compose](docs/security/deployment.md#compose)
+runs the same monitor with one persistent volume. Keep the Python setup for
+local use or host-only integrations. Check the application version with
+`python dns_monitor.py --version`. See the [deployment guide](docs/security/deployment.md) for systemd,
 `GET /healthz`, proxy configuration, account recovery and consistent backups.
 
 <details>

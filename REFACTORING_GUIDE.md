@@ -96,9 +96,21 @@ make botnet-coverage
 
 Task 6 측정 기록: 테스트 보강 전 `http_api/relationship_handlers.py`는 branch coverage 75%로 `--fail-under=80` gate가 실패했고, 보강 후 93%로 통과했습니다.
 
-## 향후 정리 후보
+## 다음 버전 리팩토링 순서
 
-- `http_api_handlers.py`에 남은 relationship job admission/POST 라우팅을 별도의 계약으로 분리할 수 있습니다. custom decoder CRUD 분리는 이미 완료된 작업입니다.
-- relationship 분석의 큰 orchestration 함수와 ConfigService의 잔여 HTTP 역의존을 후속 대상으로 검토합니다. 이번 분리로 모두 해결되었다고 보지 않습니다.
-- `dns_frontend.js`의 Settings는 저장·초안·권한 변경 회귀 테스트를 먼저 마련한 뒤 분리합니다. 그래프와 지도는 분리된 모듈의 표시·해제 테스트를 유지합니다. CSS cascade 변경은 별도 검증합니다.
-- 패키지 실행/테스트 편의를 위해 `pyproject.toml` 또는 명시적 package layout을 도입할 수 있습니다.
+[1.0.0](CHANGELOG.md)을 비교 기준으로 삼습니다. 아래는 다음 버전의 계획이며 완료 목록이 아닙니다.
+Python·systemd·[Compose](docs/security/deployment.md#compose)는 같은 진입점을 사용합니다.
+배포 방식 때문에 HTTP, 수집기, 전송기를 별도 서비스로 나누지 않습니다. 이들은 같은 설정 세대와
+저장소를 사용하며 쓰기·전송 주체는 하나여야 합니다.
+
+| 순서 | 변경 단위 | 통과 조건 |
+| --- | --- | --- |
+| 1 | `dns_monitor.py`의 CLI 기본값·설정 해석을 서버 조립 및 종료 처리에서 분리 | 기존 CLI, 임시 대상, 재시작, SIGTERM 시 정리 순서, Python과 Compose의 버전·기동 일치 |
+| 2 | `monitor/config_service.py`의 HTTP 응답 및 설정 적용 의존성을 경계로 이동 | 기존 API와 `/api/v1`의 revision 충돌·비밀값 처리·저장 실패 결과 일치, 성공 시 적용 1회 |
+| 3 | `http_api_handlers.py`의 관계 분석 요청 접수와 `http_api/relationship_handlers.py`의 작업 진행 분리 | 권한, 취소, 작업 및 결과 크기 상한, 동일 입력의 순위·근거 유지 |
+| 4 | `monitor/engine.py`의 관측 변환과 `monitor/delivery_store.py`의 진단 계산을 각각 분리 | 잠금·트랜잭션은 기존 소유자 유지. 재시작, 제거 유예, 재시도 중복 방지, 빈 큐 쓰기 비용 회귀 검사 |
+| 5 | `dns_frontend.js`의 Settings 행과 초안 관리부터 분리하고 관계 표 표시를 별도 변경으로 분리 | 미저장 입력·숨겨진 행·권한 변경, 늦은 응답 무시, 표·그래프·지도 전환과 표시 상한을 Chromium에서 확인 |
+
+한 번에 한 경계만 변경합니다. 먼저 동작을 테스트로 고정하고, 각 변경을 독립적으로 되돌릴 수 있게 합니다.
+`make lint`, `make test`, `make e2e`를 통과해야 하며 관련 변경에는 `make security-regression`과
+`make botnet-coverage`도 적용합니다. 파일 길이만을 위해 데이터를 복사하거나 서비스·큐를 늘리지 않습니다.
