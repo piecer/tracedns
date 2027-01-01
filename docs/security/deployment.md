@@ -32,26 +32,89 @@ DB 및 상위 디렉터리는 서비스 계정만 읽고 쓸 수 있어야 한�
 않으면 뒤의 모든 사용자가 같은 IP 제한을 공유할 수 있다. 프록시에서도 로그인 요청
 빈도와 연결 수를 제한한다. 백엔드 포트를 외부에 직접 공개하지 않는다.
 
-저장소 루트에서 Docker 이미지를 만들고 **새 빈 볼륨에서 한 번만** 관리자를 생성한다.
-기본 이미지는 ENS를 포함하며 개발·테스트 패키지를 설치하지 않는다. 서비스 프로세스는
-UID/GID 10001이다. 바인드 마운트로 바꾸면 해당 소유자와 0700 권한을 먼저 준비한다.
+<a id="compose"></a>
+### Docker Compose로 신규 설치
+
+호스트에서 HTTPS 리버스 프록시를 사용하는 경우의 권장 경로다. Docker Engine 28 이상과
+`up --wait --wait-timeout`을 지원하는 Compose v2를 사용한다. 프록시는 별도이며 이 구성은 TLS 인증서를 발급하지 않는다.
+호스트의 `127.0.0.1:8000`으로 전달하고 공개 `Host`를 유지한다. 컨테이너의 포트에 다른
+비신뢰 서비스가 접근하지 않도록 한다. 프록시 없이 로컬에서 쓸 때는 [Python 빠른 시작](../../README.ko.md#quick-start)이 더 간단하다.
+
+[compose.yaml](../../compose.yaml)은 기존 Dockerfile과 `deploy/start.sh`로 모니터 하나만 실행한다.
+ENS와 MISP를 포함하고 UID/GID 10001로 동작한다. 루트는 읽기 전용이고 `/tmp`는 임시 공간이다.
+영구 상태는 `/var/lib/tracedns`에 연결한 **외부 이름 볼륨 하나**에 둔다. 볼륨 이름이나 공개 주소를 생략하면
+구성을 거부한다. 기존 볼륨을 찾지 못해도 새 볼륨으로 자동 대체하지 않는다.
+
+저장소 루트에서 예시 호스트를 실제 HTTPS 호스트로 바꾼다. 아래 두 값을 이후 명령에도 같은 값으로 유지한다.
+`TRACEDNS_TRUSTED_PROXY`는 기본적으로 비운다. 컨테이너가 보는 실제 TCP 피어가 프록시 전용 IP인 경우에만
+지정한다. 호스트의 loopback이나 공유 브리지 주소를 임의로 신뢰하지 않는다.
 
 ```bash
-docker build -t tracedns:local .
-docker volume create tracedns-data
-docker run --rm -it -v tracedns-data:/var/lib/tracedns tracedns:local \
-  python -m security.cli --db /var/lib/tracedns/security/auth.sqlite bootstrap admin
-docker run -d --name tracedns --restart unless-stopped --cap-drop ALL --read-only --tmpfs /tmp \
-  -p 127.0.0.1:8000:8000 -v tracedns-data:/var/lib/tracedns \
-  -e TRACEDNS_PUBLIC_ORIGIN=https://tracedns.example tracedns:local
-docker inspect --format '{{.State.Health.Status}}' tracedns
+export TRACEDNS_PUBLIC_ORIGIN=https://tracedns.example
+export TRACEDNS_VOLUME=tracedns-data
+export TRACEDNS_TRUSTED_PROXY=''
+docker compose config --quiet
+docker compose build
+docker volume ls --format '{{.Name}}'
 ```
 
-`tracedns.example`을 실제 공개 호스트로 바꾼다. 실제 TCP 피어 주소와 그 피어의
-독점 사용을 확인한 경우에만 `-e TRACEDNS_TRUSTED_PROXY=<IP>`를 추가한다.
-컨테이너에서 보이는 피어가 호스트의 loopback 주소와 같다고 가정하지 않는다.
-첫 실행은 설정이 없을 때만 빈 예제를 복사한다. 컨테이너를 교체해도 같은 볼륨을
-다시 연결한다. 시크릿이나 운영 설정을 이미지에 복사하지 않는다.
+**이미 같은 이름의 볼륨이 있다면 여기서 멈춘다.** 다음은 신규 설치에서 한 번만 실행한다.
+관리자 비밀번호는 터미널에서 두 번 입력한다. 명령 인수·이미지·환경 변수에 넣지 않는다.
+
+```bash
+docker volume create "$TRACEDNS_VOLUME"
+docker compose run --rm tracedns python -m security.cli \
+  --db /var/lib/tracedns/security/auth.sqlite bootstrap admin
+```
+
+초기화 성공 후 기동한다. 설정과 이력 디렉터리가 모두 없을 때만 빈 예제가 복사된다.
+이력만 있으면 시작을 거부한다. 이력을 지우거나 예제를 붙여 넣지 말고 원래 설정을 복구한다.
+재기동에는 초기화 명령이 필요 없다.
+
+```bash
+docker compose up -d --wait --wait-timeout 90
+docker compose ps
+docker compose exec -T tracedns python dns_monitor.py --version
+```
+
+공개 HTTPS 주소에서 로그인하고 설정과 전송 상태를 확인한다. `healthy`는 생존 확인일 뿐이다.
+기동 실패 시 `docker compose ps -a`로 확인하고 `docker compose stop`으로 재시작을 멈춘다.
+`docker compose down`으로 컨테이너를 내린 뒤에도 외부 볼륨은 유지한다. 업데이트는 백업 후
+`docker compose up -d --build --wait --wait-timeout 90`으로 한다. 볼륨을 삭제하거나 초기화하지 않는다.
+
+<a id="compose-migration"></a>
+### 기존 설치를 옮길 때
+
+**기존 프로세스를 멈추거나 복원본을 처음 실행하기 전**에 기존 서비스의 실제 실행 인수와 저장 설정을 대조한다.
+기본 Compose는 기존 Python의 명령행 옵션을 이어받지 않는다. 아래 조건이 다르거나 확인되지 않으면
+전환을 중단하고 기존 Python 또는 systemd 실행을 유지한다.
+
+- `--domains`·`--servers`로 임시 선택한 설치, 설정 없이 CLI만 쓴 설치는 그대로 옮기지 않는다.
+  저장된 대상·유형·제공자와 실제 감시 범위가 일치하고 `--interval`·`--max-workers` 등도 같은지 확인한다.
+  설정 파일이 있어도 빈 대상 목록 또는 누락된 대상은 기동 중 관련 이력 삭제를 허용할 수 있다.
+- `--audit-retention-days` 180일, `--session-idle-minutes` 30분, `--session-hours` 12시간이 기본이다.
+  기동 직후 감사 정리가 실행되므로 기존 보존 기간이 더 길면 기록이 조기 삭제될 수 있다.
+  기본값이 아닌 보존·세션 정책, 여러 신뢰 프록시 등 별도 운영 옵션이 필요한 설치에는 이 구성을 쓰지 않는다.
+
+1. [전환 체크리스트](../VALIDATION.md#production-cutover-record)에 따라 전송과 쓰기를 멈추고
+   기존 자동 재시작도 중지한다. 일관된 전체 백업을 먼저 검증한다. **같은 상태에 두 인스턴스를 실행하지 않는다.**
+2. 기존 Docker 설치라면 실제 볼륨 이름을 확인해 `TRACEDNS_VOLUME`에 지정한다. Python 설치라면
+   별도 복원용 볼륨에 아래 구조를 준비한다. 기존 설정을 빈 예제로 대체하거나 관리자를 새로 만들지 않는다.
+
+   | 원본 | 볼륨 루트 기준 대상 |
+   | --- | --- |
+   | `--config` 파일과 해당 `.history/` 전체 | `dns_config.json`, `dns_config.json.history/` |
+   | `--security-db`를 포함한 전용 디렉터리 | `security/` (`auth.sqlite` 및 대응 저널 포함) |
+   | 사용 중인 VT 캐시와 MISP 대기 배치 | `vt_cache.json`, `misp_sighting_batch.json` |
+
+3. 복원본에서 소유자 10001:10001, 전용 디렉터리 0700, 민감 파일 0600과 설정 경로를 확인한다.
+   파일 목록과 체크섬을 먼저 대조한 뒤 각 DB의 무결성을 검사한다. 검사 자체가 WAL·SHM을 생성할 수 있다.
+   호스트의 `127.0.0.1` DNS·RPC·Ollama는 컨테이너의 loopback에서 보이지 않는다. 호스트 전용 연동이나
+   별도 파일 경로가 필요한 경우 Python/systemd를 유지한다. 호스트 네트워크나 평문 원격 옵션으로 우회하지 않는다.
+4. 복원 검증이 끝나면 기동 단계만 실행한다. 계정, 대상, 이력, 전송 상태를 비교한다. 복귀 시 후보를 먼저 멈추고
+   전환 이후의 관측과 전송 내역을 대조한다. 원본과 복원본을 동시에 운영하지 않는다.
+
+### systemd로 신규 설치
 
 systemd는 별도 대안이다. 로그인 불가능한 `tracedns` 시스템 사용자와 동명 그룹,
 `/opt/tracedns`에 서비스가 수정할 수 없는 코드와 `.venv`를 준비한다. 저장소 루트에서

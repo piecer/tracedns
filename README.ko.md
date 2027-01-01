@@ -11,6 +11,8 @@
 
 [English](README.md) · [한국어](README.ko.md)
 
+[버전별 변경 이력](CHANGELOG.md) · [Docker Compose 배포](docs/security/deployment.md#compose)
+
 [**빠른 시작**](#quick-start) · [**조사 흐름**](#an-investigation-from-start-to-finish) · [**지원하는 소스**](#decoders-and-advanced-target-types) · [**REST API**](docs/API.md) · [**문서**](#documentation)
 
 </div>
@@ -290,7 +292,10 @@ TraceDNS에는 로컬 계정 데이터베이스가 필요합니다. 서버 콘�
 
 자동 갱신은 유휴 시간을 연장하지 않습니다. 로그인 실패와 익명 요청 거부는 표본만
 기록하지만, 로그인 성공과 보호된 작업에는 감사 기록이 필수입니다.
-Docker, systemd, `GET /healthz`, 프록시 설정, 계정 복구, 일관된 백업은
+호스트에 HTTPS 리버스 프록시가 있다면 [Docker Compose](docs/security/deployment.md#compose)로
+같은 모니터를 영구 볼륨 하나와 함께 실행할 수 있습니다. 로컬 사용이나 호스트 전용
+연동에는 Python 실행 방식을 유지하세요. `python dns_monitor.py --version`으로 버전을 확인합니다.
+systemd, `GET /healthz`, 프록시 설정, 계정 복구, 일관된 백업은
 [배포 안내](docs/security/deployment.md)를 참고하세요.
 
 <details>

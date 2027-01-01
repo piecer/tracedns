@@ -1,0 +1,25 @@
+services:
+  tracedns:
+    build: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      TRACEDNS_PUBLIC_ORIGIN: "${TRACEDNS_PUBLIC_ORIGIN:?Set the public HTTPS origin of your reverse proxy}"
+      TRACEDNS_TRUSTED_PROXY: "${TRACEDNS_TRUSTED_PROXY:-}"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - state:/var/lib/tracedns
+    read_only: true
+    tmpfs:
+      - /tmp:nosuid,nodev,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+# One writer only. Never create a fresh database because the checkout moved.
+volumes:
+  state:
+    external: true
+    name: "${TRACEDNS_VOLUME:?Set the existing TraceDNS state volume name}"

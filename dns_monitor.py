@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from copy import deepcopy
+from pathlib import Path
 
 from alerts import init_from_alerts as alerts_init_from_dict  # noqa: F401 - legacy import seam
 from alerts import init_from_config as alerts_init  # noqa: F401 - legacy import seam
@@ -151,6 +152,8 @@ def restore_current_results(history):
 
 def build_arg_parser():
     parser = argparse.ArgumentParser(description="DNS monitor (multiple domains, web UI)")
+    version = Path(__file__).with_name('VERSION').read_text(encoding='ascii').strip()
+    parser.add_argument('--version', action='version', version=f'TraceDNS {version}')
     parser.add_argument("-d", "--domains", default="", help="Domains to monitor (comma or newline separated)")
     parser.add_argument("-s", "--servers", default="8.8.8.8,1.1.1.1", help="Comma-separated list of DNS servers to query")
     parser.add_argument("-i", "--interval", type=int, default=60, help="Check interval in seconds")
